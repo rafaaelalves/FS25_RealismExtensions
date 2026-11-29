@@ -4,7 +4,7 @@
 RealismExtensionsTerrainPassTracker = RealismExtensionsTerrainPassTracker or {}
 local Tracker = RealismExtensionsTerrainPassTracker
 
-Tracker.VERSION = 1
+Tracker.VERSION = 2
 Tracker.DEFAULTS = {
     idleGapMs = 1500,
     scanIntervalMs = 250,
@@ -52,6 +52,7 @@ function Tracker.reset()
     Tracker.started = 0
     Tracker.lastSummary = nil
     Tracker.lastSweepMs = nil
+    Tracker.shadowCloseErrors=0
 end
 
 if Tracker.active == nil then Tracker.reset() end
@@ -77,6 +78,8 @@ local function close(vehicle, operationKind, reason)
         operationKind = pass.operationKind,
         toolProfileId = pass.toolProfileId,
         reason = reason,
+        startedMs=pass.startedMs,lastActiveMs=pass.lastActiveMs,
+        discontinuous=pass.discontinuous==true,
         durationMs = math.max(0, pass.lastActiveMs - pass.startedMs),
         distanceM = pass.distanceM,
         meanSpeedKph = pass.speedTimeMs > 0
@@ -93,6 +96,13 @@ local function close(vehicle, operationKind, reason)
         cellsCapped = pass.cellsCapped
     }
     Tracker.lastSummary = summary
+    local shadow=RealismExtensionsTerrainWorkedPatchShadow
+    if shadow and type(shadow.closePass)=="function" then
+        local ok=pcall(shadow.closePass,vehicle,operationKind,summary)
+        if not ok then
+            Tracker.shadowCloseErrors=(Tracker.shadowCloseErrors or 0)+1
+        end
+    end
     return summary
 end
 
@@ -155,7 +165,7 @@ function Tracker.observe(operation)
 
     if pass ~= nil and (nowMs < pass.lastActiveMs
         or nowMs - pass.lastActiveMs > Tracker.DEFAULTS.idleGapMs) then
-        close(vehicle, kind, "GAP")
+        close(vehicle, kind, nowMs<pass.lastActiveMs and "CLOCK_RESET" or "GAP")
         pass = nil
     end
     if pass == nil then pass = start(vehicle, operation, nowMs) end
@@ -188,6 +198,8 @@ function Tracker.observe(operation)
             local step = math.sqrt(dx * dx + dz * dz)
             if step <= Tracker.DEFAULTS.maxStepM then
                 pass.distanceM = pass.distanceM + step
+            else
+                pass.discontinuous=true
             end
         end
         if x ~= nil then
@@ -242,7 +254,8 @@ function Tracker.expire(nowMs)
         end
     end
     for _, item in ipairs(due) do
-        close(item[1], item[2], "IDLE")
+        local pass=Tracker.active[item[1]] and Tracker.active[item[1]][item[2]]
+        close(item[1], item[2], pass and nowMs<pass.lastActiveMs and "CLOCK_RESET" or "IDLE")
     end
 end
 
@@ -255,7 +268,8 @@ function Tracker.getDiagnostics()
         passStarted = Tracker.started,
         passCompleted = Tracker.completed,
         passActive = count,
-        passLast = Tracker.lastSummary
+        passLast = Tracker.lastSummary,
+        shadowCloseErrors=Tracker.shadowCloseErrors or 0
     }
 end
 

@@ -202,6 +202,27 @@ function Trial:consoleCommand(action,confirmation,extraConfirmation)
             result.modeledCoverage01,result.broadModeledCoverage01,
             result.projectedNewDepthM,result.maxSourceDepthM,
             result.broadProjectedDepthM,tostring(result.researchTargetM),result.state))
+    elseif action=="workedcredit" then
+        local rt=RealismExtensionsTerrainRuntime
+        local gp=RealismExtensionsTerrainGeometryProbe
+        local W=RealismExtensionsTerrainWorkedPatchShadow
+        local j=rt and rt.geometryJournal
+        local q=tonumber(confirmation)
+        if not W or not j or not gp or not gp.position
+            or not j.unitM or j.unitM<=0 then
+            return speak("WORKEDCREDIT_REQUIRES_MARK_AND_SHADOW_JOURNAL")
+        end
+        local x,z=gp.position.x,gp.position.z
+        if type(x)~="number" or type(z)~="number" or x~=x or z~=z
+            or math.abs(x)==math.huge or math.abs(z)==math.huge then
+            return speak("WORKEDCREDIT_INVALID_MARK")
+        end
+        local k=tostring(math.floor(x/j.unitM+0.5))..":"..tostring(math.floor(z/j.unitM+0.5))
+        local p,why=W.previewCredit(j,k,q)
+        if not p then return speak("WORKEDCREDIT "..tostring(why).." NO_WRITE") end
+        return speak(string.format("WORKEDCREDIT key=%s passes=%d depthM=%.9f creditM=%.9f nominalSteps=%d subQuantumM=%.9f terminalMeasuredCandidate=%s NO_WRITE",
+            p.key,p.passes,p.depthM,p.creditM,p.nominalWholeSteps,
+            p.subQuantumM,tostring(p.terminalMeasuredCandidate)))
     elseif action=="patchreconcile" then
         local rt=RealismExtensionsTerrainRuntime
         local gp=RealismExtensionsTerrainGeometryProbe
@@ -387,7 +408,7 @@ function Trial:consoleCommand(action,confirmation,extraConfirmation)
             "ONE-SHOT ARMED ONLY near x=%.3f z=%.3f (wheel center within %.2fm). One <=3mm, <=0.60m-radius LOWER, then auto-disarm. COPIED SAVE ONLY.",
             mark.x,mark.z,Trial.MAX_MARK_OFFSET_M))
     end
-    return speak("Usage: reTerrainTrial [status|probe|arm|calibrate|absoluteCheck|absoluteStep <quantum_m> COPY|absoluteRoundTrip <quantum_m> COPY|absoluteStageDown <quantum_m> COPY|absoluteStageUp <quantum_m> COPY|projection|patchPlan <candidate_q_m> <max_added_gradient>|patchReconcile <candidate_q_m> <max_added_gradient>|patchRoundTrip <candidate_q_m> COPY|absolutePersist COPY|absoluteVerify|contact|lattice [heightScale]|cancel]")
+    return speak("Usage: reTerrainTrial [status|probe|arm|calibrate|absoluteCheck|absoluteStep <quantum_m> COPY|absoluteRoundTrip <quantum_m> COPY|absoluteStageDown <quantum_m> COPY|absoluteStageUp <quantum_m> COPY|projection|patchPlan <candidate_q_m> <max_added_gradient>|patchReconcile <candidate_q_m> <max_added_gradient>|workedCredit <candidate_q_m>|patchRoundTrip <candidate_q_m> COPY|absolutePersist COPY|absoluteVerify|contact|lattice [heightScale]|cancel]")
 end
 
 function Trial.installCommands()
@@ -397,7 +418,7 @@ function Trial.installCommands()
     end
     addConsoleCommand("reTerrainTrial",
         "Protected RE terrain A/B test: observe, additive or isolated absolute diagnostic",
-        "consoleCommand",Trial,"[status|probe|arm|calibrate|absoluteCheck|absoluteStep <quantum_m> COPY|absoluteRoundTrip <quantum_m> COPY|absoluteStageDown <quantum_m> COPY|absoluteStageUp <quantum_m> COPY|projection|patchPlan <candidate_q_m> <max_added_gradient>|patchReconcile <candidate_q_m> <max_added_gradient>|patchRoundTrip <candidate_q_m> COPY|absolutePersist COPY|absoluteVerify|contact|lattice [heightScale]|cancel]")
+        "consoleCommand",Trial,"[status|probe|arm|calibrate|absoluteCheck|absoluteStep <quantum_m> COPY|absoluteRoundTrip <quantum_m> COPY|absoluteStageDown <quantum_m> COPY|absoluteStageUp <quantum_m> COPY|projection|patchPlan <candidate_q_m> <max_added_gradient>|patchReconcile <candidate_q_m> <max_added_gradient>|workedCredit <candidate_q_m>|patchRoundTrip <candidate_q_m> COPY|absolutePersist COPY|absoluteVerify|contact|lattice [heightScale]|cancel]")
     Trial.commandsInstalled=true
     return true
 end
