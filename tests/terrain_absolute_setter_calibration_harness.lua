@@ -334,4 +334,14 @@ RealismExtensionsTerrainNativeQueueProbe.stats.submissions=1
 assert(not C.workedStatus() and calls==2)
 C.resetWorkedTrial()
 assert(not C.workedStatus())
+-- End-to-end sloped field regression: native slope exceeds 2%, but
+-- returning toward a verified pre-damage profile remains admissible.
+resetWorked()
+rt.geometryJournal=J.new(999,{unitM=1,sample=function(x,z)
+    return h[key(x,z)] or 140+(x-10)*0.03125 end})
+assert(C.startWorkedTrial(pq,"COPY"))
+workPass()
+assert(C.workedStatus())
+assert(C.applyWorkedTrial("COPY") and calls==3)
+assert(h["10:20"]==140-pq)
 print("terrain_absolute_setter_calibration_harness: OK")

@@ -806,7 +806,7 @@ function Cal.startWorkedTrial(quantumInput,confirmation)
         directory=info.savegameDirectory,map=info.mapId or info.mapTitle,
         started=mission.time,unit=u,terrain=ctx.journal.terrain,q=q,
         ix=ix,iz=iz,key=tostring(ix)..":"..tostring(iz),
-        points={},calls=0,queueOwner=qp.owner,spatialOwner=sp.owner,
+        points={},preDamage={},calls=0,queueOwner=qp.owner,spatialOwner=sp.owner,
         queueStats=qp.stats,spatialStats=sp.stats,queueCount=qp.stats.submissions,
         directCount=sp.stats.directSubmissions,spatialCount=sp.stats.queueSubmissions,
         observer=W.newObserver()}
@@ -818,6 +818,7 @@ function Cal.startWorkedTrial(quantumInput,confirmation)
             return false,report("WORKED START FRESH_HALO_REQUIRED "..k)
         end
         local v={key=k,x=x*u,z=z*u,y=y}
+        s.preDamage[k]=y
         s.points[#s.points+1]=v
         if k==s.key then s.center=v;s.originalY=y end
     end end
@@ -928,7 +929,7 @@ function Cal.applyWorkedTrial(confirmation)
     if not ok or not clear then return false,report("WORKED APPLY WAIT_CLEAR_CONTACTS") end
     s.state="APPLYING" -- consume before calling the executor
     local E=RealismExtensionsTerrainWorkedRecoveryExecutor
-    local up=E.new({journal=s.j,budget=s.b,observer=s.observer,
+    local up=E.new({journal=s.j,budget=s.b,observer=s.observer,preDamage=s.preDamage,
         quantumM=s.q,ix=s.ix,iz=s.iz,radius=1,gradient=0.02,maxCalls=1,
         explicitResearchPermission=true,disposableSaveConfirmed=true,privateLedgerConfirmed=true,
         verifyExclusive=function()return workGuard(s,true) end,
@@ -950,6 +951,14 @@ function Cal.applyWorkedTrial(confirmation)
     local matched=ran and type(out)=="table" and out.state=="VERIFIED_PREFIX"
         and out.verified==1 and out.calls==1 and s.calls==3
     if not matched then
+        if ran and type(out)=="table" then
+            report(string.format("WORKED PLAN state=%s requested=%s planned=%s baseline=%s",
+                tostring(out.planState),tostring(out.requestedSteps),tostring(out.plannedSteps),
+                tostring(out.hasPreDamageSnapshot)))
+            for _,block in ipairs(out.blockers or {}) do
+                report("WORKED PLAN BLOCK key="..block.key.." reason="..block.reason)
+            end
+        end
         if s.calls>=3 then s.ctx.journal:quarantine("DISPOSABLE_WORKED_UP_UNVERIFIED") end
         return workFail(s,ran and out and out.reason or out)
     end

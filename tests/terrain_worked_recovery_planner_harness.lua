@@ -77,4 +77,23 @@ j.observations["0:0"].owned=true
 h["0:0"]=h["0:0"]-0.001
 assert(P.plan(j,0,0,1,q,0.02,16)==nil)
 assert(P.plan(j,0,0,3,q,0.02,16)==nil)
+-- A legitimate natural slope was steeper than the 2% test envelope.
+-- Lowering the center reduces its downhill edge; restoration increases
+-- that edge toward its ORIGINAL value. Without a pre-damage reference
+-- the old conservative planner correctly withholds, not guesses.
+base=function(x,z)return 140+x*0.03125 end
+reset()
+owned(0,0,2*q,2*q)
+local anchor={}
+for x=-3,3 do for z=-3,3 do anchor[key(x,z)]=base(x,z) end end
+p=plan(0.02)
+assert(p.state=="GEOMETRY_WITHHELD" and #p.blockers==1)
+assert(p.blockers[1].reason:find("ABSOLUTE_EDGE",1,true))
+p=assert(P.plan(j,0,0,1,q,0.02,16,W,anchor))
+assert(p.state=="NOMINAL_PLAN_COMPLETE" and p.plannedSteps==2)
+assert(p.hasPreDamageSnapshot)
+anchor["-3:-3"]=nil
+assert(P.plan(j,0,0,1,q,0.02,16,W,anchor)==nil)
+anchor["-3:-3"]=base(-3,-3)+q
+assert(P.plan(j,0,0,1,q,0.02,16,W,anchor)==nil)
 print("terrain_worked_recovery_planner_harness: OK")

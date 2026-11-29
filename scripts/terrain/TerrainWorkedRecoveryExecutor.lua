@@ -6,7 +6,7 @@
 RealismExtensionsTerrainWorkedRecoveryExecutor =
     RealismExtensionsTerrainWorkedRecoveryExecutor or {}
 local E=RealismExtensionsTerrainWorkedRecoveryExecutor
-E.VERSION=1
+E.VERSION=2
 E.MAX_CALLS=8
 local EPS=0.000001
 local function finite(v)
@@ -40,7 +40,7 @@ function E.new(o)
     end
     return setmetatable({j=o.journal,b=o.budget,q=o.quantumM,
         ix=o.ix,iz=o.iz,radius=o.radius,gradient=o.gradient,
-        limit=o.maxCalls,observer=o.observer,verifyExclusive=o.verifyExclusive,
+        limit=o.maxCalls,observer=o.observer,preDamage=o.preDamage,verifyExclusive=o.verifyExclusive,
         writeHeight=o.writeHeight,consumed=false},{__index=E})
 end
 function E:run()
@@ -65,12 +65,14 @@ function E:run()
             or b.quarantined or j.quarantined then
             return stop("REFUSED","WORK_EXECUTOR_NOT_READY")
         end
-        local plan,why=P.plan(j,self.ix,self.iz,self.radius,q,self.gradient,self.limit,W)
+        local plan,why=P.plan(j,self.ix,self.iz,self.radius,q,self.gradient,self.limit,W,self.preDamage)
         if not plan then return stop("REFUSED",why) end
         out.planState=plan.state
         out.plannedSteps=plan.plannedSteps
         out.requestedSteps=plan.requestedSteps
         out.terminalCandidates=plan.terminalCandidates
+        out.blockers=plan.blockers
+        out.hasPreDamageSnapshot=plan.hasPreDamageSnapshot
         if #plan.steps==0 then return stop("REFUSED","WORK_EXECUTOR_NO_NOMINAL_STEP") end
         local grid={}
         local terrain,unit=j.terrain,j.unitM
@@ -146,7 +148,10 @@ function E:run()
         local function peak(v,initial)
             local p=v.p
             local a,c,d,e=at(p,-1,0),at(p,1,0),at(p,0,-1),at(p,0,1)
-            local function y(w)return initial and w.p.beforeY or w.y end
+            local function y(w)
+                if initial=="baseline" then return w.p.baselineY end
+                return initial and w.p.beforeY or w.y
+            end
             return math.max(0,y(v)-(y(a)+y(c))*0.5,y(v)-(y(d)+y(e))*0.5)
         end
         -- Same constraints as nominal planner, applied to ACTUAL geometry
@@ -158,7 +163,11 @@ function E:run()
                 if dx~=0 or dz~=0 then
                     local n=at(p,dx,dz)
                     local bound=self.gradient*unit*math.sqrt(dx*dx+dz*dz)
-                    if math.abs(nextY-n.y)>math.max(bound,math.abs(p.beforeY-n.p.beforeY))+EPS then return false end
+                    local limit=math.max(bound,math.abs(p.beforeY-n.p.beforeY))
+                    if p.baselineY and n.p.baselineY then
+                        limit=math.max(limit,math.abs(p.baselineY-n.p.baselineY))
+                    end
+                    if math.abs(nextY-n.y)>limit+EPS then return false end
                     if n.p.originalY and math.abs((p.originalY-nextY)-(n.p.originalY-n.y))
                         >math.max(bound,math.abs(p.depthM-n.p.depthM))+EPS then return false end
                 end
@@ -166,7 +175,9 @@ function E:run()
             local old=v.y;v.y=nextY
             local ok=true
             for _,n in ipairs({v,at(p,-1,0),at(p,1,0),at(p,0,-1),at(p,0,1)}) do
-                if peak(n,false)>math.max(peak(n,true),self.gradient*unit)+EPS then ok=false end
+                local limit=math.max(peak(n,true),self.gradient*unit)
+                if plan.hasPreDamageSnapshot then limit=math.max(limit,peak(n,"baseline")) end
+                if peak(n,false)>limit+EPS then ok=false end
             end
             v.y=old
             return ok

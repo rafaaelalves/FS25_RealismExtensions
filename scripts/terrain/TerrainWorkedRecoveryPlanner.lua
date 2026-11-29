@@ -5,7 +5,7 @@
 RealismExtensionsTerrainWorkedRecoveryPlanner =
     RealismExtensionsTerrainWorkedRecoveryPlanner or {}
 local P=RealismExtensionsTerrainWorkedRecoveryPlanner
-P.VERSION=1
+P.VERSION=2
 P.MAX_STEPS=16
 local EPS=0.000001
 local function finite(v)
@@ -15,7 +15,7 @@ local function key(x,z) return tostring(x)..":"..tostring(z) end
 local function integer(v)
     return finite(v) and v==math.floor(v) and math.abs(v)<=9999990
 end
-function P.plan(j,ix,iz,radius,q,gradient,maxSteps,observer)
+function P.plan(j,ix,iz,radius,q,gradient,maxSteps,observer,preDamage)
     local W=observer or RealismExtensionsTerrainWorkedPatchShadow
     if not W or type(j)~="table" or j.quarantined
         or j.pendingCount~=0 or j.reservedObservationSlots~=0
@@ -29,6 +29,13 @@ function P.plan(j,ix,iz,radius,q,gradient,maxSteps,observer)
         or not finite(gradient) or gradient<=0 or gradient>0.20
         or not integer(maxSteps) or maxSteps<1 or maxSteps>P.MAX_STEPS then
         return nil,"WORK_RECOVERY_PLAN_INPUT_INVALID"
+    end
+    -- Optional complete pre-damage snapshot is research-only. The
+    -- disposable adapter must have captured it before its own verified
+    -- writes and guarded all unchanged heights throughout the trial.
+    -- Do not infer this snapshot from a historical rut or current slope.
+    if preDamage~=nil and type(preDamage)~="table" then
+        return nil,"WORK_RECOVERY_BASELINE_INVALID"
     end
     local u=j.unitM
     local points,grid,steps={}, {}, {}
@@ -56,6 +63,13 @@ function P.plan(j,ix,iz,radius,q,gradient,maxSteps,observer)
                 end
                 p.originalY=o.preREHeightM
                 p.depthM=o.preREHeightM-y
+            end
+            if preDamage then
+                local original=preDamage[k]
+                if not finite(original) or math.abs(original-(p.originalY or y))>EPS then
+                    return nil,"WORK_RECOVERY_BASELINE_MISMATCH:"..k
+                end
+                p.baselineY=original
             end
             if not p.halo then
                 local credit,why=W.previewCredit(j,k,q)
@@ -85,31 +99,34 @@ function P.plan(j,ix,iz,radius,q,gradient,maxSteps,observer)
         end
     end
     local function at(p,dx,dz) return grid[key(p.ix+dx,p.iz+dz)] end
-    local function peak(p,old)
+    local function peak(p,field)
         local a,b,c,d=at(p,-1,0),at(p,1,0),at(p,0,-1),at(p,0,1)
         if not (a and b and c and d) then return nil end
-        local field=old and "beforeY" or "y"
         return math.max(0,p[field]-(a[field]+b[field])*0.5,
             p[field]-(c[field]+d[field])*0.5)
     end
     local function eligible(p)
         if p.steps>=p.capSteps then return false end
         local nextY=p.beforeY+(p.steps+1)*q
-        if nextY>p.originalY or (p.steps+1)*q>p.creditM then return false end
+        if nextY>p.originalY or (p.steps+1)*q>p.creditM then return false,"CREDIT_OR_ORIGINAL_LIMIT" end
         for dx=-1,1 do for dz=-1,1 do
             if dx~=0 or dz~=0 then
                 local n=at(p,dx,dz)
                 local bound=gradient*u*math.sqrt(dx*dx+dz*dz)
                 -- Existing slope can be steep, but do not worsen an edge
                 -- beyond its ORIGINAL observed magnitude or the test cap.
-                if math.abs(nextY-n.y)>math.max(bound,math.abs(p.beforeY-n.beforeY))+EPS then
-                    return false
+                local edgeLimit=math.max(bound,math.abs(p.beforeY-n.beforeY))
+                if p.baselineY and n.baselineY then
+                    edgeLimit=math.max(edgeLimit,math.abs(p.baselineY-n.baselineY))
+                end
+                if math.abs(nextY-n.y)>edgeLimit+EPS then
+                    return false,"ABSOLUTE_EDGE:"..n.key
                 end
                 if n.originalY then
                     local residual=p.originalY-nextY
                     local other=n.originalY-n.y
                     if math.abs(residual-other)>math.max(bound,
-                        math.abs(p.depthM-n.depthM))+EPS then return false end
+                        math.abs(p.depthM-n.depthM))+EPS then return false,"RESIDUAL_EDGE:"..n.key end
                 end
             end
         end end
@@ -118,12 +135,14 @@ function P.plan(j,ix,iz,radius,q,gradient,maxSteps,observer)
         -- the starting peak, except within the explicit research envelope.
         local oldY=p.y
         p.y=nextY
-        local allowed=true
+        local allowed,why=true,nil
         for _,v in ipairs({p,at(p,-1,0),at(p,1,0),at(p,0,-1),at(p,0,1)}) do
-            if peak(v,false)>math.max(peak(v,true),gradient*u)+EPS then allowed=false end
+            local limit=math.max(peak(v,"beforeY"),gradient*u)
+            if preDamage then limit=math.max(limit,peak(v,"baselineY")) end
+            if peak(v,"y")>limit+EPS then allowed=false;why="AXIAL_PEAK:"..v.key;break end
         end
         p.y=oldY
-        return allowed
+        return allowed,why
     end
     while #steps<maxSteps do
         local best
@@ -147,6 +166,7 @@ function P.plan(j,ix,iz,radius,q,gradient,maxSteps,observer)
     if j.quarantined or j.pendingCount~=0 or j.reservedObservationSlots~=0
         or j.unitM~=u then return nil,"WORK_RECOVERY_SNAPSHOT_CHANGED" end
     local withheld=0
+    local blockers={}
     for _,p in ipairs(points) do
         local y=j:getHeight(p.x,p.z)
         if not finite(y) or math.abs(y-p.beforeY)>EPS
@@ -164,8 +184,12 @@ function P.plan(j,ix,iz,radius,q,gradient,maxSteps,observer)
                 return nil,"WORK_RECOVERY_CREDIT_CHANGED:"..p.key
             end
         end
-        if p.steps<p.capSteps and not eligible(p) then
-            withheld=withheld+p.capSteps-p.steps
+        if p.steps<p.capSteps then
+            local allowed,why=eligible(p)
+            if not allowed then
+                withheld=withheld+p.capSteps-p.steps
+                blockers[#blockers+1]={key=p.key,reason=why or "STEP_UNAVAILABLE"}
+            end
         end
         p.nominalTargetY=p.y
         p.nominalRemainingDepthM=p.originalY and p.originalY-p.y or nil
@@ -180,6 +204,7 @@ function P.plan(j,ix,iz,radius,q,gradient,maxSteps,observer)
         plannedSteps=#steps,remainingSteps=remaining,
         locallyWithheldSteps=withheld,terminalCandidates=terminal,
         creditVertices=creditVertices,quantumM=q,gradient=gradient,
+        blockers=blockers,hasPreDamageSnapshot=preDamage~=nil,
         doesNotWrite=true,authorizesMainWrite=false},nil
 end
 return P
