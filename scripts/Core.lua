@@ -399,6 +399,11 @@ function RealismExtensionsCore:update(dt)
                 RealismExtensionsDiagnostics.info(
                     runtime.absoluteShadow:summary())
             end
+            if RealismExtensionsConfig.modules.TerrainPermanentActuator=="SHADOW"
+                and RealismExtensionsTerrainWorkedPatchShadow~=nil then
+                RealismExtensionsDiagnostics.info(
+                    RealismExtensionsTerrainWorkedPatchShadow.summary())
+            end
             if RealismExtensionsTerrainControlledWriteTrial~=nil
                 and RealismExtensionsTerrainControlledWriteTrial.enabled() then
                 local t=RealismExtensionsTerrainControlledWriteTrial

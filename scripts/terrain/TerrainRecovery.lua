@@ -290,6 +290,9 @@ function Recovery.resetRuntimeState()
     if RealismExtensionsTerrainPassTracker ~= nil then
         RealismExtensionsTerrainPassTracker.reset()
     end
+    if RealismExtensionsTerrainWorkedPatchShadow ~= nil then
+        RealismExtensionsTerrainWorkedPatchShadow.reset()
+    end
 end
 
 if Recovery.stats == nil then
@@ -2169,8 +2172,9 @@ local function processTillageArea(
     end
 
     -- Observation-only: no change to recovery scheduling or native terrain.
+    local passId
     if enabled() and RealismExtensionsTerrainPassTracker ~= nil then
-        RealismExtensionsTerrainPassTracker.observe(
+        passId=RealismExtensionsTerrainPassTracker.observe(
             operation or {
                 vehicle = vehicle,
                 operationKind = operationKind,
@@ -2220,6 +2224,18 @@ local function processTillageArea(
             local perfStarted = RealismExtensionsTerrainPerformance ~= nil
                 and RealismExtensionsTerrainPerformance.begin() or nil
 
+            local mods=RealismExtensionsConfig and RealismExtensionsConfig.modules
+            local rt=RealismExtensionsTerrainRuntime
+            local shadow=RealismExtensionsTerrainWorkedPatchShadow
+            if g_server~=nil and enabled() and mods
+                and mods.TerrainPermanentActuator=="SHADOW"
+                and rt and rt.geometryJournal and shadow and passId~=nil then
+                local ok=pcall(shadow.observe,operation,passId,rt.geometryJournal)
+                if not ok then
+                    Recovery.stats.workedPatchShadowErrors=
+                        (Recovery.stats.workedPatchShadowErrors or 0)+1
+                end
+            end
             recoverWorkedArea(
                 vehicle,
                 workArea,
