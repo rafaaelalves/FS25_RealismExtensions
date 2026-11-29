@@ -5,7 +5,7 @@
 RealismExtensionsTerrainWorkedRecoveryPlanner =
     RealismExtensionsTerrainWorkedRecoveryPlanner or {}
 local P=RealismExtensionsTerrainWorkedRecoveryPlanner
-P.VERSION=2
+P.VERSION=3
 P.MAX_STEPS=16
 local EPS=0.000001
 local function finite(v)
@@ -47,12 +47,14 @@ function P.plan(j,ix,iz,radius,q,gradient,maxSteps,observer,preDamage)
             local k=key(x,z)
             local y=j:getHeight(x*u,z*u)
             if not finite(y) then return nil,"WORK_RECOVERY_HEIGHT_UNAVAILABLE:"..k end
-            if j.pendingByVertex[k] or j.recoveryFences[k] then
+            local fence=j.recoveryFences[k]
+            local partial=fence and W.partialReference and W.partialReference(j,k)
+            if j.pendingByVertex[k] or (fence and not partial) then
                 return nil,"WORK_RECOVERY_PENDING_OR_FENCED:"..k
             end
             local o=j.observations[k]
             local p={key=k,ix=x,iz=z,x=x*u,z=z*u,beforeY=y,y=y,
-                owner=o,steps=0,capSteps=0,
+                owner=o,fence=fence,partialRecovery=partial==true,steps=0,capSteps=0,
                 halo=math.abs(x-ix)>radius or math.abs(z-iz)>radius}
             if o then
                 if o.owned~=true or o.x~=p.x or o.z~=p.z
@@ -171,7 +173,8 @@ function P.plan(j,ix,iz,radius,q,gradient,maxSteps,observer,preDamage)
         local y=j:getHeight(p.x,p.z)
         if not finite(y) or math.abs(y-p.beforeY)>EPS
             or j.observations[p.key]~=p.owner or j.pendingByVertex[p.key]
-            or j.recoveryFences[p.key]
+            or j.recoveryFences[p.key]~=p.fence
+            or (p.fence and not W.partialReference(j,p.key))
             or (p.owner and (p.owner.owned~=true or p.owner.preREHeightM~=p.originalY
                 or p.owner.x~=p.x or p.owner.z~=p.z
                 or not finite(p.owner.observedHeightM)
@@ -193,7 +196,7 @@ function P.plan(j,ix,iz,radius,q,gradient,maxSteps,observer,preDamage)
         end
         p.nominalTargetY=p.y
         p.nominalRemainingDepthM=p.originalY and p.originalY-p.y or nil
-        p.owner=nil -- no mutable journal entries escape the diagnostic
+        p.owner=nil;p.fence=nil -- no mutable journal entries escape the diagnostic
     end
     local remaining=requested-#steps
     local state=requested==0 and (terminal>0 and "TERMINAL_RESEARCH_ONLY" or "NO_WHOLE_CREDIT")

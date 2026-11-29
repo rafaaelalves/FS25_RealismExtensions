@@ -6,7 +6,7 @@
 RealismExtensionsTerrainWorkedRecoveryExecutor =
     RealismExtensionsTerrainWorkedRecoveryExecutor or {}
 local E=RealismExtensionsTerrainWorkedRecoveryExecutor
-E.VERSION=2
+E.VERSION=3
 E.MAX_CALLS=8
 local EPS=0.000001
 local function finite(v)
@@ -40,7 +40,8 @@ function E.new(o)
     end
     return setmetatable({j=o.journal,b=o.budget,q=o.quantumM,
         ix=o.ix,iz=o.iz,radius=o.radius,gradient=o.gradient,
-        limit=o.maxCalls,observer=o.observer,preDamage=o.preDamage,verifyExclusive=o.verifyExclusive,
+        limit=o.maxCalls,observer=o.observer,preDamage=o.preDamage,
+        continuationClock=o.continuationClock,verifyExclusive=o.verifyExclusive,
         writeHeight=o.writeHeight,consumed=false},{__index=E})
 end
 function E:run()
@@ -65,6 +66,11 @@ function E:run()
             or b.quarantined or j.quarantined then
             return stop("REFUSED","WORK_EXECUTOR_NOT_READY")
         end
+        if self.continuationClock~=nil and (type(self.continuationClock)~="function"
+            or type(W.transferVerifiedPrefix)~="function" or not self.observer
+            or W==RealismExtensionsTerrainWorkedPatchShadow) then
+            return stop("REFUSED","WORK_EXECUTOR_PRIVATE_CONTINUATION_REQUIRED")
+        end
         local plan,why=P.plan(j,self.ix,self.iz,self.radius,q,self.gradient,self.limit,W,self.preDamage)
         if not plan then return stop("REFUSED",why) end
         out.planState=plan.state
@@ -80,7 +86,11 @@ function E:run()
         for _,s in ipairs(plan.steps) do selected[s.key]=true end
         for _,p in ipairs(plan.points) do
             local o=j.observations[p.key]
-            local v={p=p,y=p.beforeY,owner=o,fence=nil,paid=nil,applied=0}
+            local v={p=p,y=p.beforeY,owner=o,fence=j.recoveryFences[p.key],paid=nil,applied=0}
+            if p.partialRecovery and (not self.continuationClock
+                or not W.partialReference(j,p.key,b)) then
+                return stop("REFUSED","WORK_EXECUTOR_PARTIAL_EPOCH_UNBOUND")
+            end
             grid[p.key]=v
             if p.creditM then
                 out.credits[p.key]={initialM=p.creditM,remainingM=p.creditM,
@@ -89,7 +99,7 @@ function E:run()
             if selected[p.key] then
                 local item=b.entries[p.key]
                 local ok,reason=b:preflightRecovery(p.key,p.depthM,q)
-                if not ok or not item or item.recoveryEpochPending
+                if not ok or not item or (item.recoveryEpochPending==true)~=p.partialRecovery
                     or item.epochTicket~=nil or not finite(item.committedM)
                     or math.abs(item.committedM-p.depthM)>EPS then
                     return stop("REFUSED",reason or "WORK_EXECUTOR_INITIAL_PAID_MISMATCH")
@@ -128,7 +138,7 @@ function E:run()
                     or v.paid.pending~=nil or not finite(v.paid.committedM)
                     or math.abs(v.paid.committedM-(p.originalY-y))>EPS
                     or v.paid.epochTicket~=nil
-                    or (v.applied>0 and v.paid.recoveryEpochPending~=true)) then return false end
+                    or ((v.applied>0 or p.partialRecovery) and v.paid.recoveryEpochPending~=true)) then return false end
                 -- Once a vertex has been recovered, its old SHADOW credit
                 -- cannot be read against the new fence. Use ONLY the local
                 -- receipt-settled balance for this one consumed transaction.
@@ -236,6 +246,12 @@ function E:run()
             out.receipts[#out.receipts+1]={key=s.key,beforeY=receipt.beforeY,
                 afterY=receipt.afterY,actualRaiseM=receipt.actualRaiseM,
                 remainingCreditM=credit.remainingM,completed=receipt.completed}
+        end
+        if self.continuationClock then
+            local now=self.continuationClock()
+            local ok,why=W.transferVerifiedPrefix(j,b,out.receipts,now)
+            if not ok then return stop("FAILED",why or "WORK_EXECUTOR_CREDIT_TRANSFER_FAILED") end
+            out.creditTransferred=true
         end
         return stop("VERIFIED_PREFIX","WORK_EXECUTOR_IMMEDIATE_PRIVATE_ONLY")
     end

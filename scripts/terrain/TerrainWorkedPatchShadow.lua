@@ -5,9 +5,12 @@
 -- certified coverage or native interpolation support.
 -- Each observer has independent pass masks and credit. The default
 -- observer remains attached to the live SHADOW journal.
-local function newObserver()
+local function newObserver(options)
 local W={}
-W.VERSION=3
+local privateContinuation=type(options)=="table" and options.privateContinuation==true
+local continuations={}
+local boundaryMs=nil
+W.VERSION=4
 W.SAMPLES=8
 W.MIN_COVERAGE=0.75 -- research threshold, not native admission
 W.MAX_BBOX=120
@@ -22,6 +25,7 @@ end
 function W.reset()
     W.byVehicle=setmetatable({}, {__mode="k"})
     W.credits={};W.creditCount=0;W.creditJournal=nil
+    continuations={};boundaryMs=nil
     W.stats={creditedPassVertices=0,creditRejected=0,creditInvalidated=0,
         creditCapacity=0,creditOverlap=0,creditAddedM=0,
         events=0,rejected=0,bboxRefused=0,noReference=0,
@@ -48,11 +52,43 @@ end
 local function bindJournal(j)
     if W.creditJournal~=j then
         W.credits={};W.creditCount=0;W.creditJournal=j
+        continuations={};boundaryMs=nil
     end
 end
+-- A partial recovery fence is never a fresh wheel epoch. Only this
+-- explicitly private observer can retain a receipt-bound agricultural
+-- continuation. A saved fence or an arbitrary owned rut is insufficient.
+function W.partialReference(j,k,b)
+    local c=continuations[k]
+    local rt=RealismExtensionsTerrainRuntime
+    if not privateContinuation or not c or j~=W.creditJournal
+        or (rt and j==rt.geometryJournal)
+        or j.quarantined or j.pendingByVertex[k] or j.recoveryProofs[k]
+        or (b and b~=c.budget) or c.budget.quarantined then return false end
+    local f=j.recoveryFences[k]
+    local o=j.observations[k]
+    local item=c.budget.entries[k]
+    local a=item and item.recoveryAnchor
+    local y=j:getHeight(c.x,c.z)
+    return f==c.fence and f.trusted==true and f.accounted==true
+        and f.pendingProof~=true and f.completed==false
+        and f.x==c.x and f.z==c.z and f.originalY==c.originalY
+        and f.observedHeightM==c.afterY
+        and o==c.owner and o.owned==true and o.x==c.x and o.z==c.z
+        and o.preREHeightM==c.originalY and o.observedHeightM==c.afterY
+        and finite(y) and math.abs(y-c.afterY)<=0.000001
+        and item==c.item and item.mode=="TARGET" and not item.pending
+        and item.recoveryEpochPending==true and item.epochTicket==nil
+        and item.authorizedTargetM==nil and item.debtM==0
+        and item.committedM==c.depthM and item.demandTargetM==c.depthM
+        and a==c.anchor and a.journal==j and a.key==k
+        and a.x==c.x and a.z==c.z and a.originalY==c.originalY
+        and a.afterY==c.afterY and a.recoveredDepthM==c.depthM
+        and a.completed==false
+end
 local function currentReference(j,k,row)
-    if not j or j.quarantined or j.recoveryFences[k]~=nil
-        or j.pendingByVertex[k]~=nil then return false end
+    if not j or j.quarantined or j.pendingByVertex[k]~=nil
+        or (j.recoveryFences[k]~=nil and not W.partialReference(j,k)) then return false end
     local o=j.observations[k]
     return type(o)=="table" and finite(o.x) and finite(o.z)
         and sameReference(row,o,j:getHeight(o.x,o.z))
@@ -95,6 +131,10 @@ function W.observe(operation,passId,journal)
         return nil,"WORK_EVIDENCE_UNAVAILABLE"
     end
     bindJournal(journal)
+    if boundaryMs and (not finite(operation.nowMs) or operation.nowMs<=boundaryMs) then
+        st.rejected=st.rejected+1
+        return nil,"WORK_BEFORE_RECOVERY_BOUNDARY"
+    end
     local g=operation.geometry
     local profile=operation.toolProfile
     if type(g)~="table" or type(profile)~="table"
@@ -159,7 +199,8 @@ function W.observe(operation,passId,journal)
             or not finite(o.observedHeightM) or o.x~=ix*u or o.z~=iz*u then
             st.untrusted=st.untrusted+1
             if row then row.invalid=true end
-        elseif journal.recoveryFences[k]~=nil or journal.pendingByVertex[k]~=nil then
+        elseif (journal.recoveryFences[k]~=nil and not W.partialReference(journal,k))
+            or journal.pendingByVertex[k]~=nil then
             st.epochBlocked=st.epochBlocked+1
             if row then row.invalid=true end
         else
@@ -253,6 +294,7 @@ function W.closePass(vehicle,kind,summary)
         or summary.discontinuous==true
         or (summary.reason~="INACTIVE" and summary.reason~="IDLE" and summary.reason~="GAP")
         or not finite(summary.startedMs) or not finite(summary.lastActiveMs)
+        or (boundaryMs and summary.startedMs<=boundaryMs)
         or not finite(summary.distanceM) or summary.distanceM<pass.unit
         or summary.lastActiveMs-summary.startedMs<W.MIN_PASS_MS then
         W.stats.creditRejected=W.stats.creditRejected+1
@@ -289,6 +331,87 @@ function W.closePass(vehicle,kind,summary)
         end
     end
     return count
+end
+-- Called only after a verified executor prefix, never from an ordinary
+-- work event. Validate the entire measured receipt chain before changing
+-- any credit. The journal's accounted fence and paid recovery anchor are
+-- indispensable; this does not consume or remove the wheel replay fence.
+function W.transferVerifiedPrefix(j,b,receipts,nowMs)
+    local rt=RealismExtensionsTerrainRuntime
+    if not privateContinuation or j~=W.creditJournal or (rt and
+        (j==rt.geometryJournal or b==rt.absoluteHeightBudget))
+        or not finite(nowMs) or (boundaryMs and nowMs<=boundaryMs)
+        or j.quarantined or b.quarantined or j.pendingCount~=0
+        or j.reservedObservationSlots~=0 or type(receipts)~="table"
+        or #receipts<1 or #receipts>8 then return false,"TRANSFER_CONTEXT_INVALID" end
+    local staged={}
+    for _,r in ipairs(receipts) do
+        local k=r.key
+        local c=W.credits[k]
+        if not c or not finite(c.lastEndMs) or nowMs<=c.lastEndMs
+            or not finite(r.beforeY) or not finite(r.afterY)
+            or not finite(r.actualRaiseM) or r.actualRaiseM<=0
+            or r.actualRaiseM~=r.afterY-r.beforeY
+            or r.afterY>c.originalY then return false,"TRANSFER_RECEIPT_INVALID" end
+        local s=staged[k]
+        if not s then
+            s={old=c,y=c.beforeY,balance=c.creditM}
+            staged[k]=s
+        end
+        if s.completed or math.abs(s.y-r.beforeY)>0.000001
+            or r.actualRaiseM>s.balance then return false,"TRANSFER_CHAIN_INVALID" end
+        s.y=r.afterY;s.balance=s.balance-r.actualRaiseM;s.completed=r.completed
+        if math.abs(s.balance-r.remainingCreditM)>0.000000001 then
+            return false,"TRANSFER_BALANCE_MISMATCH"
+        end
+    end
+    for k,s in pairs(staged) do
+        local c=s.old
+        local f=j.recoveryFences[k]
+        local item=b.entries[k]
+        local a=item and item.recoveryAnchor
+        local o=j.observations[k]
+        local depth=c.originalY-s.y
+        if not f or f.trusted~=true or f.accounted~=true or f.pendingProof
+            or j.recoveryProofs[k] or j.pendingByVertex[k]
+            or f.originalY~=c.originalY or f.observedHeightM~=s.y
+            or f.completed~=s.completed or not item or item.mode~="TARGET"
+            or item.pending or not item.recoveryEpochPending or item.epochTicket
+            or item.authorizedTargetM or item.debtM~=0
+            or item.committedM~=depth or item.demandTargetM~=depth
+            or not a or a.journal~=j or a.key~=k or a.originalY~=c.originalY
+            or a.afterY~=s.y or a.recoveredDepthM~=depth
+            or a.completed~=s.completed or a.x~=f.x or a.z~=f.z
+            or not finite(f.x) or not finite(f.z)
+            or j:getHeight(f.x,f.z)~=s.y
+            or (s.completed and (o~=nil or depth~=0))
+            or (not s.completed and (o~=c.owner or not o.owned
+                or o.preREHeightM~=c.originalY or o.observedHeightM~=s.y
+                or o.x~=f.x or o.z~=f.z or depth<0.003))
+            or s.balance<0 or s.balance>depth+0.000000001 then
+            return false,"TRANSFER_SETTLEMENT_MISMATCH:"..k
+        end
+        s.fence=f;s.item=item;s.anchor=a;s.depth=depth
+    end
+    -- Invalidate all in-flight work masks across the geometry boundary;
+    -- later credit requires a completely new pass start timestamp.
+    W.byVehicle=setmetatable({}, {__mode="k"})
+    boundaryMs=nowMs
+    for k,s in pairs(staged) do
+        local c=s.old
+        if s.completed then
+            continuations[k]=nil
+            W.credits[k]=nil;W.creditCount=W.creditCount-1
+        else
+            local f=s.fence
+            continuations[k]={fence=f,owner=c.owner,budget=b,item=s.item,
+                anchor=s.anchor,x=f.x,z=f.z,originalY=c.originalY,
+                afterY=s.y,depthM=s.depth}
+            c.beforeY=s.y;c.depthM=s.depth;c.creditM=math.min(s.balance,s.depth)
+            c.lastEndMs=nowMs
+        end
+    end
+    return true
 end
 -- Caller supplies research q; never guess a universal map quantum.
 -- A measured terminal deficit can differ from nominal q by float
