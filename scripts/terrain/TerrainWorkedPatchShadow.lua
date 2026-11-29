@@ -3,10 +3,11 @@
 -- callback does NOT prove every location inside its work parallelogram
 -- was actually processed. Grid samples estimate geometric union, not
 -- certified coverage or native interpolation support.
-RealismExtensionsTerrainWorkedPatchShadow =
-    RealismExtensionsTerrainWorkedPatchShadow or {}
-local W=RealismExtensionsTerrainWorkedPatchShadow
-W.VERSION=2
+-- Each observer has independent pass masks and credit. The default
+-- observer remains attached to the live SHADOW journal.
+local function newObserver()
+local W={}
+W.VERSION=3
 W.SAMPLES=8
 W.MIN_COVERAGE=0.75 -- research threshold, not native admission
 W.MAX_BBOX=120
@@ -318,3 +319,8 @@ function W.summary()
         s.creditInvalidated,s.creditCapacity,s.creditOverlap)
 end
 return W
+end
+RealismExtensionsTerrainWorkedPatchShadow =
+    RealismExtensionsTerrainWorkedPatchShadow or newObserver()
+RealismExtensionsTerrainWorkedPatchShadow.newObserver=newObserver
+return RealismExtensionsTerrainWorkedPatchShadow

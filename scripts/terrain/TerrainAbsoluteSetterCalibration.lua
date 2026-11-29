@@ -712,6 +712,254 @@ function Cal.runPatchRoundTrip(quantumInput,confirmation)
         or "PATCH_ROUNDTRIP_NOT_VERIFIED"
 end
 
+-- Multi-phase disposable agricultural experiment. One synthetic depression
+-- (two verified DOWN calls), real observed tillage, at most one UP call.
+-- No automatic writer, synthetic work evidence, or persisted private ledger.
+-- Real work may alter MAIN or another writer may submit: any such evidence
+-- invalidates the trial instead of rebasing the reference.
+local worked
+local WORK_EPS=0.000001
+local function workFail(s,why)
+    s.state="FAILED";s.reason=why
+    s.j:quarantine("WORKED_TRIAL_"..tostring(why))
+    s.b.quarantined=true
+    report("WORKED TRIAL FAILED "..tostring(why).." QUIT_COPY_WITHOUT_SAVE")
+    return false
+end
+function Cal.resetWorkedTrial()
+    worked=nil
+end
+local function workGuard(s,clearContacts)
+    local mission=g_currentMission
+    local cfg=RealismExtensionsConfig and RealismExtensionsConfig.modules
+    local tr=RealismExtensionsTerrainControlledWriteTrial
+    local qp=RealismExtensionsTerrainNativeQueueProbe
+    local sp=RealismExtensionsTerrainNativeSpatialProbe
+    local rt=s.ctx.rt
+    local j=s.ctx.journal
+    if mission~=s.mission or not mission or mission.missionInfo~=s.info
+        or s.info.isValid~=true or s.info.savegameDirectory~=s.directory
+        or (s.info.mapId or s.info.mapTitle)~=s.map
+        or not finite(mission.time) or mission.time<s.started
+        or mission.time-s.started>300000
+        or RealismExtensionsTerrainRuntime~=rt or rt.geometryJournal~=j
+        or rt.writer~=s.ctx.writer or j.quarantined or j.pendingCount~=0
+        or j.reservedObservationSlots~=0 or rt.absoluteHeightBudget~=nil
+        or j.terrain~=s.terrain or j.unitM~=s.unit
+        or rt.writer.nativeCausalPending or rt.writer:getQueueSize()~=0
+        or not cfg or cfg.TerrainPermanentActuator~="SHADOW"
+        or cfg.TerrainControlledWriteTrial~=true or cfg.TerrainRecovery~=true
+        or cfg.TerrainDeformation~=true or cfg.TerrainCausalRecovery~=true
+        or not tr or not tr.isSinglePlayer() or tr.armed or tr.pending or tr.reserved
+        or not qp or qp.owner~=s.queueOwner or not qp.pollIntegrity()
+        or not sp or sp.owner~=s.spatialOwner or not sp.checkIntegrity()
+        or not qp.stats or not sp.stats or qp.stats~=s.queueStats
+        or sp.stats~=s.spatialStats
+        or qp.stats.submissions~=s.queueCount
+        or sp.stats.directSubmissions~=s.directCount
+        or sp.stats.queueSubmissions~=s.spatialCount
+        or (s.state~="PREPARING" and rt.nativeDamageQuarantined~=true)
+        or s.j.quarantined or s.b.quarantined then return false end
+    if clearContacts then
+        local contacts=RealismExtensionsLoadedContactRegistry
+        if not contacts or type(contacts.overlapsCircle)~="function"
+            or contacts.overlapsCircle(s.ctx.x,s.ctx.z,4.5*s.unit,mission.time)~=false then
+            return false
+        end
+    end
+    for _,v in ipairs(s.points) do
+        local y=j:getHeight(v.x,v.z)
+        if not finite(y) or math.abs(y-v.y)>WORK_EPS
+            or j.observations[v.key]~=nil or j.recoveryFences[v.key]~=nil
+            or j.pendingByVertex[v.key]~=nil then return false end
+    end
+    return true
+end
+function Cal.startWorkedTrial(quantumInput,confirmation)
+    if confirmation~="COPY" then return false,report("WORKED START COPY_REQUIRED") end
+    local q=tonumber(quantumInput)
+    if not finite(q) or q<0.003 or q>0.006 then
+        return false,report("WORKED START INVALID_QUANTUM")
+    end
+    local ctx,why=absoluteContext(2*q)
+    if not ctx then return false,report("WORKED START REFUSED "..tostring(why)) end
+    local J=RealismExtensionsTerrainGeometryJournal
+    local B=RealismExtensionsTerrainQuantizedHeightBudget
+    local D=RealismExtensionsTerrainAbsoluteVertexCandidate
+    local W=RealismExtensionsTerrainWorkedPatchShadow
+    local E=RealismExtensionsTerrainWorkedRecoveryExecutor
+    local qp=RealismExtensionsTerrainNativeQueueProbe
+    local sp=RealismExtensionsTerrainNativeSpatialProbe
+    local mission=g_currentMission
+    local info=mission and mission.missionInfo
+    if not J or not B or not D or not E or not W or type(W.newObserver)~="function"
+        or not info or info.isValid~=true or type(info.savegameDirectory)~="string"
+        or info.savegameDirectory=="" or not (info.mapId or info.mapTitle)
+        or not finite(mission.time) or not qp.stats or not sp.stats
+        or not finite(qp.stats.submissions) or not finite(sp.stats.directSubmissions)
+        or not finite(sp.stats.queueSubmissions) then
+        return false,report("WORKED START CONTEXT_OR_OBSERVERS_UNAVAILABLE")
+    end
+    local u=ctx.unitM
+    local ix,iz=math.floor(ctx.x/u+0.5),math.floor(ctx.z/u+0.5)
+    local s={state="PREPARING",ctx=ctx,mission=mission,info=info,
+        directory=info.savegameDirectory,map=info.mapId or info.mapTitle,
+        started=mission.time,unit=u,terrain=ctx.journal.terrain,q=q,
+        ix=ix,iz=iz,key=tostring(ix)..":"..tostring(iz),
+        points={},calls=0,queueOwner=qp.owner,spatialOwner=sp.owner,
+        queueStats=qp.stats,spatialStats=sp.stats,queueCount=qp.stats.submissions,
+        directCount=sp.stats.directSubmissions,spatialCount=sp.stats.queueSubmissions,
+        observer=W.newObserver()}
+    for x=ix-3,ix+3 do for z=iz-3,iz+3 do
+        local k=tostring(x)..":"..tostring(z)
+        local y=ctx.journal:getHeight(x*u,z*u)
+        if not finite(y) or ctx.journal.observations[k]~=nil
+            or ctx.journal.recoveryFences[k]~=nil or ctx.journal.pendingByVertex[k]~=nil then
+            return false,report("WORKED START FRESH_HALO_REQUIRED "..k)
+        end
+        local v={key=k,x=x*u,z=z*u,y=y}
+        s.points[#s.points+1]=v
+        if k==s.key then s.center=v;s.originalY=y end
+    end end
+    s.j=J.new(s.terrain,{unitM=u,maxObservations=49,maxRecoveryFences=1,
+        sample=function(x,z)return ctx.journal:getHeight(x,z) end})
+    s.b=assert(B.new({quantumM=q,toleranceM=0.00005}))
+    local ok,clear=pcall(workGuard,s,true)
+    if not ok or not clear then return false,report("WORKED START FULL_HALO_NOT_CLEAR") end
+    Cal.used=true
+    Cal.pendingWitness=nil;Cal.persistRequested=false
+    Cal.witnessSaveAttempted=false;Cal.witnessOriginMission=nil
+    Cal.witnessOriginInfo=nil;Cal.witnessOriginDirectory=nil
+    worked=s
+    -- Even during waiting, normal native writers stay quarantined.
+    ctx.rt.nativeDamageQuarantined=true
+    local function lower()
+        local Dn=assert(D.new({journal=s.j,budget=s.b,explicitWrite=true,
+            verifyExclusive=function()return workGuard(s,true) end,
+            writeHeight=function(x,z,target)
+                if s.calls>=2 or x~=ctx.x or z~=ctx.z or not workGuard(s,true)
+                    or math.abs(target-(s.center.y-0.75*q))>WORK_EPS then return false end
+                s.calls=s.calls+1
+                return setTerrainHeightAtWorldPos(s.terrain,x,0,z,target)
+            end}))
+        for i=1,2 do
+            local before=s.center.y
+            local result,reason=Dn:applyOne(ctx.x,ctx.z,i*q,"CUMULATIVE")
+            if not result or result.verified~=true or s.calls~=i
+                or not finite(result.afterY) or math.abs(result.beforeY-before)>WORK_EPS
+                or math.abs((before-result.afterY)-q)>WORK_EPS then
+                return false,reason or "DOWN_RECEIPT_MISMATCH"
+            end
+            s.center.y=result.afterY
+            if not workGuard(s,true) then return false,"DOWN_HALO_CHANGED" end
+            local owner=s.j.observations[s.key]
+            local b=s.b.entries[s.key]
+            if not owner or owner.owned~=true or owner.preREHeightM~=s.originalY
+                or math.abs(owner.observedHeightM-s.center.y)>WORK_EPS
+                or not b or math.abs(b.committedM-(s.originalY-s.center.y))>WORK_EPS then
+                return false,"DOWN_PAID_REFERENCE_MISMATCH"
+            end
+            report(string.format("WORKED DOWN step=%d key=%s before=%.12f after=%.12f",
+                i,s.key,before,s.center.y))
+        end
+        return true
+    end
+    local ran,success,reason=pcall(lower)
+    if not ran or not success then
+        if s.calls>0 then ctx.journal:quarantine("DISPOSABLE_WORKED_DOWN_UNVERIFIED") end
+        return workFail(s,ran and reason or success)
+    end
+    s.state="OBSERVING";s.readyMs=mission.time
+    report(string.format("WORKED START READY key=%s x=%.3f z=%.3f original=%.12f depthM=%.12f calls=2 PRIVATE NO_SAVE WAIT_REAL_PASS",
+        s.key,ctx.x,ctx.z,s.originalY,s.originalY-s.center.y))
+    return true,"WORKED_START_READY"
+end
+-- Invoked only from real tillage post callback; private observer receives
+-- the same operation, never replaces the live observer or tracker.
+function Cal.observeWorkedTrial(operation,passId)
+    local s=worked
+    if not s or s.state~="OBSERVING" then return end
+    if not workGuard(s,false) then workFail(s,"OBSERVATION_CONTEXT_CHANGED");return end
+    if not finite(operation.nowMs) or operation.nowMs<=s.readyMs then return end
+    s.observer.observe(operation,passId,s.j)
+end
+function Cal.closeWorkedTrial(vehicle,kind,summary)
+    local s=worked
+    if not s or s.state~="OBSERVING" then return end
+    if not workGuard(s,false) then workFail(s,"PASS_CLOSE_CONTEXT_CHANGED");return end
+    if not finite(summary.startedMs) or summary.startedMs<=s.readyMs then
+        -- A pass that started before the synthetic depression is not
+        -- evidence of work performed entirely after its creation.
+        s.observer.byVehicle[vehicle]=nil
+        return
+    end
+    local count=s.observer.closePass(vehicle,kind,summary)
+    if count>0 then
+        local p=s.observer.previewCredit(s.j,s.key,s.q)
+        if p then report(string.format("WORKED PASS CREDIT key=%s passes=%d creditM=%.12f steps=%d NO_WRITE",
+            s.key,p.passes,p.creditM,p.nominalWholeSteps)) end
+    end
+end
+function Cal.workedStatus()
+    local s=worked
+    if not s then return false,report("WORKED STATUS NO_SESSION") end
+    if s.state=="OBSERVING" then
+        local ok,valid=pcall(workGuard,s,false)
+        if not ok or not valid then workFail(s,"STATUS_CONTEXT_CHANGED") end
+    end
+    local p=s.state=="OBSERVING" and s.observer.previewCredit(s.j,s.key,s.q) or nil
+    report(string.format("WORKED STATUS state=%s key=%s calls=%d creditM=%.12f steps=%d passes=%d NO_WRITE",
+        s.state,s.key,s.calls,p and p.creditM or 0,p and p.nominalWholeSteps or 0,p and p.passes or 0))
+    report(s.observer.summary())
+    return s.state=="OBSERVING" and p~=nil and p.nominalWholeSteps>=1
+end
+function Cal.applyWorkedTrial(confirmation)
+    local s=worked
+    if confirmation~="COPY" or not s or s.state~="OBSERVING" then
+        return false,report("WORKED APPLY OBSERVING_COPY_REQUIRED")
+    end
+    local ok,clear=pcall(workGuard,s,false)
+    if not ok or not clear then return workFail(s,"APPLY_CONTEXT_CHANGED") end
+    local p=s.observer.previewCredit(s.j,s.key,s.q)
+    if not p or p.nominalWholeSteps<1 then
+        return false,report("WORKED APPLY NO_COMPLETED_PASS_QUANTUM")
+    end
+    ok,clear=pcall(workGuard,s,true)
+    if not ok or not clear then return false,report("WORKED APPLY WAIT_CLEAR_CONTACTS") end
+    s.state="APPLYING" -- consume before calling the executor
+    local E=RealismExtensionsTerrainWorkedRecoveryExecutor
+    local up=E.new({journal=s.j,budget=s.b,observer=s.observer,
+        quantumM=s.q,ix=s.ix,iz=s.iz,radius=1,gradient=0.02,maxCalls=1,
+        explicitResearchPermission=true,disposableSaveConfirmed=true,privateLedgerConfirmed=true,
+        verifyExclusive=function()return workGuard(s,true) end,
+        writeHeight=function(x,z,target)
+            if s.calls~=2 or x~=s.ctx.x or z~=s.ctx.z
+                or not workGuard(s,true) then return false end
+            s.calls=s.calls+1
+            local result=setTerrainHeightAtWorldPos(s.terrain,x,0,z,target)
+            -- The executor independently reads the actual result and checks
+            -- the full frozen halo. External guard now expects that center
+            -- readback only, not a nominal or invented height.
+            local after=s.ctx.journal:getHeight(x,z)
+            if not finite(after) then return false end
+            s.center.y=after
+            return result
+        end})
+    if not up then return workFail(s,"EXECUTOR_UNAVAILABLE") end
+    local ran,out=pcall(up.run,up)
+    local matched=ran and type(out)=="table" and out.state=="VERIFIED_PREFIX"
+        and out.verified==1 and out.calls==1 and s.calls==3
+    if not matched then
+        if s.calls>=3 then s.ctx.journal:quarantine("DISPOSABLE_WORKED_UP_UNVERIFIED") end
+        return workFail(s,ran and out and out.reason or out)
+    end
+    s.state="COMPLETE"
+    local receipt=out.receipts[1]
+    report(string.format("WORKED RESULT matched=true calls=3 down=2 up=1 key=%s actualRaiseM=%.12f remainingDepthM=%.12f remainingCreditM=%.12f MAIN_ONLY PRIVATE NO_WITNESS QUIT_COPY_WITHOUT_SAVE",
+        s.key,receipt.actualRaiseM,s.originalY-receipt.afterY,receipt.remainingCreditM))
+    return true,"WORKED_IMMEDIATE_PRIVATE_ONLY"
+end
+
 -- Explicit second confirmation AFTER the destructive calibration. Merely
 -- running the old 'absolute' command can never create/save a witness file.
 function Cal.armPersistence(confirmation)

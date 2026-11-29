@@ -273,4 +273,65 @@ setTerrainHeightAtWorldPos=function(_,x,_,z,target)
 end
 assert(not C.runPatchRoundTrip(pq,"COPY") and calls==1)
 assert(rt.geometryJournal.quarantined and rt.nativeDamageQuarantined)
+-- Integrated private observer, real pass tracker, two DOWN and one UP.
+dofile("scripts/terrain/TerrainWorkedPatchShadow.lua")
+dofile("scripts/terrain/TerrainWorkedRecoveryPlanner.lua")
+dofile("scripts/terrain/TerrainWorkedRecoveryExecutor.lua")
+dofile("scripts/terrain/TerrainPassTracker.lua")
+local T=RealismExtensionsTerrainPassTracker
+local W=RealismExtensionsTerrainWorkedPatchShadow
+local function resetWorked()
+    resetPatch();C.resetWorkedTrial();T.reset();W.reset()
+    g_currentMission.time=10000
+    RealismExtensionsConfig.modules.TerrainDeformation=true
+    RealismExtensionsConfig.modules.TerrainRecovery=true
+    RealismExtensionsConfig.modules.TerrainCausalRecovery=true
+    RealismExtensionsTerrainNativeQueueProbe.stats={submissions=0}
+    RealismExtensionsTerrainNativeSpatialProbe.stats={directSubmissions=0,queueSubmissions=0}
+    RealismExtensionsLoadedContactRegistry.overlapsCircle=function()return blocked end
+end
+local vehicle={rootNode=1}
+local pos=0
+getWorldTranslation=function()return pos,0,0 end
+local op={vehicle=vehicle,rootVehicle=vehicle,operationKind="CULTIVATOR",
+    physicallyWorking=true,speedKph=5,processedArea=1,changedArea=1,
+    toolProfile={id="CULTIVATOR",surfaceRegrade01=0.7},
+    geometry={xs=9.5,zs=19.5,ux=1,uz=0,vx=0,vz=1}}
+local function workPass()
+    op.physicallyWorking=true
+    for i=1,3 do
+        g_currentMission.time=10000+i*300;op.nowMs=g_currentMission.time;pos=i*0.5
+        local id=T.observe(op)
+        C.observeWorkedTrial(op,id)
+    end
+    g_currentMission.time=11000;op.nowMs=11000;op.physicallyWorking=false
+    T.observe(op)
+end
+resetWorked()
+assert(not C.startWorkedTrial(pq,"NO") and calls==0)
+assert(C.startWorkedTrial(pq,"COPY") and calls==2)
+assert(h["10:20"]==140-2*pq and rt.nativeDamageQuarantined)
+assert(not C.applyWorkedTrial("COPY") and calls==2)
+assert(not C.armPersistence("COPY"))
+workPass()
+assert(C.workedStatus())
+assert(W.creditCount==0 and rt.geometryJournal.observationCount==0)
+blocked=true
+assert(not C.applyWorkedTrial("COPY") and calls==2)
+blocked=false
+assert(C.applyWorkedTrial("COPY") and calls==3)
+assert(h["10:20"]==140-pq and rt.geometryJournal.observationCount==0)
+assert(not C.applyWorkedTrial("COPY") and calls==3)
+assert(not C.armPersistence("COPY"))
+resetWorked()
+assert(C.startWorkedTrial(pq,"COPY"))
+h["7:17"]=140-pq
+assert(not C.workedStatus() and calls==2)
+assert(not C.applyWorkedTrial("COPY"))
+resetWorked()
+assert(C.startWorkedTrial(pq,"COPY"))
+RealismExtensionsTerrainNativeQueueProbe.stats.submissions=1
+assert(not C.workedStatus() and calls==2)
+C.resetWorkedTrial()
+assert(not C.workedStatus())
 print("terrain_absolute_setter_calibration_harness: OK")

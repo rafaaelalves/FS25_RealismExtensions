@@ -293,6 +293,8 @@ function Recovery.resetRuntimeState()
     if RealismExtensionsTerrainWorkedPatchShadow ~= nil then
         RealismExtensionsTerrainWorkedPatchShadow.reset()
     end
+    local cal=RealismExtensionsTerrainAbsoluteSetterCalibration
+    if cal and cal.resetWorkedTrial then cal.resetWorkedTrial() end
 end
 
 if Recovery.stats == nil then
@@ -2234,6 +2236,16 @@ local function processTillageArea(
                 if not ok then
                     Recovery.stats.workedPatchShadowErrors=
                         (Recovery.stats.workedPatchShadowErrors or 0)+1
+                end
+            end
+            local cal=RealismExtensionsTerrainAbsoluteSetterCalibration
+            if g_server~=nil and enabled() and passId~=nil
+                and cal and cal.observeWorkedTrial then
+                local ok=pcall(cal.observeWorkedTrial,operation,passId)
+                if not ok then
+                    Recovery.stats.workedTrialObserveErrors=
+                        (Recovery.stats.workedTrialObserveErrors or 0)+1
+                    cal.resetWorkedTrial()
                 end
             end
             recoverWorkedArea(

@@ -202,6 +202,14 @@ function Trial:consoleCommand(action,confirmation,extraConfirmation)
             result.modeledCoverage01,result.broadModeledCoverage01,
             result.projectedNewDepthM,result.maxSourceDepthM,
             result.broadProjectedDepthM,tostring(result.researchTargetM),result.state))
+    elseif action=="workedstart" or action=="workedstatus" or action=="workedapply" then
+        local cal=RealismExtensionsTerrainAbsoluteSetterCalibration
+        if not cal then return speak("WORKED_TRIAL_UNAVAILABLE") end
+        local ok,why
+        if action=="workedstart" then ok,why=cal.startWorkedTrial(confirmation,extraConfirmation)
+        elseif action=="workedstatus" then ok,why=cal.workedStatus()
+        else ok,why=cal.applyWorkedTrial(confirmation) end
+        return speak("WORKED TRIAL "..tostring(ok).." "..tostring(why))
     elseif action=="workedplan" then
         local rt=RealismExtensionsTerrainRuntime
         local gp=RealismExtensionsTerrainGeometryProbe

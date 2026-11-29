@@ -40,7 +40,7 @@ function E.new(o)
     end
     return setmetatable({j=o.journal,b=o.budget,q=o.quantumM,
         ix=o.ix,iz=o.iz,radius=o.radius,gradient=o.gradient,
-        limit=o.maxCalls,verifyExclusive=o.verifyExclusive,
+        limit=o.maxCalls,observer=o.observer,verifyExclusive=o.verifyExclusive,
         writeHeight=o.writeHeight,consumed=false},{__index=E})
 end
 function E:run()
@@ -49,7 +49,7 @@ function E:run()
     local j,b,q=self.j,self.b,self.q
     local P=RealismExtensionsTerrainWorkedRecoveryPlanner
     local U=RealismExtensionsTerrainAbsoluteRecoveryCandidate
-    local W=RealismExtensionsTerrainWorkedPatchShadow
+    local W=self.observer or RealismExtensionsTerrainWorkedPatchShadow
     local out={calls=0,verified=0,actualRaiseSumM=0,receipts={},
         credits={},discardCopy=true,authorizesProductionWrite=false}
     local function stop(state,why)
@@ -65,7 +65,7 @@ function E:run()
             or b.quarantined or j.quarantined then
             return stop("REFUSED","WORK_EXECUTOR_NOT_READY")
         end
-        local plan,why=P.plan(j,self.ix,self.iz,self.radius,q,self.gradient,self.limit)
+        local plan,why=P.plan(j,self.ix,self.iz,self.radius,q,self.gradient,self.limit,W)
         if not plan then return stop("REFUSED",why) end
         out.planState=plan.state
         out.plannedSteps=plan.plannedSteps

@@ -15,8 +15,8 @@ local function key(x,z) return tostring(x)..":"..tostring(z) end
 local function integer(v)
     return finite(v) and v==math.floor(v) and math.abs(v)<=9999990
 end
-function P.plan(j,ix,iz,radius,q,gradient,maxSteps)
-    local W=RealismExtensionsTerrainWorkedPatchShadow
+function P.plan(j,ix,iz,radius,q,gradient,maxSteps,observer)
+    local W=observer or RealismExtensionsTerrainWorkedPatchShadow
     if not W or type(j)~="table" or j.quarantined
         or j.pendingCount~=0 or j.reservedObservationSlots~=0
         or type(j.getHeight)~="function" or not finite(j.unitM)

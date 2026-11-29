@@ -103,6 +103,14 @@ local function close(vehicle, operationKind, reason)
             Tracker.shadowCloseErrors=(Tracker.shadowCloseErrors or 0)+1
         end
     end
+    local cal=RealismExtensionsTerrainAbsoluteSetterCalibration
+    if cal and cal.closeWorkedTrial then
+        local ok=pcall(cal.closeWorkedTrial,vehicle,operationKind,summary)
+        if not ok then
+            Tracker.shadowCloseErrors=(Tracker.shadowCloseErrors or 0)+1
+            cal.resetWorkedTrial()
+        end
+    end
     return summary
 end
 
