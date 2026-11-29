@@ -303,6 +303,7 @@ function W.previewCredit(j,k,q)
     local terminal=c.creditM>=c.depthM
         and math.abs(c.depthM-q)<=EPS and steps==0
     return {key=k,passes=c.passes,depthM=c.depthM,creditM=c.creditM,
+        originalY=c.originalY,beforeY=c.beforeY,
         nominalWholeSteps=steps,subQuantumM=c.creditM-steps*q,
         terminalMeasuredCandidate=terminal,
         doesNotWrite=true,authorizesMainWrite=false}

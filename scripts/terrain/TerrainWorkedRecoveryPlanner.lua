@@ -1,0 +1,185 @@
+-- Read-only bounded nominal UP schedule for completed-pass SHADOW credit.
+-- No ownership inference for untouched neighbors, no writer or paid ledger.
+-- Current absolute slope and known owned residual-depth slope are separate
+-- constraints. An existing steep natural slope is NOT a flattening target.
+RealismExtensionsTerrainWorkedRecoveryPlanner =
+    RealismExtensionsTerrainWorkedRecoveryPlanner or {}
+local P=RealismExtensionsTerrainWorkedRecoveryPlanner
+P.VERSION=1
+P.MAX_STEPS=16
+local EPS=0.000001
+local function finite(v)
+    return type(v)=="number" and v==v and math.abs(v)~=math.huge
+end
+local function key(x,z) return tostring(x)..":"..tostring(z) end
+local function integer(v)
+    return finite(v) and v==math.floor(v) and math.abs(v)<=9999990
+end
+function P.plan(j,ix,iz,radius,q,gradient,maxSteps)
+    local W=RealismExtensionsTerrainWorkedPatchShadow
+    if not W or type(j)~="table" or j.quarantined
+        or j.pendingCount~=0 or j.reservedObservationSlots~=0
+        or type(j.getHeight)~="function" or not finite(j.unitM)
+        or j.unitM<=0 or type(j.observations)~="table"
+        or type(j.recoveryFences)~="table" or type(j.pendingByVertex)~="table" then
+        return nil,"WORK_RECOVERY_JOURNAL_NOT_IDLE"
+    end
+    if not integer(ix) or not integer(iz) or not integer(radius)
+        or radius<1 or radius>2 or not finite(q) or q<0.003 or q>0.012
+        or not finite(gradient) or gradient<=0 or gradient>0.20
+        or not integer(maxSteps) or maxSteps<1 or maxSteps>P.MAX_STEPS then
+        return nil,"WORK_RECOVERY_PLAN_INPUT_INVALID"
+    end
+    local u=j.unitM
+    local points,grid,steps={}, {}, {}
+    local requested,terminal,creditVertices=0,0,0
+    -- A two-vertex halo allows peak checks at the neighbors of every
+    -- potentially raised vertex. All halo points are fixed current heights.
+    for x=ix-radius-2,ix+radius+2 do
+        for z=iz-radius-2,iz+radius+2 do
+            local k=key(x,z)
+            local y=j:getHeight(x*u,z*u)
+            if not finite(y) then return nil,"WORK_RECOVERY_HEIGHT_UNAVAILABLE:"..k end
+            if j.pendingByVertex[k] or j.recoveryFences[k] then
+                return nil,"WORK_RECOVERY_PENDING_OR_FENCED:"..k
+            end
+            local o=j.observations[k]
+            local p={key=k,ix=x,iz=z,x=x*u,z=z*u,beforeY=y,y=y,
+                owner=o,steps=0,capSteps=0,
+                halo=math.abs(x-ix)>radius or math.abs(z-iz)>radius}
+            if o then
+                if o.owned~=true or o.x~=p.x or o.z~=p.z
+                    or not finite(o.preREHeightM) or not finite(o.observedHeightM)
+                    or math.abs(o.observedHeightM-y)>EPS
+                    or o.preREHeightM<y or o.preREHeightM-y>0.10 then
+                    return nil,"WORK_RECOVERY_UNTRUSTED_REFERENCE:"..k
+                end
+                p.originalY=o.preREHeightM
+                p.depthM=o.preREHeightM-y
+            end
+            if not p.halo then
+                local credit,why=W.previewCredit(j,k,q)
+                if credit then
+                    if not o or credit.originalY~=p.originalY
+                        or math.abs(credit.beforeY-y)>EPS
+                        or not finite(credit.creditM) or credit.creditM<0
+                        or not integer(credit.nominalWholeSteps)
+                        or credit.nominalWholeSteps<0
+                        or credit.creditM>p.depthM+EPS then
+                        return nil,"WORK_RECOVERY_CREDIT_MISMATCH:"..k
+                    end
+                    p.creditM=credit.creditM
+                    p.creditPasses=credit.passes
+                    local cap=math.min(p.depthM,p.creditM)
+                    p.capSteps=math.min(credit.nominalWholeSteps,math.floor(cap/q))
+                    if p.capSteps*q>cap then p.capSteps=p.capSteps-1 end
+                    p.terminalMeasuredCandidate=credit.terminalMeasuredCandidate
+                    if p.terminalMeasuredCandidate then terminal=terminal+1 end
+                    requested=requested+p.capSteps
+                    creditVertices=creditVertices+1
+                elseif why~="NO_COMPLETED_PASS_CREDIT" and why~="CREDIT_JOURNAL_CHANGED" then
+                    return nil,"WORK_RECOVERY_"..tostring(why)..":"..k
+                end
+            end
+            points[#points+1]=p;grid[k]=p
+        end
+    end
+    local function at(p,dx,dz) return grid[key(p.ix+dx,p.iz+dz)] end
+    local function peak(p,old)
+        local a,b,c,d=at(p,-1,0),at(p,1,0),at(p,0,-1),at(p,0,1)
+        if not (a and b and c and d) then return nil end
+        local field=old and "beforeY" or "y"
+        return math.max(0,p[field]-(a[field]+b[field])*0.5,
+            p[field]-(c[field]+d[field])*0.5)
+    end
+    local function eligible(p)
+        if p.steps>=p.capSteps then return false end
+        local nextY=p.beforeY+(p.steps+1)*q
+        if nextY>p.originalY or (p.steps+1)*q>p.creditM then return false end
+        for dx=-1,1 do for dz=-1,1 do
+            if dx~=0 or dz~=0 then
+                local n=at(p,dx,dz)
+                local bound=gradient*u*math.sqrt(dx*dx+dz*dz)
+                -- Existing slope can be steep, but do not worsen an edge
+                -- beyond its ORIGINAL observed magnitude or the test cap.
+                if math.abs(nextY-n.y)>math.max(bound,math.abs(p.beforeY-n.beforeY))+EPS then
+                    return false
+                end
+                if n.originalY then
+                    local residual=p.originalY-nextY
+                    local other=n.originalY-n.y
+                    if math.abs(residual-other)>math.max(bound,
+                        math.abs(p.depthM-n.depthM))+EPS then return false end
+                end
+            end
+        end end
+        -- Check newly introduced axial positive relief at the candidate
+        -- and its four neighbors. Never make an existing peak worse than
+        -- the starting peak, except within the explicit research envelope.
+        local oldY=p.y
+        p.y=nextY
+        local allowed=true
+        for _,v in ipairs({p,at(p,-1,0),at(p,1,0),at(p,0,-1),at(p,0,1)}) do
+            if peak(v,false)>math.max(peak(v,true),gradient*u)+EPS then allowed=false end
+        end
+        p.y=oldY
+        return allowed
+    end
+    while #steps<maxSteps do
+        local best
+        for _,p in ipairs(points) do
+            if not p.halo and eligible(p) then
+                -- Deepest remaining owned depression first; stable grid
+                -- order breaks ties. Re-evaluate every edge after each step.
+                if not best or p.originalY-p.y>best.originalY-best.y then best=p end
+            end
+        end
+        if not best then break end
+        local before=best.y
+        best.steps=best.steps+1
+        best.y=best.beforeY+best.steps*q
+        steps[#steps+1]={key=best.key,x=best.x,z=best.z,
+            beforeY=before,nominalAfterY=best.y,
+            nominalRaiseM=q,originalY=best.originalY}
+    end
+    -- Re-read original physical state, not the simulated state. No plan
+    -- from a moving reference or from a replaced observation is returned.
+    if j.quarantined or j.pendingCount~=0 or j.reservedObservationSlots~=0
+        or j.unitM~=u then return nil,"WORK_RECOVERY_SNAPSHOT_CHANGED" end
+    local withheld=0
+    for _,p in ipairs(points) do
+        local y=j:getHeight(p.x,p.z)
+        if not finite(y) or math.abs(y-p.beforeY)>EPS
+            or j.observations[p.key]~=p.owner or j.pendingByVertex[p.key]
+            or j.recoveryFences[p.key]
+            or (p.owner and (p.owner.owned~=true or p.owner.preREHeightM~=p.originalY
+                or p.owner.x~=p.x or p.owner.z~=p.z
+                or not finite(p.owner.observedHeightM)
+                or math.abs(p.owner.observedHeightM-y)>EPS)) then
+            return nil,"WORK_RECOVERY_SNAPSHOT_CHANGED:"..p.key
+        end
+        if p.creditM then
+            local c=W.previewCredit(j,p.key,q)
+            if not c or c.creditM~=p.creditM or c.passes~=p.creditPasses then
+                return nil,"WORK_RECOVERY_CREDIT_CHANGED:"..p.key
+            end
+        end
+        if p.steps<p.capSteps and not eligible(p) then
+            withheld=withheld+p.capSteps-p.steps
+        end
+        p.nominalTargetY=p.y
+        p.nominalRemainingDepthM=p.originalY and p.originalY-p.y or nil
+        p.owner=nil -- no mutable journal entries escape the diagnostic
+    end
+    local remaining=requested-#steps
+    local state=requested==0 and (terminal>0 and "TERMINAL_RESEARCH_ONLY" or "NO_WHOLE_CREDIT")
+        or remaining==0 and "NOMINAL_PLAN_COMPLETE"
+        or #steps==maxSteps and "STEP_LIMIT_REACHED"
+        or "GEOMETRY_WITHHELD"
+    return {state=state,points=points,steps=steps,requestedSteps=requested,
+        plannedSteps=#steps,remainingSteps=remaining,
+        locallyWithheldSteps=withheld,terminalCandidates=terminal,
+        creditVertices=creditVertices,quantumM=q,gradient=gradient,
+        doesNotWrite=true,authorizesMainWrite=false},nil
+end
+return P
