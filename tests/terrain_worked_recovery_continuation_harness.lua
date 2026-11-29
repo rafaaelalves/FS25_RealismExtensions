@@ -92,4 +92,12 @@ assert(executor():run().state=="VERIFIED_PREFIX")
 b.entries["0:0"].recoveryEpochPending=false
 assert(w.previewCredit(j,"0:0",q)==nil)
 assert(executor():run().state=="REFUSED" and calls==1)
+-- Refuse invalid boundary clock and non-opted observer BEFORE writes.
+fixture()
+assert(pass(1,1000,1600)==1);now=1500
+assert(executor():run().state=="REFUSED" and calls==0)
+now=2000
+w=W.newObserver()
+assert(pass(1,1000,1600)==1)
+assert(executor():run().state=="REFUSED" and calls==0)
 print("terrain_worked_recovery_continuation_harness: OK")

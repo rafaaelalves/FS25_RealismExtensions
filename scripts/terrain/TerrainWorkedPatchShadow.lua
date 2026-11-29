@@ -336,6 +336,27 @@ end
 -- work event. Validate the entire measured receipt chain before changing
 -- any credit. The journal's accounted fence and paid recovery anchor are
 -- indispensable; this does not consume or remove the wheel replay fence.
+-- Pure preflight BEFORE any physical call. In particular, an observer
+-- without private opt-in or an invalid clock cannot fail for the first
+-- time after a native write has already changed the terrain.
+function W.canTransferPrefix(j,b,steps,nowMs)
+    local rt=RealismExtensionsTerrainRuntime
+    if not privateContinuation or j~=W.creditJournal or (rt and
+        (j==rt.geometryJournal or b==rt.absoluteHeightBudget))
+        or not finite(nowMs) or (boundaryMs and nowMs<=boundaryMs)
+        or j.quarantined or b.quarantined or j.pendingCount~=0
+        or j.reservedObservationSlots~=0 or type(steps)~="table"
+        or #steps<1 or #steps>8 then return false end
+    for _,s in ipairs(steps) do
+        local c=W.credits[s.key]
+        if not c or not finite(c.lastEndMs) or nowMs<=c.lastEndMs
+            or not currentReference(j,s.key,c) then return false end
+        if j.recoveryFences[s.key] and not W.partialReference(j,s.key,b) then
+            return false
+        end
+    end
+    return true
+end
 function W.transferVerifiedPrefix(j,b,receipts,nowMs)
     local rt=RealismExtensionsTerrainRuntime
     if not privateContinuation or j~=W.creditJournal or (rt and

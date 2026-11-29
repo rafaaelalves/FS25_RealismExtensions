@@ -67,7 +67,8 @@ function E:run()
             return stop("REFUSED","WORK_EXECUTOR_NOT_READY")
         end
         if self.continuationClock~=nil and (type(self.continuationClock)~="function"
-            or type(W.transferVerifiedPrefix)~="function" or not self.observer
+            or type(W.transferVerifiedPrefix)~="function"
+            or type(W.canTransferPrefix)~="function" or not self.observer
             or W==RealismExtensionsTerrainWorkedPatchShadow) then
             return stop("REFUSED","WORK_EXECUTOR_PRIVATE_CONTINUATION_REQUIRED")
         end
@@ -80,6 +81,13 @@ function E:run()
         out.blockers=plan.blockers
         out.hasPreDamageSnapshot=plan.hasPreDamageSnapshot
         if #plan.steps==0 then return stop("REFUSED","WORK_EXECUTOR_NO_NOMINAL_STEP") end
+        local transferStarted
+        if self.continuationClock then
+            transferStarted=self.continuationClock()
+            if not W.canTransferPrefix(j,b,plan.steps,transferStarted) then
+                return stop("REFUSED","WORK_EXECUTOR_CREDIT_TRANSFER_PREFLIGHT")
+            end
+        end
         local grid={}
         local terrain,unit=j.terrain,j.unitM
         local selected={}
@@ -249,6 +257,9 @@ function E:run()
         end
         if self.continuationClock then
             local now=self.continuationClock()
+            if not finite(now) or now<transferStarted then
+                return stop("FAILED","WORK_EXECUTOR_CONTINUATION_CLOCK_CHANGED")
+            end
             local ok,why=W.transferVerifiedPrefix(j,b,out.receipts,now)
             if not ok then return stop("FAILED",why or "WORK_EXECUTOR_CREDIT_TRANSFER_FAILED") end
             out.creditTransferred=true
