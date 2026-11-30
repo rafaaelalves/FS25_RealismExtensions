@@ -297,14 +297,15 @@ local op={vehicle=vehicle,rootVehicle=vehicle,operationKind="CULTIVATOR",
     physicallyWorking=true,speedKph=5,processedArea=1,changedArea=1,
     toolProfile={id="CULTIVATOR",surfaceRegrade01=0.7},
     geometry={xs=9.5,zs=19.5,ux=1,uz=0,vx=0,vz=1}}
-local function workPass()
+local function workPass(start)
+    start=start or 10000
     op.physicallyWorking=true
     for i=1,3 do
-        g_currentMission.time=10000+i*300;op.nowMs=g_currentMission.time;pos=i*0.5
+        g_currentMission.time=start+i*300;op.nowMs=g_currentMission.time;pos=i*0.5
         local id=T.observe(op)
         C.observeWorkedTrial(op,id)
     end
-    g_currentMission.time=11000;op.nowMs=11000;op.physicallyWorking=false
+    g_currentMission.time=start+1000;op.nowMs=start+1000;op.physicallyWorking=false
     T.observe(op)
 end
 resetWorked()
@@ -344,4 +345,51 @@ workPass()
 assert(C.workedStatus())
 assert(C.applyWorkedTrial("COPY") and calls==3)
 assert(h["10:20"]==140-pq)
+-- Full adapter: measured quantum is 60nm below nominal; first
+-- cultivation restores one quantum, two later passes complete credit.
+local fq=pq+0.00000006
+resetWorked()
+op.toolProfile={id="DISC",surfaceRegrade01=0.65}
+assert(C.startWorkedTrial(fq,"COPY",true) and calls==2)
+assert(not C.workedStatus() and not C.applyWorkedTrial("COPY"))
+workPass()
+assert(C.workedStatus())
+assert(C.applyWorkedTrial("COPY") and calls==3)
+assert(h["10:20"]==140-pq and not C.workedStatus())
+assert(not C.applyWorkedTrial("COPY") and calls==3)
+assert(not C.armPersistence("COPY"))
+workPass(12000)
+assert(not C.workedStatus() and not C.applyWorkedTrial("COPY") and calls==3)
+workPass(14000)
+assert(C.workedStatus())
+blocked=true
+assert(not C.applyWorkedTrial("COPY") and calls==3)
+blocked=false
+assert(C.applyWorkedTrial("COPY") and calls==4)
+assert(h["10:20"]==140 and W.creditCount==0)
+assert(rt.geometryJournal.observationCount==0 and rt.nativeDamageQuarantined)
+assert(not C.applyWorkedTrial("COPY") and calls==4)
+assert(not C.armPersistence("COPY"))
+-- Same nominal and measured quantum must also restore exactly.
+resetWorked()
+assert(C.startWorkedTrial(pq,"COPY",true))
+workPass()
+assert(C.applyWorkedTrial("COPY") and calls==3)
+workPass(12000);workPass(14000)
+assert(C.workedStatus() and C.applyWorkedTrial("COPY") and calls==4)
+assert(h["10:20"]==140)
+-- Native observer drift during partial continuation blocks terminal call.
+resetWorked()
+assert(C.startWorkedTrial(fq,"COPY",true))
+workPass()
+assert(C.applyWorkedTrial("COPY") and calls==3)
+RealismExtensionsTerrainNativeSpatialProbe.stats.directSubmissions=1
+assert(not C.workedStatus() and not C.applyWorkedTrial("COPY") and calls==3)
+-- Whole experiment deadline applies even after a verified partial UP.
+resetWorked()
+assert(C.startWorkedTrial(fq,"COPY",true))
+workPass()
+assert(C.applyWorkedTrial("COPY") and calls==3)
+g_currentMission.time=610001
+assert(not C.workedStatus() and not C.applyWorkedTrial("COPY") and calls==3)
 print("terrain_absolute_setter_calibration_harness: OK")

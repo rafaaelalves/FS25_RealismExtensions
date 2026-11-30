@@ -7,7 +7,7 @@ RealismExtensionsTerrainAbsoluteSetterCalibration =
 local Cal=RealismExtensionsTerrainAbsoluteSetterCalibration
 Cal.REQUEST_M=0.0015
 Cal.used=Cal.used==true
-Cal.VERSION=4
+Cal.VERSION=5
 Cal.pendingWitness=nil
 Cal.persistRequested=false
 Cal.witnessSaveAttempted=false
@@ -713,7 +713,8 @@ function Cal.runPatchRoundTrip(quantumInput,confirmation)
 end
 
 -- Multi-phase disposable agricultural experiment. One synthetic depression
--- (two verified DOWN calls), real observed tillage, at most one UP call.
+-- (two verified DOWN calls), real observed tillage, at most one UP per
+-- explicit confirmation; full mode allows two verified UP calls total.
 -- No automatic writer, synthetic work evidence, or persisted private ledger.
 -- Real work may alter MAIN or another writer may submit: any such evidence
 -- invalidates the trial instead of rebasing the reference.
@@ -741,7 +742,7 @@ local function workGuard(s,clearContacts)
         or s.info.isValid~=true or s.info.savegameDirectory~=s.directory
         or (s.info.mapId or s.info.mapTitle)~=s.map
         or not finite(mission.time) or mission.time<s.started
-        or mission.time-s.started>300000
+        or mission.time-s.started>s.maxDurationMs
         or RealismExtensionsTerrainRuntime~=rt or rt.geometryJournal~=j
         or rt.writer~=s.ctx.writer or j.quarantined or j.pendingCount~=0
         or j.reservedObservationSlots~=0 or rt.absoluteHeightBudget~=nil
@@ -775,7 +776,7 @@ local function workGuard(s,clearContacts)
     end
     return true
 end
-function Cal.startWorkedTrial(quantumInput,confirmation)
+function Cal.startWorkedTrial(quantumInput,confirmation,full)
     if confirmation~="COPY" then return false,report("WORKED START COPY_REQUIRED") end
     local q=tonumber(quantumInput)
     if not finite(q) or q<0.003 or q>0.006 then
@@ -805,11 +806,13 @@ function Cal.startWorkedTrial(quantumInput,confirmation)
     local s={state="PREPARING",ctx=ctx,mission=mission,info=info,
         directory=info.savegameDirectory,map=info.mapId or info.mapTitle,
         started=mission.time,unit=u,terrain=ctx.journal.terrain,q=q,
+        full=full==true,maxDurationMs=full==true and 600000 or 300000,
+        completedUps=0,passesAtLastUp=0,
         ix=ix,iz=iz,key=tostring(ix)..":"..tostring(iz),
         points={},preDamage={},calls=0,queueOwner=qp.owner,spatialOwner=sp.owner,
         queueStats=qp.stats,spatialStats=sp.stats,queueCount=qp.stats.submissions,
         directCount=sp.stats.directSubmissions,spatialCount=sp.stats.queueSubmissions,
-        observer=W.newObserver()}
+        observer=W.newObserver({privateContinuation=full==true})}
     for x=ix-3,ix+3 do for z=iz-3,iz+3 do
         local k=tostring(x)..":"..tostring(z)
         local y=ctx.journal:getHeight(x*u,z*u)
@@ -860,6 +863,11 @@ function Cal.startWorkedTrial(quantumInput,confirmation)
                 or not b or math.abs(b.committedM-(s.originalY-s.center.y))>WORK_EPS then
                 return false,"DOWN_PAID_REFERENCE_MISMATCH"
             end
+            if s.full then
+                local measured=before-result.afterY
+                if i==1 then s.measuredDownM=measured
+                elseif measured~=s.measuredDownM then return false,"FULL_DOWN_STEPS_DIFFER" end
+            end
             report(string.format("WORKED DOWN step=%d key=%s before=%.12f after=%.12f",
                 i,s.key,before,s.center.y))
         end
@@ -871,6 +879,9 @@ function Cal.startWorkedTrial(quantumInput,confirmation)
         return workFail(s,ran and reason or success)
     end
     s.state="OBSERVING";s.readyMs=mission.time
+    if s.full then
+        report(string.format("WORKED FULL START maxCalls=4 maxDurationMs=%d measuredDownM=%.12f NO_SAVE",s.maxDurationMs,s.measuredDownM))
+    end
     report(string.format("WORKED START READY key=%s x=%.3f z=%.3f original=%.12f depthM=%.12f calls=2 PRIVATE NO_SAVE WAIT_REAL_PASS",
         s.key,ctx.x,ctx.z,s.originalY,s.originalY-s.center.y))
     return true,"WORKED_START_READY"
@@ -901,6 +912,16 @@ function Cal.closeWorkedTrial(vehicle,kind,summary)
             s.key,p.passes,p.creditM,p.nominalWholeSteps)) end
     end
 end
+-- One fresh completed pass after the first UP is mandatory in full
+-- mode, even if earlier work had already earned enough residual credit.
+local function workedReadiness(s)
+    local p=s.observer.previewCredit(s.j,s.key,s.q)
+    if not p then return nil,false,false end
+    local terminal=s.full and s.completedUps==1
+        and s.observer.measuredTerminal(s.j,s.key,s.q,s.b)~=nil
+    local fresh=not s.full or s.completedUps==0 or p.passes>s.passesAtLastUp
+    return p,fresh and (p.nominalWholeSteps>=1 or terminal),terminal
+end
 function Cal.workedStatus()
     local s=worked
     if not s then return false,report("WORKED STATUS NO_SESSION") end
@@ -908,11 +929,18 @@ function Cal.workedStatus()
         local ok,valid=pcall(workGuard,s,false)
         if not ok or not valid then workFail(s,"STATUS_CONTEXT_CHANGED") end
     end
-    local p=s.state=="OBSERVING" and s.observer.previewCredit(s.j,s.key,s.q) or nil
+    local p,ready,terminal
+    if s.state=="OBSERVING" then p,ready,terminal=workedReadiness(s) end
     report(string.format("WORKED STATUS state=%s key=%s calls=%d creditM=%.12f steps=%d passes=%d NO_WRITE",
         s.state,s.key,s.calls,p and p.creditM or 0,p and p.nominalWholeSteps or 0,p and p.passes or 0))
+    if s.full then
+        report(string.format("WORKED FULL STATUS state=%s ups=%d depthM=%.12f ready=%s measuredTerminal=%s newPassRequired=%s NO_WRITE",
+            s.state,s.completedUps,s.originalY-s.center.y,tostring(ready==true),
+            tostring(terminal==true),tostring(s.state=="OBSERVING" and s.completedUps==1
+                and (not p or p.passes<=s.passesAtLastUp))))
+    end
     report(s.observer.summary())
-    return s.state=="OBSERVING" and p~=nil and p.nominalWholeSteps>=1
+    return s.state=="OBSERVING" and ready==true
 end
 function Cal.applyWorkedTrial(confirmation)
     local s=worked
@@ -921,20 +949,28 @@ function Cal.applyWorkedTrial(confirmation)
     end
     local ok,clear=pcall(workGuard,s,false)
     if not ok or not clear then return workFail(s,"APPLY_CONTEXT_CHANGED") end
-    local p=s.observer.previewCredit(s.j,s.key,s.q)
-    if not p or p.nominalWholeSteps<1 then
-        return false,report("WORKED APPLY NO_COMPLETED_PASS_QUANTUM")
+    local p,ready,terminal=workedReadiness(s)
+    if not ready then
+        return false,report("WORKED APPLY NO_COMPLETED_PASS_QUANTUM_OR_FRESH_PASS")
     end
+    if s.calls~=2+s.completedUps or s.completedUps>=(s.full and 2 or 1) then
+        return workFail(s,"APPLY_CALL_LIMIT_CHANGED")
+    end
+    local beforeCalls=s.calls
+    local final=s.full and s.completedUps==1
     ok,clear=pcall(workGuard,s,true)
     if not ok or not clear then return false,report("WORKED APPLY WAIT_CLEAR_CONTACTS") end
     s.state="APPLYING" -- consume before calling the executor
     local E=RealismExtensionsTerrainWorkedRecoveryExecutor
     local up=E.new({journal=s.j,budget=s.b,observer=s.observer,preDamage=s.preDamage,
         quantumM=s.q,ix=s.ix,iz=s.iz,radius=1,gradient=0.02,maxCalls=1,
+        continuationClock=s.full and function()return s.mission.time end or nil,
+        allowMeasuredTerminal=final==true,
         explicitResearchPermission=true,disposableSaveConfirmed=true,privateLedgerConfirmed=true,
         verifyExclusive=function()return workGuard(s,true) end,
         writeHeight=function(x,z,target)
-            if s.calls~=2 or x~=s.ctx.x or z~=s.ctx.z
+            if s.calls~=beforeCalls or s.calls>=(s.full and 4 or 3)
+                or x~=s.ctx.x or z~=s.ctx.z
                 or not workGuard(s,true) then return false end
             s.calls=s.calls+1
             local result=setTerrainHeightAtWorldPos(s.terrain,x,0,z,target)
@@ -949,7 +985,8 @@ function Cal.applyWorkedTrial(confirmation)
     if not up then return workFail(s,"EXECUTOR_UNAVAILABLE") end
     local ran,out=pcall(up.run,up)
     local matched=ran and type(out)=="table" and out.state=="VERIFIED_PREFIX"
-        and out.verified==1 and out.calls==1 and s.calls==3
+        and out.verified==1 and out.calls==1 and s.calls==beforeCalls+1
+        and (not s.full or out.creditTransferred==true)
     if not matched then
         if ran and type(out)=="table" then
             report(string.format("WORKED PLAN state=%s requested=%s planned=%s baseline=%s",
@@ -962,8 +999,51 @@ function Cal.applyWorkedTrial(confirmation)
         if s.calls>=3 then s.ctx.journal:quarantine("DISPOSABLE_WORKED_UP_UNVERIFIED") end
         return workFail(s,ran and out and out.reason or out)
     end
-    s.state="COMPLETE"
     local receipt=out.receipts[1]
+    s.completedUps=s.completedUps+1
+    if s.full then
+        if not final then
+            local remaining=s.originalY-receipt.afterY
+            local retained=s.observer.previewCredit(s.j,s.key,s.q)
+            if receipt.completed or remaining~=s.measuredDownM
+                or receipt.actualRaiseM~=s.measuredDownM
+                or not retained or retained.depthM~=remaining
+                or math.abs(retained.creditM-receipt.remainingCreditM)>0.000000001
+                or not s.observer.partialReference(s.j,s.key,s.b) then
+                s.ctx.journal:quarantine("DISPOSABLE_WORKED_PARTIAL_UNVERIFIED")
+                return workFail(s,"FULL_PARTIAL_SETTLEMENT_MISMATCH")
+            end
+            s.passesAtLastUp=retained.passes
+            s.readyMs=s.mission.time
+            s.state="OBSERVING"
+            report(string.format("WORKED FULL PARTIAL matched=true calls=3 down=2 up=1 key=%s actualRaiseM=%.12f remainingDepthM=%.12f retainedCreditM=%.12f WAIT_FRESH_PASS PRIVATE NO_SAVE",
+                s.key,receipt.actualRaiseM,remaining,retained.creditM))
+            return true,"WORKED_FULL_WAIT_FRESH_PASS"
+        end
+        local f=s.j.recoveryFences[s.key]
+        local item=s.b.entries[s.key]
+        if not receipt.completed or receipt.afterY~=s.originalY
+            or receipt.actualRaiseM~=s.measuredDownM or receipt.remainingCreditM~=0
+            or receipt.measuredTerminal~=terminal or s.calls~=4
+            or s.j.observations[s.key]~=nil or not f or not f.completed
+            or not f.trusted or not f.accounted or f.pendingProof
+            or not item or item.committedM~=0 or not item.recoveryEpochPending
+            or s.observer.creditCount~=0 or not workGuard(s,true) then
+            s.ctx.journal:quarantine("DISPOSABLE_WORKED_FULL_UNVERIFIED")
+            return workFail(s,"FULL_TERMINAL_SETTLEMENT_MISMATCH")
+        end
+        for _,v in ipairs(s.points) do
+            if s.ctx.journal:getHeight(v.x,v.z)~=s.preDamage[v.key] then
+                s.ctx.journal:quarantine("DISPOSABLE_WORKED_FULL_HALO_UNVERIFIED")
+                return workFail(s,"FULL_ORIGINAL_HALO_MISMATCH")
+            end
+        end
+        s.state="COMPLETE"
+        report(string.format("WORKED FULL RESULT matched=true calls=4 down=2 up=2 key=%s actualRaiseM=%.12f remainingDepthM=0 remainingCreditM=0 measuredTerminal=%s ORIGINAL_HALO_EXACT MAIN_ONLY PRIVATE NO_WITNESS QUIT_COPY_WITHOUT_SAVE",
+            s.key,receipt.actualRaiseM,tostring(receipt.measuredTerminal)))
+        return true,"WORKED_FULL_IMMEDIATE_PRIVATE_ONLY"
+    end
+    s.state="COMPLETE"
     report(string.format("WORKED RESULT matched=true calls=3 down=2 up=1 key=%s actualRaiseM=%.12f remainingDepthM=%.12f remainingCreditM=%.12f MAIN_ONLY PRIVATE NO_WITNESS QUIT_COPY_WITHOUT_SAVE",
         s.key,receipt.actualRaiseM,s.originalY-receipt.afterY,receipt.remainingCreditM))
     return true,"WORKED_IMMEDIATE_PRIVATE_ONLY"
