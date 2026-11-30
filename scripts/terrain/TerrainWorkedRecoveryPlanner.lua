@@ -5,7 +5,7 @@
 RealismExtensionsTerrainWorkedRecoveryPlanner =
     RealismExtensionsTerrainWorkedRecoveryPlanner or {}
 local P=RealismExtensionsTerrainWorkedRecoveryPlanner
-P.VERSION=3
+P.VERSION=4
 P.MAX_STEPS=16
 local EPS=0.000001
 local function finite(v)
@@ -15,7 +15,7 @@ local function key(x,z) return tostring(x)..":"..tostring(z) end
 local function integer(v)
     return finite(v) and v==math.floor(v) and math.abs(v)<=9999990
 end
-function P.plan(j,ix,iz,radius,q,gradient,maxSteps,observer,preDamage)
+function P.plan(j,ix,iz,radius,q,gradient,maxSteps,observer,preDamage,allowMeasuredTerminal)
     local W=observer or RealismExtensionsTerrainWorkedPatchShadow
     if not W or type(j)~="table" or j.quarantined
         or j.pendingCount~=0 or j.reservedObservationSlots~=0
@@ -39,7 +39,7 @@ function P.plan(j,ix,iz,radius,q,gradient,maxSteps,observer,preDamage)
     end
     local u=j.unitM
     local points,grid,steps={}, {}, {}
-    local requested,terminal,creditVertices=0,0,0
+    local requested,terminal,creditVertices,measuredRequested=0,0,0,0
     -- A two-vertex halo allows peak checks at the neighbors of every
     -- potentially raised vertex. All halo points are fixed current heights.
     for x=ix-radius-2,ix+radius+2 do
@@ -91,6 +91,18 @@ function P.plan(j,ix,iz,radius,q,gradient,maxSteps,observer,preDamage)
                     if p.capSteps*q>cap then p.capSteps=p.capSteps-1 end
                     p.terminalMeasuredCandidate=credit.terminalMeasuredCandidate
                     if p.terminalMeasuredCandidate then terminal=terminal+1 end
+                    -- Only an explicit private experiment with its full
+                    -- pre-damage envelope may plan this separate step.
+                    if allowMeasuredTerminal==true and preDamage and partial
+                        and p.capSteps==0 and p.terminalMeasuredCandidate
+                        and W.measuredTerminal then
+                        local t=W.measuredTerminal(j,k,q)
+                        if t and t.beforeY==y and t.originalY==p.originalY
+                            and t.raiseM==p.depthM and t.raiseM==p.creditM then
+                            p.measuredTerminal=true;p.capSteps=1
+                            measuredRequested=measuredRequested+1
+                        end
+                    end
                     requested=requested+p.capSteps
                     creditVertices=creditVertices+1
                 elseif why~="NO_COMPLETED_PASS_CREDIT" and why~="CREDIT_JOURNAL_CHANGED" then
@@ -109,8 +121,9 @@ function P.plan(j,ix,iz,radius,q,gradient,maxSteps,observer,preDamage)
     end
     local function eligible(p)
         if p.steps>=p.capSteps then return false end
-        local nextY=p.beforeY+(p.steps+1)*q
-        if nextY>p.originalY or (p.steps+1)*q>p.creditM then return false,"CREDIT_OR_ORIGINAL_LIMIT" end
+        local nextY=p.measuredTerminal and p.originalY or p.beforeY+(p.steps+1)*q
+        local cost=p.measuredTerminal and p.depthM or (p.steps+1)*q
+        if nextY>p.originalY or cost>p.creditM then return false,"CREDIT_OR_ORIGINAL_LIMIT" end
         for dx=-1,1 do for dz=-1,1 do
             if dx~=0 or dz~=0 then
                 local n=at(p,dx,dz)
@@ -158,10 +171,12 @@ function P.plan(j,ix,iz,radius,q,gradient,maxSteps,observer,preDamage)
         if not best then break end
         local before=best.y
         best.steps=best.steps+1
-        best.y=best.beforeY+best.steps*q
+        best.y=best.measuredTerminal and best.originalY or best.beforeY+best.steps*q
         steps[#steps+1]={key=best.key,x=best.x,z=best.z,
             beforeY=before,nominalAfterY=best.y,
-            nominalRaiseM=q,originalY=best.originalY}
+            nominalRaiseM=q,originalY=best.originalY,
+            measuredTerminal=best.measuredTerminal==true,
+            requiredCreditM=best.measuredTerminal and best.depthM or q}
     end
     -- Re-read original physical state, not the simulated state. No plan
     -- from a moving reference or from a replaced observation is returned.
@@ -186,6 +201,13 @@ function P.plan(j,ix,iz,radius,q,gradient,maxSteps,observer,preDamage)
             if not c or c.creditM~=p.creditM or c.passes~=p.creditPasses then
                 return nil,"WORK_RECOVERY_CREDIT_CHANGED:"..p.key
             end
+            if p.measuredTerminal then
+                local t=W.measuredTerminal(j,p.key,q)
+                if not t or t.beforeY~=p.beforeY or t.originalY~=p.originalY
+                    or t.raiseM~=p.depthM then
+                    return nil,"WORK_RECOVERY_TERMINAL_CHANGED:"..p.key
+                end
+            end
         end
         if p.steps<p.capSteps then
             local allowed,why=eligible(p)
@@ -200,12 +222,13 @@ function P.plan(j,ix,iz,radius,q,gradient,maxSteps,observer,preDamage)
     end
     local remaining=requested-#steps
     local state=requested==0 and (terminal>0 and "TERMINAL_RESEARCH_ONLY" or "NO_WHOLE_CREDIT")
-        or remaining==0 and "NOMINAL_PLAN_COMPLETE"
+        or remaining==0 and (measuredRequested>0 and "MEASURED_TERMINAL_PLAN_COMPLETE" or "NOMINAL_PLAN_COMPLETE")
         or #steps==maxSteps and "STEP_LIMIT_REACHED"
         or "GEOMETRY_WITHHELD"
     return {state=state,points=points,steps=steps,requestedSteps=requested,
         plannedSteps=#steps,remainingSteps=remaining,
         locallyWithheldSteps=withheld,terminalCandidates=terminal,
+        measuredTerminalRequested=measuredRequested,
         creditVertices=creditVertices,quantumM=q,gradient=gradient,
         blockers=blockers,hasPreDamageSnapshot=preDamage~=nil,
         doesNotWrite=true,authorizesMainWrite=false},nil

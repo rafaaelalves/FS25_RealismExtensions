@@ -6,7 +6,7 @@
 RealismExtensionsTerrainWorkedRecoveryExecutor =
     RealismExtensionsTerrainWorkedRecoveryExecutor or {}
 local E=RealismExtensionsTerrainWorkedRecoveryExecutor
-E.VERSION=3
+E.VERSION=4
 E.MAX_CALLS=8
 local EPS=0.000001
 local function finite(v)
@@ -41,7 +41,8 @@ function E.new(o)
     return setmetatable({j=o.journal,b=o.budget,q=o.quantumM,
         ix=o.ix,iz=o.iz,radius=o.radius,gradient=o.gradient,
         limit=o.maxCalls,observer=o.observer,preDamage=o.preDamage,
-        continuationClock=o.continuationClock,verifyExclusive=o.verifyExclusive,
+        continuationClock=o.continuationClock,
+        allowMeasuredTerminal=o.allowMeasuredTerminal==true,verifyExclusive=o.verifyExclusive,
         writeHeight=o.writeHeight,consumed=false},{__index=E})
 end
 function E:run()
@@ -72,12 +73,17 @@ function E:run()
             or W==RealismExtensionsTerrainWorkedPatchShadow) then
             return stop("REFUSED","WORK_EXECUTOR_PRIVATE_CONTINUATION_REQUIRED")
         end
-        local plan,why=P.plan(j,self.ix,self.iz,self.radius,q,self.gradient,self.limit,W,self.preDamage)
+        if self.allowMeasuredTerminal and (not self.continuationClock
+            or type(self.preDamage)~="table" or type(W.measuredTerminal)~="function") then
+            return stop("REFUSED","WORK_EXECUTOR_TERMINAL_PRIVATE_BASELINE_REQUIRED")
+        end
+        local plan,why=P.plan(j,self.ix,self.iz,self.radius,q,self.gradient,self.limit,W,self.preDamage,self.allowMeasuredTerminal)
         if not plan then return stop("REFUSED",why) end
         out.planState=plan.state
         out.plannedSteps=plan.plannedSteps
         out.requestedSteps=plan.requestedSteps
         out.terminalCandidates=plan.terminalCandidates
+        out.measuredTerminalRequested=plan.measuredTerminalRequested
         out.blockers=plan.blockers
         out.hasPreDamageSnapshot=plan.hasPreDamageSnapshot
         if #plan.steps==0 then return stop("REFUSED","WORK_EXECUTOR_NO_NOMINAL_STEP") end
@@ -205,14 +211,25 @@ function E:run()
             local v=grid[s.key]
             local credit=out.credits[s.key]
             if not guard(true) then return stop(out.calls>0 and "FAILED" or "REFUSED","WORK_EXECUTOR_HALO_CHANGED") end
-            if not credit or credit.remainingM<q
+            local expectedY=v.y+q
+            local required=q
+            if s.measuredTerminal then
+                local terminal=W.measuredTerminal(j,s.key,q,b)
+                if not terminal or terminal.beforeY~=v.y or terminal.originalY~=s.originalY
+                    or terminal.raiseM~=s.requiredCreditM then
+                    return stop(out.calls>0 and "FAILED" or "REFUSED","WORK_EXECUTOR_TERMINAL_REFERENCE_CHANGED")
+                end
+                expectedY=terminal.originalY;required=terminal.raiseM
+            end
+            if not credit or credit.remainingM<required
                 or math.abs(v.y-s.beforeY)>EPS
-                or not shape(v,v.y+q) then
+                or not shape(v,expectedY) then
                 return stop("PARTIAL","WORK_EXECUTOR_NEXT_NOMINAL_STEP_WITHHELD")
             end
             local before=v.y
             local beforeCalls=out.calls
             local up=assert(U.new({journal=j,budget=b,quantumM=q,
+                terminalOriginalY=s.measuredTerminal and s.originalY or nil,
                 explicitResearchPermission=true,disposableSaveConfirmed=true,
                 verifyExclusive=function()return guard(false) end,
                 writeHeight=function(x,z,target)
@@ -230,6 +247,8 @@ function E:run()
                 or math.abs(receipt.afterY-s.nominalAfterY)>EPS
                 or receipt.actualRaiseM~=receipt.afterY-receipt.beforeY
                 or receipt.actualRaiseM<=0 or receipt.actualRaiseM>credit.remainingM
+                or (s.measuredTerminal and (receipt.afterY~=s.originalY
+                    or receipt.actualRaiseM~=required or not receipt.completed))
                 or not shape(v,receipt.afterY) then
                 return stop("FAILED",reason or "WORK_EXECUTOR_RECEIPT_MISMATCH")
             end
@@ -253,7 +272,8 @@ function E:run()
             out.verified=out.verified+1
             out.receipts[#out.receipts+1]={key=s.key,beforeY=receipt.beforeY,
                 afterY=receipt.afterY,actualRaiseM=receipt.actualRaiseM,
-                remainingCreditM=credit.remainingM,completed=receipt.completed}
+                remainingCreditM=credit.remainingM,completed=receipt.completed,
+                measuredTerminal=s.measuredTerminal==true}
         end
         if self.continuationClock then
             local now=self.continuationClock()

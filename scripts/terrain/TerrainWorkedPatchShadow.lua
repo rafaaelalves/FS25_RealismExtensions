@@ -10,7 +10,7 @@ local W={}
 local privateContinuation=type(options)=="table" and options.privateContinuation==true
 local continuations={}
 local boundaryMs=nil
-W.VERSION=4
+W.VERSION=5
 W.SAMPLES=8
 W.MIN_COVERAGE=0.75 -- research threshold, not native admission
 W.MAX_BBOX=120
@@ -382,6 +382,7 @@ function W.transferVerifiedPrefix(j,b,receipts,nowMs)
         if s.completed or math.abs(s.y-r.beforeY)>0.000001
             or r.actualRaiseM>s.balance then return false,"TRANSFER_CHAIN_INVALID" end
         s.y=r.afterY;s.balance=s.balance-r.actualRaiseM;s.completed=r.completed
+        s.lastRaiseM=r.actualRaiseM
         if math.abs(s.balance-r.remainingCreditM)>0.000000001 then
             return false,"TRANSFER_BALANCE_MISMATCH"
         end
@@ -427,7 +428,7 @@ function W.transferVerifiedPrefix(j,b,receipts,nowMs)
             local f=s.fence
             continuations[k]={fence=f,owner=c.owner,budget=b,item=s.item,
                 anchor=s.anchor,x=f.x,z=f.z,originalY=c.originalY,
-                afterY=s.y,depthM=s.depth}
+                afterY=s.y,depthM=s.depth,lastRaiseM=s.lastRaiseM}
             c.beforeY=s.y;c.depthM=s.depth;c.creditM=math.min(s.balance,s.depth)
             c.lastEndMs=nowMs
         end
@@ -437,6 +438,25 @@ end
 -- Caller supplies research q; never guess a universal map quantum.
 -- A measured terminal deficit can differ from nominal q by float
 -- readback precision. Report this separately, NEVER round up steps.
+-- Exact terminal closure only after a prior measured UP in this
+-- private observer and full credit of the remaining actual deficit.
+-- No generic rounding, no saved ownership bootstrap, no inference
+-- of a quantum from an arbitrary old depression.
+function W.measuredTerminal(j,k,q,b)
+    if not finite(q) or q<0.003 or q>0.012
+        or not W.partialReference(j,k,b) then return nil end
+    local c=continuations[k]
+    local credit=W.credits[k]
+    if not credit or not currentReference(j,k,credit)
+        or c.budget.quantumM~=q
+        or c.depthM<0.003 or c.depthM>=q
+        or q-c.depthM>0.000001
+        or c.lastRaiseM~=c.depthM
+        or credit.depthM~=c.depthM or credit.creditM~=c.depthM
+        or j:getHeight(c.x,c.z)~=c.afterY then return nil end
+    return {beforeY=c.afterY,originalY=c.originalY,raiseM=c.depthM,
+        authorizesMainWrite=false}
+end
 function W.previewCredit(j,k,q)
     if not finite(q) or q<0.003 or q>0.012 then return nil,"CREDIT_QUANTUM_INVALID" end
     if j~=W.creditJournal then return nil,"CREDIT_JOURNAL_CHANGED" end
