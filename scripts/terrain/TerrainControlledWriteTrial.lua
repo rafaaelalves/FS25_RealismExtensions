@@ -164,6 +164,18 @@ function Trial:consoleCommand(action,confirmation,extraConfirmation)
             tostring(RealismExtensionsTerrainAbsoluteSetterCalibration~=nil
                 and RealismExtensionsTerrainAbsoluteSetterCalibration.used==true)
         ))
+    elseif action=="savestate" then
+        local persistence=RealismExtensionsTerrainPersistence
+        local core=RealismExtensionsCore
+        if not persistence then return speak("SAVE_STATE_UNAVAILABLE") end
+        local info=g_currentMission and g_currentMission.missionInfo
+        local disk=persistence.assessSaveState(info)
+        local boot=core and core.terrainSaveLoadState
+        return speak("SAVE STATE boot="..tostring(boot and boot.state or "UNKNOWN")
+            .." disk="..disk.state.." reason="..tostring(disk.reason)
+            .." history="..tostring(disk.historyPresent).." geometry="..tostring(disk.geometryPresent)
+            .." NO_WRITE; "..(boot and boot.message or disk.message)
+            .." Files are inside savegameDirectory, not modSettings.")
     elseif action=="probe" then
         RealismExtensionsConfig.modules.TerrainQueueSubmissionProbe=true
         local q=RealismExtensionsTerrainNativeQueueProbe
@@ -443,7 +455,7 @@ function Trial:consoleCommand(action,confirmation,extraConfirmation)
             "ONE-SHOT ARMED ONLY near x=%.3f z=%.3f (wheel center within %.2fm). One <=3mm, <=0.60m-radius LOWER, then auto-disarm. COPIED SAVE ONLY.",
             mark.x,mark.z,Trial.MAX_MARK_OFFSET_M))
     end
-    return speak("Usage: reTerrainTrial [status|probe|arm|calibrate|absoluteCheck|absoluteStep <quantum_m> COPY|absoluteRoundTrip <quantum_m> COPY|absoluteStageDown <quantum_m> COPY|absoluteStageUp <quantum_m> COPY|projection|patchPlan <candidate_q_m> <max_added_gradient>|patchReconcile <candidate_q_m> <max_added_gradient>|workedCredit <candidate_q_m>|workedPlan <candidate_q_m> <max_gradient>|workedStart <quantum_m> COPY|workedStartFull <quantum_m> COPY|workedStatus|workedApply COPY|patchRoundTrip <candidate_q_m> COPY|absolutePersist COPY|absoluteVerify|contact|lattice [heightScale]|cancel]")
+    return speak("Usage: reTerrainTrial [status|saveState|probe|arm|calibrate|absoluteCheck|absoluteStep <quantum_m> COPY|absoluteRoundTrip <quantum_m> COPY|absoluteStageDown <quantum_m> COPY|absoluteStageUp <quantum_m> COPY|projection|patchPlan <candidate_q_m> <max_added_gradient>|patchReconcile <candidate_q_m> <max_added_gradient>|workedCredit <candidate_q_m>|workedPlan <candidate_q_m> <max_gradient>|workedStart <quantum_m> COPY|workedStartFull <quantum_m> COPY|workedStatus|workedApply COPY|patchRoundTrip <candidate_q_m> COPY|absolutePersist COPY|absoluteVerify|contact|lattice [heightScale]|cancel]")
 end
 
 function Trial.installCommands()
@@ -453,7 +465,7 @@ function Trial.installCommands()
     end
     addConsoleCommand("reTerrainTrial",
         "Protected RE terrain A/B test: observe, additive or isolated absolute diagnostic",
-        "consoleCommand",Trial,"[status|probe|arm|calibrate|absoluteCheck|absoluteStep <quantum_m> COPY|absoluteRoundTrip <quantum_m> COPY|absoluteStageDown <quantum_m> COPY|absoluteStageUp <quantum_m> COPY|projection|patchPlan <candidate_q_m> <max_added_gradient>|patchReconcile <candidate_q_m> <max_added_gradient>|workedCredit <candidate_q_m>|workedPlan <candidate_q_m> <max_gradient>|workedStart <quantum_m> COPY|workedStartFull <quantum_m> COPY|workedStatus|workedApply COPY|patchRoundTrip <candidate_q_m> COPY|absolutePersist COPY|absoluteVerify|contact|lattice [heightScale]|cancel]")
+        "consoleCommand",Trial,"[status|saveState|probe|arm|calibrate|absoluteCheck|absoluteStep <quantum_m> COPY|absoluteRoundTrip <quantum_m> COPY|absoluteStageDown <quantum_m> COPY|absoluteStageUp <quantum_m> COPY|projection|patchPlan <candidate_q_m> <max_added_gradient>|patchReconcile <candidate_q_m> <max_added_gradient>|workedCredit <candidate_q_m>|workedPlan <candidate_q_m> <max_gradient>|workedStart <quantum_m> COPY|workedStartFull <quantum_m> COPY|workedStatus|workedApply COPY|patchRoundTrip <candidate_q_m> COPY|absolutePersist COPY|absoluteVerify|contact|lattice [heightScale]|cancel]")
     Trial.commandsInstalled=true
     return true
 end

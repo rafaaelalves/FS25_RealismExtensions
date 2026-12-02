@@ -65,6 +65,17 @@ The goal is to make terrain geometry respond to physics already produced by MR +
 
 The module is also the candidate for functionally absorbing the relevant parts of True AI Tracks after parity is proven.
 
+## Backing up and restoring saves / Backup de saves
+
+The RE terrain history is **per save**, not in `modSettings`. With the terrain module enabled and a successful authoritative save, the following files live inside `savegameN`, alongside the GIANTS save data:
+
+- `realismExtensionsTerrain.xml` — mechanical terrain history.
+- `realismExtensionsGeometryJournal.xml` — MAIN geometry provenance and recovery fences (when enabled).
+
+Exit the game, ZIP the **whole** savegame folder and keep it intact. To restore, replace the entire folder rather than merging XMLs from different dates. A complete older backup is valid. An older backup made before RE recorded any terrain state may contain neither XML; RE cannot distinguish that from a first installation. It starts new observation without reconstructing earlier ruts. The game terrain is not rewritten by loading RE history. Mixed paired files are refused; restore both from the same backup. Do not manually delete one to bypass the warning. Built-in GIANTS backup inclusion of extra mod files has not yet been verified. Experimental witness XML, if present, is research evidence, not normal terrain ownership.
+
+**PT-BR:** saia do jogo, compacte a pasta `savegameN` inteira e, ao restaurar, substitua a pasta completa. Os dois XMLs do terreno do RE ficam dentro do save, não em `modSettings`. Um backup feito antes de o RE gravar esses arquivos não terá o histórico anterior. O RE avisa e inicia novo acompanhamento, sem tentar adivinhar ou reparar os sulcos antigos. Se os arquivos forem de gravações diferentes, restaure ambos do mesmo backup. O log registra o diagnóstico; no perfil experimental, `reTerrainTrial saveState` mostra a situação no carregamento e no disco. A notificação local não bloqueia a partida. O comportamento do backup automático da GIANTS ainda precisa ser confirmado.
+
 ## Clean-room policy
 
 FarmKit and the other retained external sources are audited to identify useful phenomena, ownership boundaries and implementation precedents. Their code/assets are not copied into this project. Replacement behavior is independently designed and implemented.

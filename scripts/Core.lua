@@ -63,6 +63,8 @@ function RealismExtensionsCore:loadMap()
     self.terrainDiagPrevious = nil
     self.nativeSpatialProbeElapsedMs = 1000
     self.geometryJournalExpectedFromHistory=false
+    self.terrainSaveLoadState=nil
+    self.terrainSaveNoticeElapsedMs=0
 
     if RealismExtensionsTerrainRecovery ~= nil
         and type(RealismExtensionsTerrainRecovery.resetRuntimeState) == "function" then
@@ -125,6 +127,22 @@ function RealismExtensionsCore:loadMap()
         and RealismExtensionsTerrainPersistence ~= nil
         and RealismExtensionsTerrainRuntime ~= nil
         and RealismExtensionsTerrainRuntime.history ~= nil then
+        local info=g_currentMission and g_currentMission.missionInfo
+        local a=RealismExtensionsTerrainPersistence.assessSaveState(info)
+        self.terrainSaveLoadState=a
+        local message="TerrainSaveLoad | "..a.state.." reason="..tostring(a.reason)
+            .." history="..tostring(a.historyPresent).." geometry="..tostring(a.geometryPresent)
+            .."; "..a.message
+        if a.restrictAutomatic then
+            RealismExtensionsDiagnostics.warn(message)
+            -- Current research SHADOW profile is already non-writing.
+            -- Preserve its explicit disposable experiments. In other
+            -- profiles inhibit the normal native writer for this mission;
+            -- do not invent old ownership or force a terrain reset.
+            if RealismExtensionsConfig.modules.TerrainPermanentActuator~="SHADOW" then
+                RealismExtensionsTerrainRuntime.nativeDamageQuarantined=true
+            end
+        else RealismExtensionsDiagnostics.info(message) end
         local ok,detail,geometryExpected=RealismExtensionsTerrainPersistence.load(
             g_currentMission ~= nil and g_currentMission.missionInfo or nil,
             RealismExtensionsTerrainRuntime.history
@@ -203,6 +221,14 @@ function RealismExtensionsCore:loadMap()
 end
 
 function RealismExtensionsCore:update(dt)
+    local a=self.terrainSaveLoadState
+    if a and a.noticeKey and not a.noticeAttempted and g_client~=nil then
+        self.terrainSaveNoticeElapsedMs=(self.terrainSaveNoticeElapsedMs or 0)
+            +math.max(0,tonumber(dt) or 0)
+        if self.terrainSaveNoticeElapsedMs>=3000 then
+            RealismExtensionsTerrainPersistence.presentLoadNotice(a,g_currentMission,g_i18n)
+        end
+    end
     -- Some saves create the server/console after loadMap. Install once when
     -- actually available, otherwise the protected trial would be unusable.
     if RealismExtensionsTerrainControlledWriteTrial~=nil
@@ -1183,6 +1209,8 @@ function RealismExtensionsCore:deleteMap()
     self._terrainDiagNextSnapshot = nil
     self.geometryJournalLoadAttempted = false
     self.geometryJournalExpectedFromHistory=false
+    self.terrainSaveLoadState=nil
+    self.terrainSaveNoticeElapsedMs=0
 
     if RealismExtensionsTerrainRecovery ~= nil
         and type(RealismExtensionsTerrainRecovery.resetRuntimeState) == "function" then

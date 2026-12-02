@@ -279,6 +279,50 @@ assertConflict()
 files[historyPath]=newH;files[geometryPath]=newG
 assert(P.inspectSavePair(info)=="MATCHED")
 
+-- An absent pair is ambiguous, not corrupt and not proof of a new
+-- career. Begin fresh observation without resurrecting another slot.
+files[historyPath]=nil;files[geometryPath]=nil
+local a=P.assessSaveState(info)
+assert(a.state=="NO_PREVIOUS_STATE" and a.restrictAutomatic)
+assert(not a.historyPresent and not a.geometryPresent and a.noticeKey=="re_terrainSaveAbsent")
+local empty=RealismExtensionsSpatialHistory.new({cellSizeM=0.2,maxCells=100})
+local emptyJ=geoApi.new(42,{unitM=1})
+assert(not P.load(info,empty) and empty.count==0)
+assert(not P.loadGeometryJournal(info,emptyJ,false) and not emptyJ.quarantined)
+assert(emptyJ.observationCount==0 and terrainHeights["5:5"]==99.94)
+assert(P.savePair(info,empty,emptyJ))
+assert(P.assessSaveState(info).state=="PAIRED")
+files[historyPath]=oldH;files[geometryPath]=nil
+assert(P.assessSaveState(info).state=="CONFLICT")
+-- Legacy incomplete files and paired files are distinguished.
+files[historyPath]=oldH;files[geometryPath]=oldG
+local oldTagH=oldH[P.ROOT_KEY.."#savePairId"]
+local oldTagG=oldG[P.GEOMETRY_ROOT.."#savePairId"]
+oldH[P.ROOT_KEY.."#savePairId"]=nil
+oldG[P.GEOMETRY_ROOT.."#savePairId"]=nil
+assert(P.assessSaveState(info).state=="LEGACY_UNBOUND")
+files[geometryPath]=nil
+assert(P.assessSaveState(info).state=="LEGACY_INCOMPLETE")
+oldH[P.ROOT_KEY.."#savePairId"]=oldTagH
+oldG[P.GEOMETRY_ROOT.."#savePairId"]=oldTagG
+files[geometryPath]=oldG
+assert(P.assessSaveState(info).state=="PAIRED")
+assert(P.assessSaveState({savegameDirectory=""}).state=="CONFLICT")
+-- Notices wait for a HUD and are emitted at most once per load.
+FSBaseMission={INGAME_NOTIFICATION_INFO=3}
+local notifications=0
+local mission={addIngameNotification=function(_,kind,msg)
+    assert(kind==3 and msg=="localized");notifications=notifications+1
+end}
+local i18n={getText=function(_,k)
+    assert(k=="re_terrainSaveAbsent");return "localized"
+end}
+assert(not P.presentLoadNotice(a,mission,i18n) and notifications==0)
+mission.hud={}
+assert(P.presentLoadNotice(a,mission,i18n) and notifications==1)
+assert(not P.presentLoadNotice(a,mission,i18n) and notifications==1)
+assert(not P.presentLoadNotice(P.assessSaveState(info),mission,i18n))
+
 -- Clients never write authoritative history or geometry journal.
 g_server=nil
 local clientOk=RealismExtensionsTerrainPersistence.save(g_currentMission.missionInfo,h)

@@ -29,7 +29,8 @@ local function getMapIdentity()
 end
 
 function Persistence.getPath(missionInfo)
-    if missionInfo == nil or missionInfo.savegameDirectory == nil then return nil end
+    if missionInfo == nil or type(missionInfo.savegameDirectory)~="string"
+        or missionInfo.savegameDirectory=="" then return nil end
     return missionInfo.savegameDirectory .. "/" .. Persistence.FILE_NAME
 end
 
@@ -80,14 +81,69 @@ local function pairHeader(path,root)
     return id,true
 end
 function Persistence.inspectSavePair(info)
-    local h,he=pairHeader(Persistence.getPath(info),Persistence.ROOT_KEY)
-    local g,ge=pairHeader(Persistence.getGeometryPath(info),Persistence.GEOMETRY_ROOT)
-    if h==nil or g==nil then return "CONFLICT","RE_SAVE_PAIR_HEADER_UNREADABLE" end
-    if h=="" and g=="" then return "LEGACY",he and ge and "UNBOUND_PAIR" or "UNBOUND_OR_NEW" end
+    local hp,gp=Persistence.getPath(info),Persistence.getGeometryPath(info)
+    if not hp or not gp then return "CONFLICT","RE_SAVE_PATH_UNAVAILABLE" end
+    local h,he=pairHeader(hp,Persistence.ROOT_KEY)
+    local g,ge=pairHeader(gp,Persistence.GEOMETRY_ROOT)
+    local presence={history=he,geometry=ge}
+    if h==nil or g==nil then return "CONFLICT","RE_SAVE_PAIR_HEADER_UNREADABLE",presence end
+    if h=="" and g=="" then return "LEGACY",he and ge and "UNBOUND_PAIR" or "UNBOUND_OR_NEW",presence end
     if not he or not ge or h=="" or g=="" or h~=g then
-        return "CONFLICT","RE_SAVE_PAIR_MISMATCH"
+        return "CONFLICT","RE_SAVE_PAIR_MISMATCH",presence
     end
-    return "MATCHED",h
+    return "MATCHED",h,presence
+end
+
+-- Distinguish missing state from a proven mismatch. Missing files are
+-- not evidence that the save is new. Never read a different slot or
+-- resurrect files from modSettings or a newer backup.
+function Persistence.assessSaveState(info)
+    local status,reason,present=Persistence.inspectSavePair(info)
+    local a={pairStatus=status,reason=reason,
+        historyPresent=present and present.history==true or false,
+        geometryPresent=present and present.geometry==true or false}
+    if status=="CONFLICT" then
+        a.state="CONFLICT"
+        a.message="RE terrain sidecars inconsistent or unreadable; keep both files from the same backup. No trusted MAIN restore."
+        a.noticeKey="re_terrainSaveConflict"
+        a.restrictAutomatic=true
+    elseif status=="MATCHED" then
+        a.state="PAIRED"
+        a.message="RE terrain sidecar IDs match; native height and provenance checks still required."
+    elseif not a.historyPresent and not a.geometryPresent then
+        a.state="NO_PREVIOUS_STATE"
+        a.message="No RE terrain XMLs in this save. New installation or backup without RE state; earlier deformation references are unknown. Start new observations only; no reconstruction of old ruts. Back up the whole savegame folder."
+        a.noticeKey="re_terrainSaveAbsent"
+        a.restrictAutomatic=true
+    elseif not a.historyPresent or not a.geometryPresent then
+        a.state="LEGACY_INCOMPLETE"
+        a.message="Only one legacy RE terrain XML exists; earlier state may be incomplete. Existing legacy checks apply; no automatic MAIN writes this session."
+        a.noticeKey="re_terrainSaveIncomplete"
+        a.restrictAutomatic=true
+    else
+        a.state="LEGACY_UNBOUND"
+        a.message="Legacy RE terrain XMLs have no shared pair identity; existing native/provenance checks apply."
+    end
+    return a
+end
+-- One nonblocking local notification per load. The log remains the
+-- authoritative detailed message, including on dedicated servers.
+-- Called from update after HUD exists, not from save/load callbacks.
+function Persistence.presentLoadNotice(a,mission,i18n)
+    if not a or not a.noticeKey or a.noticeAttempted or not mission
+        or not mission.hud or type(mission.addIngameNotification)~="function"
+        or not FSBaseMission or FSBaseMission.INGAME_NOTIFICATION_INFO==nil then
+        return false
+    end
+    local msg=a.message
+    if i18n and type(i18n.getText)=="function" then
+        local ok,v=pcall(i18n.getText,i18n,a.noticeKey)
+        if ok and type(v)=="string" and v~="" and v~=a.noticeKey then msg=v end
+    end
+    a.noticeAttempted=true
+    local ok,v=pcall(mission.addIngameNotification,mission,
+        FSBaseMission.INGAME_NOTIFICATION_INFO,msg)
+    return ok and v~=false
 end
 -- Internal capability for the two writers; no standalone update of
 -- one member of a bound pair. Pre-export both before opening either XML.
@@ -310,7 +366,8 @@ Persistence.GEOMETRY_FILE_NAME = "realismExtensionsGeometryJournal.xml"
 Persistence.GEOMETRY_ROOT = "realismExtensionsGeometryJournal"
 
 function Persistence.getGeometryPath(missionInfo)
-    if missionInfo==nil or missionInfo.savegameDirectory==nil then return nil end
+    if missionInfo==nil or type(missionInfo.savegameDirectory)~="string"
+        or missionInfo.savegameDirectory=="" then return nil end
     return missionInfo.savegameDirectory.."/"..Persistence.GEOMETRY_FILE_NAME
 end
 

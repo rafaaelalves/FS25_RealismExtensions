@@ -33,6 +33,18 @@
             <en>Release PTO hand throttle (ROAD)</en>
             <br>Liberar acelerador manual PTO (ROAD)</br>
         </text>
+        <text name="re_terrainSaveAbsent">
+            <en>RE: no previous terrain history in this save. New tracking only. Back up the whole save folder.</en>
+            <br>RE: sem histórico de terreno neste save. Novo acompanhamento. Faça backup da pasta inteira.</br>
+        </text>
+        <text name="re_terrainSaveConflict">
+            <en>RE: inconsistent terrain save files. Restore both XMLs from the same backup. See log.</en>
+            <br>RE: arquivos de terreno inconsistentes. Restaure os dois XMLs do mesmo backup. Consulte o log.</br>
+        </text>
+        <text name="re_terrainSaveIncomplete">
+            <en>RE: incomplete old terrain history. Check the save backup and log.</en>
+            <br>RE: histórico antigo de terreno incompleto. Verifique o backup e o log.</br>
+        </text>
     </l10n>
 
     <extraSourceFiles>
