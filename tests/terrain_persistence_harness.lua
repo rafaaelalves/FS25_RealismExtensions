@@ -5,7 +5,7 @@ local function newXml(path)
     local values = {}
     local xml = {}
     function xml:setInt(k,v) values[k]=v end
-    function xml:setFloat(k,v) values[k]=v end
+    function xml:setFloat(k,v) values[k]=tonumber(string.format("%.6f",v)) end
     function xml:setString(k,v) values[k]=v end
     function xml:setBool(k,v) values[k]=v end
     function xml:getBool(k,d) local v=values[k]; if v==nil then return d end; return v end
@@ -298,6 +298,10 @@ assert(P.assessSaveState(info).state=="CONFLICT")
 files[historyPath]=oldH;files[geometryPath]=oldG
 local oldTagH=oldH[P.ROOT_KEY.."#savePairId"]
 local oldTagG=oldG[P.GEOMETRY_ROOT.."#savePairId"]
+local oldEncH=oldH[P.ROOT_KEY.."#numberEncoding"]
+local oldEncG=oldG[P.GEOMETRY_ROOT.."#numberEncoding"]
+oldH[P.ROOT_KEY.."#numberEncoding"]=nil
+oldG[P.GEOMETRY_ROOT.."#numberEncoding"]=nil
 oldH[P.ROOT_KEY.."#savePairId"]=nil
 oldG[P.GEOMETRY_ROOT.."#savePairId"]=nil
 assert(P.assessSaveState(info).state=="LEGACY_UNBOUND")
@@ -305,6 +309,8 @@ files[geometryPath]=nil
 assert(P.assessSaveState(info).state=="LEGACY_INCOMPLETE")
 oldH[P.ROOT_KEY.."#savePairId"]=oldTagH
 oldG[P.GEOMETRY_ROOT.."#savePairId"]=oldTagG
+oldH[P.ROOT_KEY.."#numberEncoding"]=oldEncH
+oldG[P.GEOMETRY_ROOT.."#numberEncoding"]=oldEncG
 files[geometryPath]=oldG
 assert(P.assessSaveState(info).state=="PAIRED")
 assert(P.assessSaveState({savegameDirectory=""}).state=="CONFLICT")
@@ -322,6 +328,62 @@ mission.hud={}
 assert(P.presentLoadNotice(a,mission,i18n) and notifications==1)
 assert(not P.presentLoadNotice(a,mission,i18n) and notifications==1)
 assert(not P.presentLoadNotice(P.assessSaveState(info),mission,i18n))
+
+-- Exact pair payload verification: change values while preserving BOTH
+-- IDs and coordinate manifests. This used to look MATCHED.
+files[historyPath]=newH;files[geometryPath]=newG
+assert(P.inspectSavePair(info)=="MATCHED")
+local row=P.GEOMETRY_ROOT..".cells.cell(0)#preREHeightM"
+local savedOriginal=newG[row]
+assert(type(savedOriginal)=="string")
+newG[row]=string.format("%.17g",tonumber(savedOriginal)+0.00000006)
+assertConflict()
+newG[row]=savedOriginal
+local debt=P.ROOT_KEY..".cells.cell(1)#rutDepthM"
+local savedDebt=newH[debt]
+assert(type(savedDebt)=="string")
+newH[debt]=string.format("%.17g",tonumber(savedDebt)+0.00000006)
+assertConflict()
+newH[debt]=savedDebt
+local field=P.GEOMETRY_ROOT..".cells.cell(0)#owned"
+local owned=newG[field];newG[field]=nil;assertConflict();newG[field]=owned
+local sample=P.ROOT_KEY..".cells.cell(0)#surfaceHeightM"
+local sv=newH[sample];newH[sample]="nan";assertConflict();newH[sample]=sv
+assert(P.inspectSavePair(info)=="MATCHED")
+-- Exact measured heights survive simulated lossy XML float formatting.
+local pj=geoApi.new(42,{unitM=1})
+local t=assert(pj:begin("exact",9,9,0.3))
+local native=152.5525360107421875
+terrainHeights["9:9"]=100
+-- Start from a real fresh baseline with a known native binary step.
+pj:complete(t,false)
+terrainHeights["9:9"]=native
+t=assert(pj:begin("exact2",9,9,0.3))
+terrainHeights["9:9"]=native-0.0038909912109375
+assert(pj:complete(t,true).loweredVertices==1)
+assert(P.savePair(info,h,pj))
+local exact=geoApi.new(42,{unitM=1})
+assert(P.loadGeometryJournal(info,exact,true))
+assert(exact.observations["9:9"].preREHeightM==native)
+assert(exact.observations["9:9"].observedHeightM==terrainHeights["9:9"])
+assert(exact.observations["9:9"].owned)
+-- A write which claims success but loses a required field is not PASS.
+local createExact=XMLFile.create
+XMLFile.create=function(name,path,root)
+    local xml=createExact(name,path,root)
+    if path==geometryPath then
+        local save=xml.save
+        xml.save=function(self)
+            save(self);files[path][root..".cells.cell(0)#preREHeightM"]=nil
+        end
+    end
+    return xml
+end
+assert(not P.savePair(info,h,pj))
+XMLFile.create=createExact
+assertConflict()
+files[historyPath]=newH;files[geometryPath]=newG
+assert(P.inspectSavePair(info)=="MATCHED")
 
 -- Clients never write authoritative history or geometry journal.
 g_server=nil

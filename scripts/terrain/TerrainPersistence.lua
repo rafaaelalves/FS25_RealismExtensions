@@ -17,7 +17,7 @@ local function sampleTerrainHeight(x, z)
         return nil
     end
     local ok, value = pcall(getTerrainHeightAtWorldPos, g_terrainNode, x, 0, z)
-    if ok and type(value) == "number" then return value end
+    if ok and type(value)=="number" and value==value and math.abs(value)~=math.huge then return value end
     return nil
 end
 
@@ -68,16 +68,239 @@ local function cohort(map,history,geometry)
         else error("unsupported snapshot value") end
     end
     encode(map);encode(history);encode(geometry)
-    return string.format("REPAIR1-%d-%d",a,b)
+    return string.format("REPAIR2-%d-%d",a,b)
 end
+-- Exact pair payload uses only fields actually represented on disk.
+-- It does not hash transient journal counters or Lua observation keys.
+-- Retain V2 mechanical/V5 journal schemas; the paired encoding is new.
+local H_FLOAT={"preDeformHeightM","rutDepthM","longitudinalShearDistanceM",
+    "lateralShearDistanceM","slipExcavationDistanceM","deformationExposure"}
+local H_INT={"passCount","maintenanceAgePeriods"}
+local C_NUM={"x","z","preREHeightM","observedHeightM"}
+local F_NUM={"x","z","originalY","observedHeightM"}
+local F_BOOL={"completed","trusted","accounted"}
+local MAX_ROWS=500000
+local function finite(n)
+    return type(n)=="number" and n==n and math.abs(n)~=math.huge
+end
+local function numberText(n)
+    if not finite(n) then error("NONFINITE_PAIR_NUMBER") end
+    local s=string.format("%.17g",n)
+    if tonumber(s)~=n then error("PAIR_NUMBER_ENCODING_FAILED") end
+    return s
+end
+local function integer(n)
+    if not finite(n) or n~=math.floor(n) or math.abs(n)>2147483647 then
+        error("PAIR_INTEGER_INVALID")
+    end
+    return n
+end
+local function exactNumber(xml,k,optional)
+    local s=xml:getString(k)
+    if s==nil and optional then return nil end
+    if type(s)~="string" or #s==0 or #s>64 then error("PAIR_NUMBER_MISSING:"..k) end
+    local n=tonumber(s)
+    if not finite(n) or numberText(n)~=s then error("PAIR_NUMBER_INVALID:"..k) end
+    return n
+end
+local function exactBool(xml,k)
+    local s=xml:getString(k)
+    if s=="1" then return true elseif s=="0" then return false end
+    error("PAIR_BOOLEAN_INVALID:"..k)
+end
+local function exactInt(xml,k,optional)
+    local n=exactNumber(xml,k,optional)
+    return n~=nil and integer(n) or nil
+end
+local function copyNumbers(from,fields,optional)
+    local out={}
+    for _,k in ipairs(fields) do
+        local n=from[k]
+        if n~=nil or not optional then numberText(n);out[k]=n end
+    end
+    return out
+end
+local function sortRows(rows,geometry)
+    local a,b=geometry and "x" or "ix",geometry and "z" or "iz"
+    table.sort(rows,function(x,y)
+        if x[a]==y[a] then return x[b]<y[b] end
+        return x[a]<y[a]
+    end)
+    for i=2,#rows do
+        if rows[i][a]==rows[i-1][a] and rows[i][b]==rows[i-1][b] then
+            error("PAIR_DUPLICATE_VERTEX")
+        end
+    end
+end
+local function payloads(h,g)
+    if #h.cells>MAX_ROWS or #g.cells>MAX_ROWS or #g.fences>MAX_ROWS
+        or not finite(h.cellSizeM) or h.cellSizeM<=0
+        or not finite(g.unitM) or g.unitM<=0 or g.version~=5
+        or type(g.manifest)~="table" then error("PAIR_SNAPSHOT_INVALID") end
+    local hs={version=integer(h.version),cellSizeM=h.cellSizeM,cells={}}
+    local gs={version=g.version,unitM=g.unitM,cells={},fences={},
+        manifest={cellCount=g.manifest.cellCount,fenceCount=g.manifest.fenceCount,
+            cellKeys=g.manifest.cellKeys,fenceKeys=g.manifest.fenceKeys}}
+    for _,c in ipairs(h.cells) do
+        local a={ix=integer(c.ix),iz=integer(c.iz),
+            history=copyNumbers(c.history,H_FLOAT,true)}
+        for _,k in ipairs(H_INT) do
+            local v=c.history[k]
+            if v~=nil then
+                a.history[k]=integer(k=="maintenanceAgePeriods" and math.max(0,math.floor(v)) or v)
+            end
+        end
+        -- Normalize the legacy default so an absent age and explicit 0
+        -- do not create a false mismatch on re-reading the snapshot.
+        a.history.maintenanceAgePeriods=a.history.maintenanceAgePeriods or 0
+        a.surfaceHeightM=sampleTerrainHeight(a.ix*hs.cellSizeM,a.iz*hs.cellSizeM)
+        if a.surfaceHeightM==nil then error("PAIR_HISTORY_HEIGHT_UNAVAILABLE") end
+        hs.cells[#hs.cells+1]=a
+    end
+    for _,c in ipairs(g.cells) do
+        local a=copyNumbers(c,C_NUM)
+        a.owned=c.owned==true
+        gs.cells[#gs.cells+1]=a
+    end
+    for _,f in ipairs(g.fences) do
+        local a=copyNumbers(f,F_NUM)
+        for _,k in ipairs(F_BOOL) do a[k]=f[k]==true end
+        gs.fences[#gs.fences+1]=a
+    end
+    sortRows(hs.cells,false);sortRows(gs.cells,true);sortRows(gs.fences,true)
+    if gs.manifest.cellCount~=#gs.cells or gs.manifest.fenceCount~=#gs.fences
+        or type(gs.manifest.cellKeys)~="string" or type(gs.manifest.fenceKeys)~="string" then
+        error("PAIR_MANIFEST_INVALID")
+    end
+    return hs,gs
+end
+
+local function writeExactMember(path,root,id,map,snapshot,geometry)
+    local ok,xml=pcall(XMLFile.create,root,path,root)
+    if not ok or not xml then return false,"PAIR_XML_CREATE_FAILED" end
+    local ran,result=pcall(function()
+        local function n(k,v)xml:setString(k,numberText(v)) end
+        local function b(k,v)xml:setString(k,v and "1" or "0") end
+        xml:setString(root.."#savePairId",id)
+        xml:setString(root.."#numberEncoding","decimal17")
+        xml:setString(root.."#mapId",map)
+        xml:setInt(root.."#formatVersion",geometry and snapshot.version or Persistence.FORMAT_VERSION)
+        n(root.."#cellCount",#snapshot.cells)
+        if geometry then
+            n(root.."#unitM",snapshot.unitM)
+            n(root.."#fenceCount",#snapshot.fences)
+            xml:setString(root.."#cellKeys",snapshot.manifest.cellKeys)
+            xml:setString(root.."#fenceKeys",snapshot.manifest.fenceKeys)
+            for i,c in ipairs(snapshot.cells) do
+                local k=string.format("%s.cells.cell(%d)",root,i-1)
+                for _,field in ipairs(C_NUM) do n(k.."#"..field,c[field]) end
+                b(k.."#owned",c.owned)
+            end
+            for i,f in ipairs(snapshot.fences) do
+                local k=string.format("%s.recoveryFences.fence(%d)",root,i-1)
+                for _,field in ipairs(F_NUM) do n(k.."#"..field,f[field]) end
+                for _,field in ipairs(F_BOOL) do b(k.."#"..field,f[field]) end
+            end
+        else
+            n(root.."#cellSizeM",snapshot.cellSizeM)
+            n(root.."#historyVersion",snapshot.version)
+            b(root.."#geometryJournalExpected",true)
+            for i,c in ipairs(snapshot.cells) do
+                local k=string.format("%s.cells.cell(%d)",root,i-1)
+                n(k.."#ix",c.ix);n(k.."#iz",c.iz)
+                n(k.."#surfaceHeightM",c.surfaceHeightM)
+                for _,fields in ipairs({H_FLOAT,H_INT}) do
+                    for _,field in ipairs(fields) do
+                        if c.history[field]~=nil then n(k.."#"..field,c.history[field]) end
+                    end
+                end
+            end
+        end
+        return xml:save()
+    end)
+    pcall(xml.delete,xml)
+    if not ran or result==false then return false,"PAIR_XML_WRITE_FAILED" end
+    return true
+end
+local function readExactMember(path,root,id,geometry)
+    local opened,xml=pcall(XMLFile.load,root,path)
+    if not opened or not xml then return nil,"PAIR_XML_LOAD_FAILED" end
+    local ok,s,map=pcall(function()
+        if xml:getString(root.."#savePairId")~=id
+            or xml:getString(root.."#numberEncoding")~="decimal17" then
+            error("PAIR_HEADER_CHANGED")
+        end
+        local m=xml:getString(root.."#mapId")
+        if type(m)~="string" or m=="" then error("PAIR_MAP_INVALID") end
+        local v=xml:getInt(root.."#formatVersion",0)
+        if v~=(geometry and 5 or Persistence.FORMAT_VERSION) then error("PAIR_VERSION_INVALID") end
+        local count=exactInt(xml,root.."#cellCount")
+        if count<0 or count>MAX_ROWS then error("PAIR_COUNT_INVALID") end
+        local snap={cells={}}
+        if geometry then
+            snap.version=v;snap.unitM=exactNumber(xml,root.."#unitM");snap.fences={}
+            local fc=exactInt(xml,root.."#fenceCount")
+            if fc<0 or fc>MAX_ROWS or snap.unitM<=0 then error("PAIR_GRID_INVALID") end
+            snap.manifest={cellCount=count,fenceCount=fc,
+                cellKeys=xml:getString(root.."#cellKeys"),fenceKeys=xml:getString(root.."#fenceKeys")}
+            if type(snap.manifest.cellKeys)~="string" or type(snap.manifest.fenceKeys)~="string" then
+                error("PAIR_MANIFEST_MISSING")
+            end
+            xml:iterate(root..".cells.cell",function(_,k)
+                if #snap.cells>=count then error("PAIR_CELL_COUNT_MISMATCH") end
+                local a={}
+                for _,field in ipairs(C_NUM) do a[field]=exactNumber(xml,k.."#"..field) end
+                a.owned=exactBool(xml,k.."#owned");snap.cells[#snap.cells+1]=a
+            end)
+            xml:iterate(root..".recoveryFences.fence",function(_,k)
+                if #snap.fences>=fc then error("PAIR_FENCE_COUNT_MISMATCH") end
+                local a={}
+                for _,field in ipairs(F_NUM) do a[field]=exactNumber(xml,k.."#"..field) end
+                for _,field in ipairs(F_BOOL) do a[field]=exactBool(xml,k.."#"..field) end
+                snap.fences[#snap.fences+1]=a
+            end)
+            if #snap.fences~=fc then error("PAIR_FENCE_COUNT_MISMATCH") end
+            sortRows(snap.fences,true)
+        else
+            snap.version=exactInt(xml,root.."#historyVersion")
+            snap.cellSizeM=exactNumber(xml,root.."#cellSizeM")
+            if snap.cellSizeM<=0 or not exactBool(xml,root.."#geometryJournalExpected") then
+                error("PAIR_HISTORY_HEADER_INVALID")
+            end
+            xml:iterate(root..".cells.cell",function(_,k)
+                if #snap.cells>=count then error("PAIR_CELL_COUNT_MISMATCH") end
+                local a={ix=exactInt(xml,k.."#ix"),iz=exactInt(xml,k.."#iz"),
+                    surfaceHeightM=exactNumber(xml,k.."#surfaceHeightM"),history={}}
+                for _,field in ipairs(H_FLOAT) do a.history[field]=exactNumber(xml,k.."#"..field,true) end
+                for _,field in ipairs(H_INT) do
+                    a.history[field]=exactInt(xml,k.."#"..field,field~="maintenanceAgePeriods")
+                end
+                snap.cells[#snap.cells+1]=a
+            end)
+        end
+        if #snap.cells~=count then error("PAIR_CELL_COUNT_MISMATCH") end
+        sortRows(snap.cells,geometry)
+        return snap,m
+    end)
+    pcall(xml.delete,xml)
+    if not ok then return nil,tostring(s) end
+    return s,map
+end
+
 local function pairHeader(path,root)
     if not path or not fileExists(path) then return "",false end
     local ok,xml=pcall(XMLFile.load,root,path)
     if not ok or not xml then return nil,true end
-    local read,id=pcall(xml.getString,xml,root.."#savePairId","")
+    local read,id,encoding=pcall(function()
+        return xml:getString(root.."#savePairId",""),xml:getString(root.."#numberEncoding","")
+    end)
     pcall(xml.delete,xml)
     if not read or type(id)~="string" then return nil,true end
-    if id~="" and not id:match("^REPAIR1%-%d+%-%d+$") then return nil,true end
+    if id:match("^REPAIR2%-%d+%-%d+$") then
+        if encoding~="decimal17" then return nil,true end
+    elseif encoding~="" or (id~="" and not id:match("^REPAIR1%-%d+%-%d+$")) then
+        return nil,true
+    end
     return id,true
 end
 function Persistence.inspectSavePair(info)
@@ -90,6 +313,16 @@ function Persistence.inspectSavePair(info)
     if h=="" and g=="" then return "LEGACY",he and ge and "UNBOUND_PAIR" or "UNBOUND_OR_NEW",presence end
     if not he or not ge or h=="" or g=="" or h~=g then
         return "CONFLICT","RE_SAVE_PAIR_MISMATCH",presence
+    end
+    if h:match("^REPAIR2%-") then
+        local hs,hm=readExactMember(hp,Persistence.ROOT_KEY,h,false)
+        local gs,gm=readExactMember(gp,Persistence.GEOMETRY_ROOT,g,true)
+        if not hs or not gs or hm~=gm then
+            return "CONFLICT","RE_SAVE_PAIR_PAYLOAD_INVALID",presence
+        end
+        local ok,id=pcall(cohort,hm,hs,gs)
+        if not ok or id~=h then return "CONFLICT","RE_SAVE_PAIR_CONTENT_MISMATCH",presence end
+        return "MATCHED",h,presence,{history=hs,geometry=gs,mapId=hm}
     end
     return "MATCHED",h,presence
 end
@@ -109,7 +342,9 @@ function Persistence.assessSaveState(info)
         a.restrictAutomatic=true
     elseif status=="MATCHED" then
         a.state="PAIRED"
-        a.message="RE terrain sidecar IDs match; native height and provenance checks still required."
+        a.message=reason:match("^REPAIR2%-")
+            and "RE terrain sidecar IDs and payloads match; native height and provenance checks still required."
+            or "Legacy RE terrain sidecar IDs match; exact payload integrity not established."
     elseif not a.historyPresent and not a.geometryPresent then
         a.state="NO_PREVIOUS_STATE"
         a.message="No RE terrain XMLs in this save. New installation or backup without RE state; earlier deformation references are unknown. Start new observations only; no reconstruction of old ruts. Back up the whole savegame folder."
@@ -145,9 +380,9 @@ function Persistence.presentLoadNotice(a,mission,i18n)
         FSBaseMission.INGAME_NOTIFICATION_INFO,msg)
     return ok and v~=false
 end
--- Internal capability for the two writers; no standalone update of
--- one member of a bound pair. Pre-export both before opening either XML.
-local pairedWrite
+-- Pre-export both, canonicalize every persisted field and sample
+-- native surface before opening either file. Readback recomputes pair
+-- identity from the actual saved payloads, not merely their headers.
 function Persistence.savePair(info,history,journal)
     if g_server==nil or not info or info.isValid~=true or not history or not journal then
         return false,"RE_SAVE_PAIR_CONTEXT_UNAVAILABLE"
@@ -157,24 +392,21 @@ function Persistence.savePair(info,history,journal)
     local hs=history:exportSnapshot()
     local gs,reason=journal:exportSnapshot()
     if not gs then return false,reason end
-    local ok,id=pcall(cohort,getMapIdentity() or "",hs,gs)
+    local map=getMapIdentity()
+    if not map or map=="" then return false,"RE_SAVE_PAIR_MAP_UNAVAILABLE" end
+    local valid,h,g=pcall(payloads,hs,gs)
+    if not valid then return false,"RE_SAVE_PAIR_PAYLOAD_FAILED:"..tostring(h) end
+    local ok,id=pcall(cohort,map,h,g)
     if not ok then return false,"RE_SAVE_PAIR_FINGERPRINT_FAILED" end
-    pairedWrite={id=id,history=hs,geometry=gs}
-    local ran,saved,detail,geoCount,unknown=pcall(function()
-        local good,n=Persistence.save(info,history,{expectGeometryJournal=true})
-        if not good then return false,n end
-        local geoOk,g,u=Persistence.saveGeometryJournal(info,journal)
-        if not geoOk then return false,g end
-        return true,n,g,u
-    end)
-    pairedWrite=nil
-    if not ran then return false,"RE_SAVE_PAIR_WRITE_EXCEPTION:"..tostring(saved) end
-    if not saved then return false,detail end
+    local good,err=writeExactMember(Persistence.getPath(info),Persistence.ROOT_KEY,id,map,h,false)
+    if not good then return false,err end
+    good,err=writeExactMember(Persistence.getGeometryPath(info),Persistence.GEOMETRY_ROOT,id,map,g,true)
+    if not good then return false,err end
     local verified,actual=Persistence.inspectSavePair(info)
     if verified~="MATCHED" or actual~=id then
         return false,"RE_SAVE_PAIR_READBACK_MISMATCH"
     end
-    return true,detail,geoCount,unknown,id
+    return true,#h.cells,#g.cells,gs.unknown,id
 end
 function Persistence.save(missionInfo, history, options)
     if g_server == nil or history == nil or missionInfo == nil
@@ -185,11 +417,9 @@ function Persistence.save(missionInfo, history, options)
     local path = Persistence.getPath(missionInfo)
     if path == nil then return false, "savegame directory unavailable" end
 
-    if not pairedWrite then
-        local status=Persistence.inspectSavePair(missionInfo)
-        if status~="LEGACY" then return false,"RE_SAVE_PAIR_REQUIRES_BOTH_SIDECARS" end
-    end
-    local snapshot = pairedWrite and pairedWrite.history or history:exportSnapshot()
+    local status=Persistence.inspectSavePair(missionInfo)
+    if status~="LEGACY" then return false,"RE_SAVE_PAIR_REQUIRES_BOTH_SIDECARS" end
+    local snapshot = history:exportSnapshot()
     local xmlFile = XMLFile.create(
         "realismExtensionsTerrain",
         path,
@@ -199,7 +429,6 @@ function Persistence.save(missionInfo, history, options)
 
     local root = Persistence.ROOT_KEY
     xmlFile:setInt(root .. "#formatVersion", Persistence.FORMAT_VERSION)
-    if pairedWrite then xmlFile:setString(root.."#savePairId",pairedWrite.id) end
     xmlFile:setString(root .. "#mapId", getMapIdentity() or "")
     xmlFile:setFloat(root .. "#cellSizeM", snapshot.cellSizeM)
     xmlFile:setInt(root .. "#historyVersion", snapshot.version)
@@ -252,8 +481,13 @@ function Persistence.load(missionInfo, history)
         return false, "not authoritative load context"
     end
 
-    local status,why=Persistence.inspectSavePair(missionInfo)
+    local status,why,_,pair=Persistence.inspectSavePair(missionInfo)
     if status=="CONFLICT" then return false,why,true end
+    local snapshot,geometryExpected
+    if pair then
+        if pair.mapId~=(getMapIdentity() or "") then return false,"map identity mismatch",true end
+        snapshot=pair.history;geometryExpected=true
+    else
     local path = Persistence.getPath(missionInfo)
     if path == nil or fileExists(path) ~= true then
         return false, "no persisted terrain history"
@@ -267,7 +501,7 @@ function Persistence.load(missionInfo, history)
     local mapId = xmlFile:getString(root .. "#mapId", "")
     local cellSizeM = xmlFile:getFloat(root .. "#cellSizeM", -1)
     local historyVersion = xmlFile:getInt(root .. "#historyVersion", 0)
-    local geometryExpected=xmlFile:getBool(
+    geometryExpected=xmlFile:getBool(
         root .. "#geometryJournalExpected",false)==true
 
     if formatVersion ~= Persistence.FORMAT_VERSION then
@@ -279,7 +513,7 @@ function Persistence.load(missionInfo, history)
         return false, "map identity mismatch",geometryExpected
     end
 
-    local snapshot = {
+    snapshot = {
         version = historyVersion,
         cellSizeM = cellSizeM,
         cells = {}
@@ -308,6 +542,7 @@ function Persistence.load(missionInfo, history)
     end)
 
     xmlFile:delete()
+    end
 
     -- Compare a bounded sample of persisted absolute surface heights with the
     -- terrain that GIANTS actually loaded. If the sidecar survived but the
@@ -376,13 +611,9 @@ function Persistence.saveGeometryJournal(missionInfo,journal)
         or journal==nil or type(journal.exportSnapshot)~="function" then
         return false,"not authoritative geometry save context"
     end
-    if not pairedWrite then
-        local status=Persistence.inspectSavePair(missionInfo)
-        if status~="LEGACY" then return false,"RE_SAVE_PAIR_REQUIRES_BOTH_SIDECARS" end
-    end
-    local snapshot,reason
-    if pairedWrite then snapshot=pairedWrite.geometry
-    else snapshot,reason=journal:exportSnapshot() end
+    local status=Persistence.inspectSavePair(missionInfo)
+    if status~="LEGACY" then return false,"RE_SAVE_PAIR_REQUIRES_BOTH_SIDECARS" end
+    local snapshot,reason=journal:exportSnapshot()
     if snapshot==nil then return false,reason end
     if type(snapshot.unitM)~="number" or snapshot.unitM<=0
         or snapshot.unitM~=snapshot.unitM then
@@ -395,7 +626,6 @@ function Persistence.saveGeometryJournal(missionInfo,journal)
     if xml==nil then return false,"unable to create geometry journal XML" end
     local root=Persistence.GEOMETRY_ROOT
     xml:setInt(root.."#formatVersion",snapshot.version)
-    if pairedWrite then xml:setString(root.."#savePairId",pairedWrite.id) end
     xml:setString(root.."#mapId",getMapIdentity() or "")
     xml:setFloat(root.."#unitM",snapshot.unitM)
     -- V5 structural manifest: a partially saved/truncated XML must not
@@ -447,8 +677,15 @@ function Persistence.loadGeometryJournal(missionInfo,journal,geometryExpected)
     if g_server==nil or journal==nil or type(journal.importSnapshot)~="function" then
         return false,"not authoritative geometry load context"
     end
-    local status,why=Persistence.inspectSavePair(missionInfo)
+    local status,why,_,pair=Persistence.inspectSavePair(missionInfo)
     if status=="CONFLICT" then return journal:quarantine(why) end
+    if pair then
+        if pair.mapId~=(getMapIdentity() or "") then
+            journal:quarantine("GEOMETRY_MAP_ID_MISMATCH")
+            return false,"geometry journal map identity mismatch"
+        end
+        return journal:importSnapshot(pair.geometry)
+    end
     local path=Persistence.getGeometryPath(missionInfo)
     if path==nil or fileExists(path)~=true then
         if geometryExpected==true
