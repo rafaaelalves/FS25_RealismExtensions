@@ -407,7 +407,7 @@ function Cal.runRoundTrip(quantumInput,confirmation,stage)
             end
             savedBase,why=W.readRecoveryBase(info,ctx.journal)
             if savedBase==nil or savedBase.x~=ctx.x or savedBase.z~=ctx.z
-                or math.abs(savedBase.requestedM-q)>0.000000001 then
+                or savedBase.requestedM~=q then
                 return false,report("RECOVERY_UP_BASE_REFUSED "..tostring(why))
             end
         end
@@ -428,7 +428,7 @@ function Cal.runRoundTrip(quantumInput,confirmation,stage)
             for _,p in ipairs(savedBase.points) do
                 if p.x==v.x and p.z==v.z then found=p;break end
             end
-            if not found or math.abs(y-found.afterY)>0.000001 then
+            if not found or y~=found.afterY then
                 return false,report("RECOVERY_UP_BASE_HEIGHT_MISMATCH")
             end
             originalY=found.beforeY
@@ -478,7 +478,8 @@ function Cal.runRoundTrip(quantumInput,confirmation,stage)
         for _,v in ipairs(original) do
             local y=ctx.journal:getHeight(v.x,v.z)
             local expected=v.key==key and centerY or v.y
-            if not finite(y) or math.abs(y-expected)>0.000001 then return false end
+            if not finite(y) or (stage~=nil and y~=expected)
+                or math.abs(y-expected)>0.000001 then return false end
         end
         return true
     end
@@ -1180,11 +1181,13 @@ function Cal.verifyReload()
     end
     local ok,status,d=W.verifyReload(info,rt.geometryJournal)
     report(string.format(
-        "RELOAD WITNESS status=%s match=%s stage=%s centerDeltaM=%s maxDriftM=%s neighborsChanged=%s. MAIN height ONLY; command does NOT establish fine mesh persistence, collision, or actual process restart.",
+        "RELOAD WITNESS status=%s match=%s stage=%s centerDeltaM=%s maxDriftM=%s neighborsChanged=%s exactStage=%s version=%s. MAIN height ONLY; command does NOT establish fine mesh persistence, collision, or actual process restart.",
         tostring(status),tostring(ok),d~=nil and tostring(d.stage) or "-",
         d~=nil and tostring(d.centerDeltaM) or "UNAVAILABLE",
         d~=nil and tostring(d.maxDriftM) or "UNAVAILABLE",
-        d~=nil and tostring(d.neighborsChanged) or "UNAVAILABLE"))
+        d~=nil and tostring(d.neighborsChanged) or "UNAVAILABLE",
+        d~=nil and tostring(d.exactStage) or "-",
+        d~=nil and tostring(d.witnessVersion) or "-"))
     return ok,status,d
 end
 

@@ -4,7 +4,7 @@
 RealismExtensionsTerrainAbsolutePersistenceWitness =
     RealismExtensionsTerrainAbsolutePersistenceWitness or {}
 local Witness=RealismExtensionsTerrainAbsolutePersistenceWitness
-Witness.VERSION=2
+Witness.VERSION=3
 -- Defensive cap for this 1.5mm single-vertex research command.
 -- 12mm is NOT a universal map quantum nor a release acceptance criterion.
 Witness.MAX_CENTER_LOWER_M=0.012
@@ -27,8 +27,31 @@ function Witness.path(info)
     return info.savegameDirectory.."/"..Witness.FILE_NAME
 end
 
+-- Store precision-sensitive Lua values as decimal strings, rather
+-- than depending on the engine XML float formatter. Require exact
+-- binary roundtrip; old v2 files remain read-only evidence.
+local function encodeNumber(n)
+    if not finite(n) then error("NONFINITE_WITNESS_NUMBER") end
+    local s=string.format("%.17g",n)
+    if tonumber(s)~=n then error("WITNESS_NUMBER_ENCODING_FAILED") end
+    return s
+end
+local function decodeNumber(s)
+    if type(s)~="string" or #s>64 or #s==0 then return nil end
+    local n=tonumber(s)
+    if not finite(n) or encodeNumber(n)~=s then return nil end
+    return n
+end
+local function exactStage(data)
+    return data.version==Witness.VERSION and data.stage~=nil
+end
+local function heightMatches(data,actual,expected)
+    if not finite(actual) or not finite(expected) then return false end
+    if exactStage(data) then return actual==expected end
+    return math.abs(actual-expected)<=(data.maxReadbackDriftM or Witness.TOLERANCE_M)
+end
 local function validate(data)
-    if type(data)~="table" or data.version~=Witness.VERSION
+    if type(data)~="table" or not (data.version==2 or data.version==Witness.VERSION)
         or type(data.mapId)~="string" or data.mapId==""
         or not finite(data.unitM) or data.unitM<=0
         or not finite(data.x) or not finite(data.z)
@@ -55,7 +78,7 @@ local function validate(data)
     local seen,centerCount={},0
     local u=data.unitM
     for _,p in ipairs(data.points) do
-        if not finite(p.x) or not finite(p.z)
+        if type(p)~="table" or not finite(p.x) or not finite(p.z)
             or not finite(p.beforeY) or not finite(p.afterY) then
             return false,"INVALID_WITNESS_VERTEX"
         end
@@ -79,7 +102,7 @@ local function validate(data)
             if stage~=nil and math.abs(movement-data.requestedM)>0.00001 then
                 return false,"STAGED_WITNESS_QUANTUM_MISMATCH"
             end
-        elseif math.abs(delta)>epsilon then
+        elseif not heightMatches(data,p.afterY,p.beforeY) then
             return false,"UNTRUSTED_WITNESS_COLLATERAL"
         end
     end
@@ -124,7 +147,7 @@ function Witness.capture(journal,token,x,z,requestedM,info,
                     or "WITNESS_EXCESSIVE_CENTER_LOWERING"
             end
             changed=changed+1
-        elseif math.abs(delta)>epsilon then
+        elseif not heightMatches(data,after,p.beforeY) then
             return nil,"WITNESS_COLLATERAL_VERTEX_MOVEMENT"
         end
         data.points[#data.points+1]={
@@ -140,6 +163,20 @@ end
 -- Saves are triggered solely by explicit Cal.armPersistence("COPY") and the
 -- normal GIANTS save callback. We never store a "witness" for a failed or
 -- collateral-moving experimental setter. Recheck every point at save time.
+local read
+local function sameRecord(a,b)
+    if not a or not b then return false end
+    for _,k in ipairs({"version","mapId","unitM","x","z","requestedM","maxReadbackDriftM","stage"}) do
+        if a[k]~=b[k] then return false end
+    end
+    if #a.points~=#b.points then return false end
+    for i,p in ipairs(a.points) do
+        local q=b.points[i]
+        if not q or p.x~=q.x or p.z~=q.z or p.beforeY~=q.beforeY
+            or p.afterY~=q.afterY then return false end
+    end
+    return true
+end
 function Witness.save(info,data,journal)
     if g_server==nil or info==nil or info.isValid~=true
         or type(XMLFile)~="table" or type(XMLFile.create)~="function" then
@@ -147,6 +184,7 @@ function Witness.save(info,data,journal)
     end
     local valid,reason=validate(data)
     if not valid then return false,reason end
+    if data.version~=Witness.VERSION then return false,"LEGACY_WITNESS_READ_ONLY" end
     if mapId(info)~=data.mapId then return false,"WITNESS_MAP_CHANGED" end
     local path=Witness.path(info)
     if path==nil then return false,"WITNESS_SAVE_PATH_UNAVAILABLE" end
@@ -154,41 +192,45 @@ function Witness.save(info,data,journal)
         or type(journal.getHeight)~="function" then
         return false,"WITNESS_GRID_CHANGED"
     end
-    local epsilon=data.maxReadbackDriftM or Witness.TOLERANCE_M
     for _,p in ipairs(data.points) do
-        local y=journal:getHeight(p.x,p.z)
-        if not finite(y) or math.abs(y-p.afterY)>epsilon then
+        if not heightMatches(data,journal:getHeight(p.x,p.z),p.afterY) then
             return false,"WITNESS_CHANGED_BEFORE_SAVE"
         end
     end
-    local xml=XMLFile.create(Witness.ROOT,path,Witness.ROOT)
-    if xml==nil then return false,"WITNESS_XML_UNAVAILABLE" end
+    local created,xml=pcall(XMLFile.create,Witness.ROOT,path,Witness.ROOT)
+    if not created or xml==nil then return false,"WITNESS_XML_UNAVAILABLE" end
     local root=Witness.ROOT
-    xml:setInt(root.."#version",data.version)
-    xml:setString(root.."#mapId",data.mapId)
-    xml:setFloat(root.."#unitM",data.unitM)
-    xml:setFloat(root.."#x",data.x)
-    xml:setFloat(root.."#z",data.z)
-    xml:setFloat(root.."#requestedM",data.requestedM)
-    if data.maxReadbackDriftM~=nil then
-        xml:setFloat(root.."#maxReadbackDriftM",
-            data.maxReadbackDriftM)
+    local ran,result=pcall(function()
+        local function number(k,v)xml:setString(k,encodeNumber(v)) end
+        xml:setInt(root.."#version",data.version)
+        xml:setString(root.."#mapId",data.mapId)
+        number(root.."#unitM",data.unitM)
+        number(root.."#x",data.x)
+        number(root.."#z",data.z)
+        number(root.."#requestedM",data.requestedM)
+        if data.maxReadbackDriftM~=nil then number(root.."#maxReadbackDriftM",data.maxReadbackDriftM) end
+        if data.stage~=nil then xml:setString(root.."#stage",data.stage) end
+        xml:setInt(root.."#vertexCount",9)
+        for i,p in ipairs(data.points) do
+            local key=string.format("%s.points.point(%d)",root,i-1)
+            number(key.."#x",p.x)
+            number(key.."#z",p.z)
+            number(key.."#beforeY",p.beforeY)
+            number(key.."#afterY",p.afterY)
+        end
+        return xml:save()
+    end)
+    pcall(xml.delete,xml)
+    if not ran or result==false then return false,"WITNESS_XML_SAVE_FAILED" end
+    local persisted,why=read(info)
+    if not sameRecord(data,persisted) then
+        return false,"WITNESS_XML_READBACK_MISMATCH:"..tostring(why)
     end
-    if data.stage~=nil then xml:setString(root.."#stage",data.stage) end
-    xml:setInt(root.."#vertexCount",9)
-    for i,p in ipairs(data.points) do
-        local key=string.format("%s.points.point(%d)",root,i-1)
-        xml:setFloat(key.."#x",p.x)
-        xml:setFloat(key.."#z",p.z)
-        xml:setFloat(key.."#beforeY",p.beforeY)
-        xml:setFloat(key.."#afterY",p.afterY)
-    end
-    xml:save()
-    xml:delete()
+    -- This is an XML roundtrip, NOT proof of native terrain persistence.
     return true,path
 end
 
-local function read(info)
+read=function(info)
     local path=Witness.path(info)
     if path==nil or type(fileExists)~="function"
         or fileExists(path)~=true then
@@ -197,30 +239,37 @@ local function read(info)
     if type(XMLFile)~="table" or type(XMLFile.load)~="function" then
         return nil,"WITNESS_XML_LOADER_UNAVAILABLE"
     end
-    local xml=XMLFile.load(Witness.ROOT,path)
-    if xml==nil then return nil,"WITNESS_XML_UNAVAILABLE" end
+    local opened,xml=pcall(XMLFile.load,Witness.ROOT,path)
+    if not opened or xml==nil then return nil,"WITNESS_XML_UNAVAILABLE" end
     local root=Witness.ROOT
-    local d={version=xml:getInt(root.."#version",-1),
-        mapId=xml:getString(root.."#mapId",""),
-        unitM=xml:getFloat(root.."#unitM",-1),
-        x=xml:getFloat(root.."#x"),z=xml:getFloat(root.."#z"),
-        requestedM=xml:getFloat(root.."#requestedM"),
-        maxReadbackDriftM=xml:getFloat(root.."#maxReadbackDriftM"),
-        stage=xml:getString(root.."#stage"),
-        points={}}
-    local count=xml:getInt(root.."#vertexCount",-1)
-    if count==9 then
-        for i=0,8 do
-            local key=string.format("%s.points.point(%d)",root,i)
-            d.points[#d.points+1]={
-                x=xml:getFloat(key.."#x"),
-                z=xml:getFloat(key.."#z"),
-                beforeY=xml:getFloat(key.."#beforeY"),
-                afterY=xml:getFloat(key.."#afterY")
-            }
+    local ran,d=pcall(function()
+        local version=xml:getInt(root.."#version",-1)
+        local function number(k,optional)
+            if version==2 then return xml:getFloat(k) end
+            local raw=xml:getString(k)
+            if raw==nil and optional then return nil end
+            local value=decodeNumber(raw)
+            if value==nil then error("INVALID_EXACT_WITNESS_NUMBER:"..k) end
+            return value
         end
-    end
-    xml:delete()
+        local data={version=version,mapId=xml:getString(root.."#mapId",""),
+            unitM=number(root.."#unitM"),x=number(root.."#x"),z=number(root.."#z"),
+            requestedM=number(root.."#requestedM"),
+            maxReadbackDriftM=number(root.."#maxReadbackDriftM",true),
+            stage=xml:getString(root.."#stage"),points={}}
+        local count=xml:getInt(root.."#vertexCount",-1)
+        if count==9 then
+            for i=0,8 do
+                local key=string.format("%s.points.point(%d)",root,i)
+                data.points[#data.points+1]={
+                    x=number(key.."#x"),z=number(key.."#z"),
+                    beforeY=number(key.."#beforeY"),afterY=number(key.."#afterY")}
+            end
+        end
+        return data
+    end)
+    pcall(xml.delete,xml)
+    if not ran then return nil,"WITNESS_XML_READ_FAILED:"..tostring(d) end
     local valid,reason=validate(d)
     if not valid then return nil,reason end
     return d,nil
@@ -234,7 +283,6 @@ function Witness.verifyReload(info,journal)
         or type(journal.getHeight)~="function" then
         return false,"WITNESS_MAIN_GRID_MISMATCH"
     end
-    local epsilon=data.maxReadbackDriftM or Witness.TOLERANCE_M
     local centerMoved,neighborsMoved,maxDrift=0,0,0
     local centerDelta=nil
     for _,p in ipairs(data.points) do
@@ -244,8 +292,8 @@ function Witness.verifyReload(info,journal)
         maxDrift=math.max(maxDrift,math.abs(drift))
         if p.x==data.x and p.z==data.z then
             centerDelta=y-p.beforeY
-            if math.abs(drift)>epsilon then centerMoved=1 end
-        elseif math.abs(drift)>epsilon then
+            if not heightMatches(data,y,p.afterY) then centerMoved=1 end
+        elseif not heightMatches(data,y,p.afterY) then
             neighborsMoved=neighborsMoved+1
         end
     end
@@ -257,7 +305,7 @@ function Witness.verifyReload(info,journal)
     end
     return true,"MAIN_HEIGHT_MATCHES_SAVED_WITNESS",{
         matchedVertices=9,centerDeltaM=centerDelta,maxDriftM=maxDrift,
-        stage=data.stage,
+        stage=data.stage,exactStage=exactStage(data),witnessVersion=data.version,
         -- We do not know from Lua whether this is a fresh game session;
         -- the user must actually reload the copied save before claiming it.
         provesNativeFinePersistence=false,provesCollision=false,
@@ -270,6 +318,7 @@ function Witness.readRecoveryBase(info,journal)
     local d,why=read(info)
     if d==nil then return nil,why end
     if d.stage~="RECOVERY_DOWN" then return nil,"RECOVERY_DOWN_STAGE_REQUIRED" end
+    if d.version~=Witness.VERSION then return nil,"LEGACY_WITNESS_READ_ONLY" end
     local ok,status=Witness.verifyReload(info,journal)
     if not ok then return nil,status end
     return d,nil

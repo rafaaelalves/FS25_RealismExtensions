@@ -8,7 +8,7 @@ local witnessFiles={}
 local function xmlHandle(path,record)
     return {
         setInt=function(_,k,v)record[k]=v end,
-        setFloat=function(_,k,v)record[k]=v end,
+        setFloat=function(_,k,v)record[k]=tonumber(string.format("%.6f",v)) end,
         setString=function(_,k,v)record[k]=v end,
         getInt=function(_,k,d)if record[k]==nil then return d end return record[k] end,
         getFloat=function(_,k,d)if record[k]==nil then return d end return record[k] end,

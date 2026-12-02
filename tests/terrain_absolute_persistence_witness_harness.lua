@@ -9,7 +9,8 @@ local files={}
 local function handler(path,record)
     return {
         setInt=function(self,key,value)record[key]=value end,
-        setFloat=function(self,key,value)record[key]=value end,
+        -- Emulate lossy engine float XML formatting. V3 must not rely on it.
+        setFloat=function(self,key,value)record[key]=tonumber(string.format("%.6f",value)) end,
         setString=function(self,key,value)record[key]=value end,
         getInt=function(self,key,default)
             return record[key]~=nil and record[key] or default
@@ -108,4 +109,55 @@ assert(select(1,W.verifyReload(notHere,j))==false)
 local root=W.ROOT
 files[path][root.."#vertexCount"]=8
 assert(select(1,W.verifyReload(info,j))==false)
+-- V3 staged evidence retains exact original float readbacks and the
+-- nominal quantum independently, even with a lossy float XML mock.
+local q=255/65535
+local binary=0.0038909912109375
+local y0=152.5525360107421875
+local nativeY=y0-binary
+local precise=J.new(999,{unitM=1,sample=function(x,z)
+    if x==10 and z==20 then return nativeY end
+    return y0
+end})
+local points={}
+for x=9,11 do for z=19,21 do points[#points+1]={x=x,z=z,beforeY=y0} end end
+local staged=assert(W.capture(precise,{points=points},10,20,q,info,0.000001,"RECOVERY_DOWN"))
+assert(W.save(info,staged,precise))
+local savedExact=files[path]
+assert(type(savedExact[root.."#requestedM"])=="string")
+local recovered=assert(W.readRecoveryBase(info,precise))
+assert(recovered.requestedM==q and recovered.points[5].beforeY==y0
+    and recovered.points[5].afterY==nativeY)
+local yes,_,details=W.verifyReload(info,precise)
+assert(yes and details.exactStage and details.maxDriftM==0)
+nativeY=nativeY+0.00000006
+assert(not W.verifyReload(info,precise))
+assert(not W.save(info,staged,precise))
+nativeY=y0-binary
+-- A damaged decimal must not be read as a rounded or missing optional field.
+local field=root..".points.point(4)#afterY"
+local old=savedExact[field]
+savedExact[field]="nan";assert(not W.verifyReload(info,precise))
+savedExact[field]=old
+-- v2 readable diagnostic, but cannot bootstrap the staged write.
+local legacy={}
+for key,value in pairs(savedExact) do
+    legacy[key]=type(value)=="string" and tonumber(value) or value
+end
+legacy[root.."#version"]=2
+files[path]=legacy
+assert(W.verifyReload(info,precise))
+local oldBase,oldWhy=W.readRecoveryBase(info,precise)
+assert(not oldBase and oldWhy=="LEGACY_WITNESS_READ_ONLY")
+files[path]=savedExact
+-- Failed writes and truncated readback are reported, not PASS.
+local create=XMLFile.create
+XMLFile.create=function(...)local xml=create(...);xml.save=function()return false end;return xml end
+assert(not W.save(info,staged,precise))
+XMLFile.create=function(...)local xml=create(...);local save=xml.save
+    xml.save=function(self)save(self);files[path][field]=nil end
+    return xml end
+assert(not W.save(info,staged,precise))
+XMLFile.create=create
+assert(W.save(info,staged,precise))
 print("terrain_absolute_persistence_witness_harness: OK")
