@@ -149,4 +149,50 @@ assert(line:find("Contact point coordinate frame inferred",1,true))
 assert(line:find("nearestWheelReprM=0.00",1,true))
 assert(line:find("terrainTotal=1",1,true))
 assert(calls>0)
+-- Fixed-point physics-ray readback can distinguish a stale collision
+-- surface even when the MAIN sampler shows the new depression.
+CollisionFlag={TERRAIN=16}
+local mainY,rayY=152.5525360107421875,152.5525360107421875
+local q=0.0038909912109375
+local rayMode="OK"
+local rayCalls=0
+getTerrainHeightAtWorldPos=function(node,x,y,z)
+    assert(node==999 and y==0)
+    return x==100 and z==100 and mainY or 152.5525360107421875
+end
+raycastClosest=function(x,y,z,dx,dy,dz,len,callback,object,mask)
+    rayCalls=rayCalls+1
+    assert(dx==0 and dy==-1 and dz==0 and len==6 and mask==16)
+    if rayMode=="MISS" then return 0 end
+    local hy=x==100 and z==100 and rayY or 152.5525360107421875
+    if rayMode=="UNSTABLE" then hy=hy+(rayCalls%2)*0.001 end
+    local node=rayMode=="FOREIGN" and 1000 or 999
+    object[callback](object,node,x,hy,z,y-hy,0,1,0,0,7,true)
+    if rayMode=="DRIFT" then mainY=mainY+0.001 end
+    return 1
+end
+local baseline=assert(P.scanMainRay(mission,100.11,100.12,1))
+assert(baseline.valid==9 and rayCalls==27 and baseline.points[5].residualM==0)
+mainY=mainY-q
+local stale=assert(P.scanMainRay(mission,100,100,1))
+assert(stale.valid==9 and stale.points[5].residualM==q)
+rayY=mainY
+local moved=assert(P.scanMainRay(mission,100,100,1))
+assert(moved.valid==9 and moved.points[5].residualM==0)
+assert(not moved.provesWheelCollision and not moved.authorizesTerrainWrite)
+for _,m in ipairs({"MISS","FOREIGN","UNSTABLE"}) do
+    rayMode=m
+    local rejected=assert(P.scanMainRay(mission,100,100,1))
+    assert(rejected.state=="INCOMPLETE" and rejected.valid==0,m)
+end
+rayMode="DRIFT"
+local drifted=assert(P.scanMainRay(mission,100,100,1))
+assert(drifted.points[5].reason=="MAIN_CHANGED_DURING_RAYS")
+rayMode="OK";mainY=rayY
+RealismExtensionsTerrainRuntime={geometryJournal={terrain=999,unitM=1}}
+local rayOk,rayLog=P.consoleMainRay("afterDown")
+assert(rayOk and rayLog:find("valid=9/9",1,true)
+    and rayLog:find("NOT_WHEEL_OR_FINE_PROOF",1,true))
+assert(P.scanMainRay(mission,100,100,0)==nil)
+assert(P.scanMainRay({},100,100,1)==nil)
 print("terrain_wheel_collision_probe_harness: OK")

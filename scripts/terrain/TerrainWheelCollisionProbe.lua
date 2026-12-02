@@ -5,7 +5,7 @@
 RealismExtensionsTerrainWheelCollisionProbe =
     RealismExtensionsTerrainWheelCollisionProbe or {}
 local Probe=RealismExtensionsTerrainWheelCollisionProbe
-Probe.VERSION=2
+Probe.VERSION=3
 
 local function finite(x)
     return type(x)=="number" and x==x
@@ -321,6 +321,120 @@ function Probe.consoleAtMarkedArea()
         if type(print)=="function" then print(line) end
     end
     return true,table.concat(lines,"\n")
+end
+
+-- Independent query path: terrain-filtered synchronous physics raycast.
+-- GIANTS FS25 engine LuaDoc raycastClosest (function 516):
+-- callback(nodeId,x,y,z,distance,nx,ny,nz,subShapeIndex,shapeId,isLast).
+-- The returned collider need not expose the wheel's fine displacement;
+-- report only what the physics ray sees, never grant writer authority.
+local function rayAt(terrain,x,z,main)
+    local y=math.floor(main)+3
+    local target={hits=0}
+    function target:onHit(node,hx,hy,hz,dist,nx,ny,nz,sub,shape)
+        self.hits=self.hits+1
+        if self.hits==1 then
+            self.hit={node=node,x=hx,y=hy,z=hz,distance=dist,
+                nx=nx,ny=ny,nz=nz,sub=sub,shape=shape}
+        end
+        return true
+    end
+    local ok,count=pcall(raycastClosest,x,y,z,0,-1,0,6,
+        "onHit",target,CollisionFlag.TERRAIN)
+    if not ok then return nil,"RAY_QUERY_FAILED" end
+    if count~=1 or target.hits~=1 then return nil,"RAY_NOT_SINGLE_HIT" end
+    local hit=target.hit
+    if not hit or hit.node~=terrain then return nil,"RAY_NOT_TERRAIN_ROOT" end
+    if not finite(hit.x) or not finite(hit.y) or not finite(hit.z)
+        or not finite(hit.distance) or not finite(hit.ny)
+        or math.abs(hit.x-x)>0.0001 or math.abs(hit.z-z)>0.0001
+        or hit.distance<0 or hit.distance>6 or hit.ny<=0
+        or math.abs((y-hit.y)-hit.distance)>0.0001 then
+        return nil,"RAY_GEOMETRY_INVALID"
+    end
+    return hit
+end
+function Probe.scanMainRay(mission,x,z,unit)
+    if g_server==nil or mission~=g_currentMission
+        or type(mission)~="table" or not finite(x) or not finite(z)
+        or not finite(unit) or unit<=0 or unit>10 then
+        return nil,"RAY_CONTEXT_UNAVAILABLE"
+    end
+    local terrain=mission.terrainRootNode
+    if not finite(terrain) or terrain<=0
+        or type(raycastClosest)~="function"
+        or type(getTerrainHeightAtWorldPos)~="function"
+        or type(CollisionFlag)~="table" or not finite(CollisionFlag.TERRAIN)
+        or CollisionFlag.TERRAIN<=0 then return nil,"RAY_API_UNAVAILABLE" end
+    local ix,iz=math.floor(x/unit+0.5),math.floor(z/unit+0.5)
+    local report={x=ix*unit,z=iz*unit,unitM=unit,points={},valid=0,
+        maxSpanM=0,authorizesTerrainWrite=false,provesFineSurfaceHeight=false,
+        provesWheelCollision=false}
+    for dx=-1,1 do for dz=-1,1 do
+        local px,pz=(ix+dx)*unit,(iz+dz)*unit
+        local p={dx=dx,dz=dz,x=px,z=pz}
+        report.points[#report.points+1]=p
+        local ok,main=pcall(getTerrainHeightAtWorldPos,terrain,px,0,pz)
+        if not ok or not finite(main) then
+            p.reason="MAIN_HEIGHT_UNAVAILABLE"
+        else
+            p.mainY=main
+            local low,high,first
+            for i=1,3 do
+                local hit,why=rayAt(terrain,px,pz,main)
+                if not hit then p.reason=why;break end
+                if first and (first.sub~=hit.sub or first.shape~=hit.shape) then
+                    p.reason="RAY_SHAPE_CHANGED";break
+                end
+                first=first or hit
+                low=low and math.min(low,hit.y) or hit.y
+                high=high and math.max(high,hit.y) or hit.y
+            end
+            local read,after=pcall(getTerrainHeightAtWorldPos,terrain,px,0,pz)
+            if not read or after~=main then p.reason="MAIN_CHANGED_DURING_RAYS" end
+            if not p.reason then
+                p.spanM=high-low
+                report.maxSpanM=math.max(report.maxSpanM,p.spanM)
+                if p.spanM>0.00005 then p.reason="RAY_REPEAT_UNSTABLE"
+                else
+                    p.rayY=first.y;p.residualM=first.y-main
+                    p.sub=first.sub;p.shape=first.shape
+                    report.valid=report.valid+1
+                end
+            end
+        end
+    end end
+    report.state=report.valid==9 and "OBSERVED" or "INCOMPLETE"
+    return report
+end
+function Probe.consoleMainRay(label)
+    local gp=RealismExtensionsTerrainGeometryProbe
+    local rt=RealismExtensionsTerrainRuntime
+    local j=rt and rt.geometryJournal
+    local mark=gp and gp.position
+    if not mark or not j or not g_currentMission
+        or j.terrain~=g_currentMission.terrainRootNode then
+        return false,"RAY_MARK_OR_JOURNAL_UNAVAILABLE"
+    end
+    local r,why=Probe.scanMainRay(g_currentMission,mark.x,mark.z,j.unitM)
+    if not r then return false,why end
+    label=tostring(label or "unlabeled"):sub(1,40):gsub("[^%w_%-]","_")
+    local lines={string.format(
+        "RE MainRay | label=%s state=%s center=(%.12f,%.12f) unit=%.12f valid=%d/9 maxRepeatSpanM=%.12f READ_ONLY NOT_WHEEL_OR_FINE_PROOF",
+        label,r.state,r.x,r.z,r.unitM,r.valid,r.maxSpanM)}
+    for _,p in ipairs(r.points) do
+        if p.reason then
+            lines[#lines+1]=string.format("RE MainRay | label=%s offset=%d:%d reason=%s",
+                label,p.dx,p.dz,p.reason)
+        else
+            lines[#lines+1]=string.format(
+                "RE MainRay | label=%s offset=%d:%d x=%.12f z=%.12f mainY=%.12f rayY=%.12f rayMinusMainM=%+.12f repeatSpanM=%.12f sub=%s shape=%s",
+                label,p.dx,p.dz,p.x,p.z,p.mainY,p.rayY,p.residualM,p.spanM,
+                tostring(p.sub),tostring(p.shape))
+        end
+    end
+    for _,line in ipairs(lines) do if type(print)=="function" then print(line) end end
+    return r.state=="OBSERVED",table.concat(lines,"\n")
 end
 
 return Probe
