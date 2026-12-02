@@ -1,5 +1,9 @@
 # Current development handoff — experimental terrain, 2026-11-13
 
+## 02-Dec-2026 — owner requirement: backup rollback and playable progression
+
+Owner explicitly wants robust loading of restored save backups, not only normal save/reload; minimize repetitive disposable tests, continue toward a playable release without bypassing physical acceptance. New RE sidecar pair identity: deterministic two-hash content fingerprint of both pre-exported snapshots + map, same ID in mechanical v2 and geometry v5 XML, no global save generation or path binding. Complete older paired backup accepted; mixed or missing bound members refuse imports, quarantine MAIN and preserve existing RE XML on subsequent saves; GIANTS normal save remains untouched. Legacy unbound sidecars retain old validation, cannot establish cohort. Before writing both, export both; failed second save may leave mixed files (detect, not atomic repair). Native actual heights still independently validated; no claim of GIANTS backup file inclusion or cross-engine transaction. New harness covers same-native-height mixed history, missing counterpart, older rollback, native drift, pending journal, interrupted save. Detailed policy in docs/research/2026-12-02-save-backup-coherence.md. No production writer activation. Next: inspect native backup inclusion and persisted witness precision, consolidate smallest real save/reload test; collision/fine work remains open.
+
 ## 02-Dec-2026 — full live agricultural MAIN restoration PASS (#1889)
 
 Exact tested build: RE 86/merge a3b184b0c957a9df34aeb0ce54afe85c01b18583 run46343224059 (head9f4e676); RC 59/merge 95512a8039743e1434ce27a2f4c6d7b77c59e3d0 run46322741602, v0.2.0.10. FS25 1.25.1.0, Estancia Sao Carlos 1.4, savegame2. Evidence log(20261202-110736).txt and ModMixer(20261202-110736).log.

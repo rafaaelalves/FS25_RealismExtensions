@@ -1223,48 +1223,29 @@ function RealismExtensionsCore.saveToXMLFile(missionInfo)
     local requiresGeometry=getModules().TerrainGeometryJournal==true
         or RealismExtensionsTerrainRuntime.geometryJournal~=nil
         or RealismExtensionsCore.geometryJournalExpectedFromHistory==true
-    local ok, detail = RealismExtensionsTerrainPersistence.save(
-        missionInfo,
-        RealismExtensionsTerrainRuntime.history,
-        {expectGeometryJournal=requiresGeometry}
-    )
-    if ok then
-        RealismExtensionsDiagnostics.verbose(
-            "saved terrain history cells=" .. tostring(detail)
-        )
-    else
-        RealismExtensionsDiagnostics.verbose(
-            "terrain history not saved: " .. tostring(detail)
-        )
-    end
-
-    if RealismExtensionsTerrainRuntime.geometryJournal ~= nil then
-        local geoOk, geoCount, unknown =
-            RealismExtensionsTerrainPersistence.saveGeometryJournal(
-                missionInfo,
-                RealismExtensionsTerrainRuntime.geometryJournal
-            )
-        if geoOk then
+    local persistence=RealismExtensionsTerrainPersistence
+    local rt=RealismExtensionsTerrainRuntime
+    if requiresGeometry then
+        -- Never advance just the mechanical-history file if the MAIN
+        -- journal is absent, pending or quarantined. GIANTS normal save
+        -- remains untouched; preserve existing RE provenance on failure.
+        local ok,detail,geoCount,unknown,id=persistence.savePair(
+            missionInfo,rt.history,rt.geometryJournal)
+        if ok then
             RealismExtensionsDiagnostics.info(string.format(
-                "saved native geometry journal cells=%d unknown=%d observedQuota=%d/%d reserved=%d fences=%d/%d preSaveOwnershipRevoked=%d runtimeOwnershipRevoked=%d",
-                geoCount or 0,unknown or 0,
-                RealismExtensionsTerrainRuntime.geometryJournal.observationCount or 0,
-                RealismExtensionsTerrainRuntime.geometryJournal.maxObservations or 0,
-                RealismExtensionsTerrainRuntime.geometryJournal.reservedObservationSlots or 0,
-                RealismExtensionsTerrainRuntime.geometryJournal.recoveryFenceCount or 0,
-                RealismExtensionsTerrainRuntime.geometryJournal.maxRecoveryFences or 0,
-                RealismExtensionsTerrainRuntime.geometryJournal.stats.preSaveOwnershipDriftDowngraded or 0,
-                RealismExtensionsTerrainRuntime.geometryJournal.stats.runtimeOwnershipDriftDowngraded or 0
-            ))
-        elseif RealismExtensionsTerrainRuntime.geometryJournal.quarantined then
-            RealismExtensionsDiagnostics.warn(
-                "Terrain MAIN journal QUARANTINED; refusing to overwrite "
-                .."persisted recovery provenance: "..tostring(geoCount)
-            )
+                "TerrainSavePair | MATCHED id=%s history=%d geometry=%d unknown=%d",
+                tostring(id),detail or 0,geoCount or 0,unknown or 0))
         else
-            RealismExtensionsDiagnostics.info(
-                "geometry journal not saved: "..tostring(geoCount)
-            )
+            RealismExtensionsDiagnostics.warn(
+                "TerrainSavePair | RE sidecar save refused or incomplete: "
+                ..tostring(detail).."; GIANTS save unaffected; do not assume coherent RE backup")
+        end
+    else
+        local ok,detail=persistence.save(missionInfo,rt.history)
+        if ok then
+            RealismExtensionsDiagnostics.verbose("saved terrain history cells="..tostring(detail))
+        else
+            RealismExtensionsDiagnostics.warn("terrain history not saved: "..tostring(detail))
         end
     end
     -- Experimental-only persistence witness. Nothing is written unless a

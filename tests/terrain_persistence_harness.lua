@@ -217,6 +217,68 @@ local newSaveOk,newSaveWhy=
 assert(not newSaveOk and newSaveWhy=="no persisted geometry journal")
 assert(freshJournal.quarantined==false)
 
+-- Coherent backup rollback and mixed sidecars, with identical native
+-- height at the owned vertex in both generations. A map/height match
+-- alone is insufficient to detect a mixed mechanical history.
+local P=RealismExtensionsTerrainPersistence
+local info=g_currentMission.missionInfo
+local historyPath=P.getPath(info)
+assert(P.savePair(info,h,journal))
+local oldH,oldG=files[historyPath],files[geometryPath]
+local status,oldId=P.inspectSavePair(info)
+assert(status=="MATCHED")
+h:commit(1.0,2.0,{passCount=8,rutDepthM=0.031})
+assert(P.savePair(info,h,journal))
+local newH,newG=files[historyPath],files[geometryPath]
+local newStatus,newId=P.inspectSavePair(info)
+assert(newStatus=="MATCHED" and oldId~=newId)
+local function assertConflict()
+    assert(P.inspectSavePair(info)=="CONFLICT")
+    local hist=RealismExtensionsSpatialHistory.new({cellSizeM=0.2,maxCells=100})
+    local j=geoApi.new(42,{unitM=1})
+    local ok,why,expected=P.load(info,hist)
+    assert(not ok and expected and hist.count==0)
+    assert(not P.loadGeometryJournal(info,j,expected) and j.quarantined)
+    local beforeH,beforeG=files[historyPath],files[geometryPath]
+    assert(not P.savePair(info,h,journal))
+    assert(not P.save(info,h) and not P.saveGeometryJournal(info,journal))
+    assert(files[historyPath]==beforeH and files[geometryPath]==beforeG)
+end
+files[historyPath]=oldH;files[geometryPath]=newG;assertConflict()
+files[historyPath]=newH;files[geometryPath]=oldG;assertConflict()
+files[historyPath]=newH;files[geometryPath]=nil;assertConflict()
+files[historyPath]=nil;files[geometryPath]=newG;assertConflict()
+-- Whole older backup is accepted; no global monotonic generation rule.
+files[historyPath]=oldH;files[geometryPath]=oldG
+assert(P.inspectSavePair(info)=="MATCHED")
+local rollback=RealismExtensionsSpatialHistory.new({cellSizeM=0.2,maxCells=100})
+local rj=geoApi.new(42,{unitM=1})
+assert(P.load(info,rollback) and P.loadGeometryJournal(info,rj,true))
+assert(rollback:get(1.0,2.0).passCount==7 and rj.observations["5:5"].owned)
+-- Both RE files can match while the native heightmap is different.
+terrainHeights["5:5"]=99.2
+local drift=geoApi.new(42,{unitM=1})
+assert(P.loadGeometryJournal(info,drift,true))
+assert(not drift.observations["5:5"].owned)
+terrainHeights["5:5"]=99.94
+-- Pending journal cannot overwrite only the history member.
+local pending=assert(journal:begin("pending",7,7,0.3))
+assert(not P.savePair(info,h,journal))
+assert(files[historyPath]==oldH and files[geometryPath]==oldG)
+journal:complete(pending,false)
+-- Simulate second XML failing after first has been published.
+local create=XMLFile.create
+XMLFile.create=function(name,path,root)
+    local xml=create(name,path,root)
+    if path==geometryPath then xml.save=function()return false end end
+    return xml
+end
+assert(not P.savePair(info,h,journal))
+XMLFile.create=create
+assertConflict()
+files[historyPath]=newH;files[geometryPath]=newG
+assert(P.inspectSavePair(info)=="MATCHED")
+
 -- Clients never write authoritative history or geometry journal.
 g_server=nil
 local clientOk=RealismExtensionsTerrainPersistence.save(g_currentMission.missionInfo,h)

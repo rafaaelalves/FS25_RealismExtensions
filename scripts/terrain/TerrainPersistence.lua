@@ -33,6 +33,93 @@ function Persistence.getPath(missionInfo)
     return missionInfo.savegameDirectory .. "/" .. Persistence.FILE_NAME
 end
 
+-- Cohort identity is a deterministic content fingerprint of BOTH
+-- snapshots, not an ever-increasing counter (backups can fork history).
+-- This is a mismatch detector, not authentication or a GIANTS save ID.
+-- Old formats stay readable; no global registry outside the save folder.
+local function cohort(map,history,geometry)
+    local a,b=0,0
+    local function feed(s)
+        for i=1,#s do
+            local n=s:byte(i)
+            a=(a*131+n)%2147483647
+            b=(b*137+n)%2147483629
+        end
+    end
+    local function encode(v)
+        local t=type(v)
+        if t=="table" then
+            local keys={}
+            for k in pairs(v) do keys[#keys+1]=k end
+            table.sort(keys,function(x,y)
+                if type(x)==type(y) then return x<y end
+                return type(x)<type(y)
+            end)
+            feed("{")
+            for _,k in ipairs(keys) do encode(k);encode(v[k]) end
+            feed("}")
+        elseif t=="string" or t=="number" or t=="boolean" then
+            if t=="number" and (v~=v or math.abs(v)==math.huge) then
+                error("nonfinite snapshot")
+            end
+            local s=t=="number" and string.format("%.17g",v) or tostring(v)
+            feed(t..":"..#s..":"..s..";")
+        else error("unsupported snapshot value") end
+    end
+    encode(map);encode(history);encode(geometry)
+    return string.format("REPAIR1-%d-%d",a,b)
+end
+local function pairHeader(path,root)
+    if not path or not fileExists(path) then return "",false end
+    local ok,xml=pcall(XMLFile.load,root,path)
+    if not ok or not xml then return nil,true end
+    local read,id=pcall(xml.getString,xml,root.."#savePairId","")
+    pcall(xml.delete,xml)
+    if not read or type(id)~="string" then return nil,true end
+    if id~="" and not id:match("^REPAIR1%-%d+%-%d+$") then return nil,true end
+    return id,true
+end
+function Persistence.inspectSavePair(info)
+    local h,he=pairHeader(Persistence.getPath(info),Persistence.ROOT_KEY)
+    local g,ge=pairHeader(Persistence.getGeometryPath(info),Persistence.GEOMETRY_ROOT)
+    if h==nil or g==nil then return "CONFLICT","RE_SAVE_PAIR_HEADER_UNREADABLE" end
+    if h=="" and g=="" then return "LEGACY",he and ge and "UNBOUND_PAIR" or "UNBOUND_OR_NEW" end
+    if not he or not ge or h=="" or g=="" or h~=g then
+        return "CONFLICT","RE_SAVE_PAIR_MISMATCH"
+    end
+    return "MATCHED",h
+end
+-- Internal capability for the two writers; no standalone update of
+-- one member of a bound pair. Pre-export both before opening either XML.
+local pairedWrite
+function Persistence.savePair(info,history,journal)
+    if g_server==nil or not info or info.isValid~=true or not history or not journal then
+        return false,"RE_SAVE_PAIR_CONTEXT_UNAVAILABLE"
+    end
+    local status,why=Persistence.inspectSavePair(info)
+    if status=="CONFLICT" then return false,why end
+    local hs=history:exportSnapshot()
+    local gs,reason=journal:exportSnapshot()
+    if not gs then return false,reason end
+    local ok,id=pcall(cohort,getMapIdentity() or "",hs,gs)
+    if not ok then return false,"RE_SAVE_PAIR_FINGERPRINT_FAILED" end
+    pairedWrite={id=id,history=hs,geometry=gs}
+    local ran,saved,detail,geoCount,unknown=pcall(function()
+        local good,n=Persistence.save(info,history,{expectGeometryJournal=true})
+        if not good then return false,n end
+        local geoOk,g,u=Persistence.saveGeometryJournal(info,journal)
+        if not geoOk then return false,g end
+        return true,n,g,u
+    end)
+    pairedWrite=nil
+    if not ran then return false,"RE_SAVE_PAIR_WRITE_EXCEPTION:"..tostring(saved) end
+    if not saved then return false,detail end
+    local verified,actual=Persistence.inspectSavePair(info)
+    if verified~="MATCHED" or actual~=id then
+        return false,"RE_SAVE_PAIR_READBACK_MISMATCH"
+    end
+    return true,detail,geoCount,unknown,id
+end
 function Persistence.save(missionInfo, history, options)
     if g_server == nil or history == nil or missionInfo == nil
         or missionInfo.isValid ~= true then
@@ -42,7 +129,11 @@ function Persistence.save(missionInfo, history, options)
     local path = Persistence.getPath(missionInfo)
     if path == nil then return false, "savegame directory unavailable" end
 
-    local snapshot = history:exportSnapshot()
+    if not pairedWrite then
+        local status=Persistence.inspectSavePair(missionInfo)
+        if status~="LEGACY" then return false,"RE_SAVE_PAIR_REQUIRES_BOTH_SIDECARS" end
+    end
+    local snapshot = pairedWrite and pairedWrite.history or history:exportSnapshot()
     local xmlFile = XMLFile.create(
         "realismExtensionsTerrain",
         path,
@@ -52,6 +143,7 @@ function Persistence.save(missionInfo, history, options)
 
     local root = Persistence.ROOT_KEY
     xmlFile:setInt(root .. "#formatVersion", Persistence.FORMAT_VERSION)
+    if pairedWrite then xmlFile:setString(root.."#savePairId",pairedWrite.id) end
     xmlFile:setString(root .. "#mapId", getMapIdentity() or "")
     xmlFile:setFloat(root .. "#cellSizeM", snapshot.cellSizeM)
     xmlFile:setInt(root .. "#historyVersion", snapshot.version)
@@ -93,8 +185,9 @@ function Persistence.save(missionInfo, history, options)
         end
     end
 
-    xmlFile:save()
+    local saved,result=pcall(xmlFile.save,xmlFile)
     xmlFile:delete()
+    if not saved or result==false then return false,"TERRAIN_HISTORY_XML_SAVE_FAILED" end
     return true, #snapshot.cells
 end
 
@@ -103,6 +196,8 @@ function Persistence.load(missionInfo, history)
         return false, "not authoritative load context"
     end
 
+    local status,why=Persistence.inspectSavePair(missionInfo)
+    if status=="CONFLICT" then return false,why,true end
     local path = Persistence.getPath(missionInfo)
     if path == nil or fileExists(path) ~= true then
         return false, "no persisted terrain history"
@@ -224,7 +319,13 @@ function Persistence.saveGeometryJournal(missionInfo,journal)
         or journal==nil or type(journal.exportSnapshot)~="function" then
         return false,"not authoritative geometry save context"
     end
-    local snapshot,reason=journal:exportSnapshot()
+    if not pairedWrite then
+        local status=Persistence.inspectSavePair(missionInfo)
+        if status~="LEGACY" then return false,"RE_SAVE_PAIR_REQUIRES_BOTH_SIDECARS" end
+    end
+    local snapshot,reason
+    if pairedWrite then snapshot=pairedWrite.geometry
+    else snapshot,reason=journal:exportSnapshot() end
     if snapshot==nil then return false,reason end
     if type(snapshot.unitM)~="number" or snapshot.unitM<=0
         or snapshot.unitM~=snapshot.unitM then
@@ -237,6 +338,7 @@ function Persistence.saveGeometryJournal(missionInfo,journal)
     if xml==nil then return false,"unable to create geometry journal XML" end
     local root=Persistence.GEOMETRY_ROOT
     xml:setInt(root.."#formatVersion",snapshot.version)
+    if pairedWrite then xml:setString(root.."#savePairId",pairedWrite.id) end
     xml:setString(root.."#mapId",getMapIdentity() or "")
     xml:setFloat(root.."#unitM",snapshot.unitM)
     -- V5 structural manifest: a partially saved/truncated XML must not
@@ -288,6 +390,8 @@ function Persistence.loadGeometryJournal(missionInfo,journal,geometryExpected)
     if g_server==nil or journal==nil or type(journal.importSnapshot)~="function" then
         return false,"not authoritative geometry load context"
     end
+    local status,why=Persistence.inspectSavePair(missionInfo)
+    if status=="CONFLICT" then return journal:quarantine(why) end
     local path=Persistence.getGeometryPath(missionInfo)
     if path==nil or fileExists(path)~=true then
         if geometryExpected==true
