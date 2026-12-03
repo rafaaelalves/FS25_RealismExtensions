@@ -610,4 +610,59 @@ for _,mode in ipairs({"queue","contact","save","halo","timeout"}) do
     assert(calls==1 and rt.geometryJournal.quarantined and not C.workedStatus())
 end
 C.resetWorkedTrial()
+-- Full automatic admission: no commands between valid passes.
+local function setupAuto()
+    C.resetWorkedTrial();setupSettled();T.reset();W.reset()
+    op.toolProfile={id="DISC",surfaceRegrade01=0.65}
+    assert(C.startWorkedTrial(fq,"COPY",true,true,true) and calls==0)
+    workTick(10016);assert(calls==1)
+    syncWorkedRay()
+    for _,ms in ipairs({10032,10082,10132,10148}) do workTick(ms) end
+    workTick(10164);assert(calls==2)
+    syncWorkedRay()
+    for _,ms in ipairs({10180,10230,10280,10296}) do workTick(ms) end
+    workTick(10400);assert(calls==2)
+end
+setupAuto()
+workTick(11000);assert(calls==2)
+workPass(11000);assert(C.workedStatus())
+assert(not C.applyWorkedTrial("COPY"))
+blocked=true
+workTick(12016);workTick(12616);assert(calls==2)
+blocked=false
+workTick(12716);workTick(13116);assert(calls==2)
+-- Renewed contact resets the clear timer.
+blocked=true;workTick(13216)
+blocked=false;workTick(13316);workTick(13815);assert(calls==2)
+workTick(13916);assert(calls==2) -- arm, not execute
+workTick(13916);assert(calls==2)
+workTick(13932);assert(calls==3 and h["10:20"]==140-pq)
+syncWorkedRay()
+for _,ms in ipairs({13948,13998,14048,14064}) do workTick(ms) end
+workTick(14600);assert(calls==3)
+workPass(15000);workTick(16016);workTick(16616);assert(calls==3)
+workPass(17000)
+workTick(18016);workTick(18516);assert(calls==3)
+workTick(18532);assert(calls==4)
+syncWorkedRay()
+for _,ms in ipairs({18548,18598,18648,18664}) do workTick(ms) end
+assert(h["10:20"]==140 and calls==4 and not rt.geometryJournal.quarantined)
+workTick(20000);assert(calls==4)
+-- Interrupt while waiting as well as after admission; no hidden retry.
+for _,mode in ipairs({"save","queue","clock","active","tracker"}) do
+    setupAuto()
+    workPass(11000)
+    if mode=="save" then C.abortWorkedSettled("SAVE")
+    elseif mode=="queue" then RealismExtensionsTerrainNativeQueueProbe.stats.submissions=1
+    elseif mode=="clock" then workTick(10300)
+    elseif mode=="tracker" then T.reset()
+    else
+        workTick(12016);workTick(12516)
+        op.physicallyWorking=true;op.nowMs=12520
+        g_currentMission.time=12520;T.observe(op)
+    end
+    workTick(12600);workTick(14000)
+    assert(calls==2 and rt.geometryJournal.quarantined and not C.workedStatus())
+end
+C.resetWorkedTrial()
 print("terrain_absolute_setter_calibration_harness: OK")

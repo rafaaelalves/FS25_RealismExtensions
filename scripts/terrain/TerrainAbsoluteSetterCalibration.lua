@@ -7,7 +7,7 @@ RealismExtensionsTerrainAbsoluteSetterCalibration =
 local Cal=RealismExtensionsTerrainAbsoluteSetterCalibration
 Cal.REQUEST_M=0.0015
 Cal.used=Cal.used==true
-Cal.VERSION=8
+Cal.VERSION=9
 Cal.pendingWitness=nil
 Cal.persistRequested=false
 Cal.witnessSaveAttempted=false
@@ -904,6 +904,9 @@ local function workedPrepared(s)
     end
     report(string.format("WORKED START READY key=%s x=%.3f z=%.3f original=%.12f depthM=%.12f calls=2 PRIVATE NO_SAVE WAIT_REAL_PASS",
         s.key,s.ctx.x,s.ctx.z,s.originalY,s.originalY-s.center.y))
+    if s.auto then
+        report("WORKED AUTO WAIT_PASS; perform real tillage, lift implement and move clear; UP admission automatic, do not save")
+    end
     return true,"WORKED_START_READY"
 end
 -- DOWN preparation runs on the same one-step sequence as UP, but
@@ -1005,7 +1008,10 @@ local function beginWorkedPreparation(s)
     end
     return true,report("WORKED SETTLED PREPARATION ARMED; two bounded DOWN steps; keep area clear until WORKED START READY")
 end
-function Cal.startWorkedTrial(quantumInput,confirmation,full,settledPreparation)
+function Cal.startWorkedTrial(quantumInput,confirmation,full,settledPreparation,automatic)
+    if automatic and (not full or not settledPreparation) then
+        return false,report("WORKED AUTO_FULL_SETTLED_REQUIRED")
+    end
     if confirmation~="COPY" then return false,report("WORKED START COPY_REQUIRED") end
     local q=tonumber(quantumInput)
     if not finite(q) or q<0.003 or q>0.006 then
@@ -1038,6 +1044,14 @@ function Cal.startWorkedTrial(quantumInput,confirmation,full,settledPreparation)
             return false,report("WORKED SETTLED PREPARATION_CONTEXT_REQUIRED")
         end
     end
+    local tracker=RealismExtensionsTerrainPassTracker
+    local contacts=RealismExtensionsLoadedContactRegistry
+    if automatic and (not tracker or type(tracker.active)~="table"
+        or next(tracker.active)~=nil or not finite(tracker.started)
+        or not finite(tracker.shadowCloseErrors)
+        or not contacts or type(contacts.overlapsCircle)~="function") then
+        return false,report("WORKED AUTO_IDLE_TRACKER_REQUIRED")
+    end
     local u=ctx.unitM
     local ix,iz=math.floor(ctx.x/u+0.5),math.floor(ctx.z/u+0.5)
     local s={state="PREPARING",ctx=ctx,mission=mission,info=info,
@@ -1050,6 +1064,13 @@ function Cal.startWorkedTrial(quantumInput,confirmation,full,settledPreparation)
         queueStats=qp.stats,spatialStats=sp.stats,queueCount=qp.stats.submissions,
         directCount=sp.stats.directSubmissions,spatialCount=sp.stats.queueSubmissions,
         observer=W.newObserver({privateContinuation=full==true})}
+    if automatic then
+        s.auto={tracker=tracker,active=tracker.active,errors=tracker.shadowCloseErrors,
+            contacts=contacts,overlap=contacts.overlapsCircle,
+            setter=setTerrainHeightAtWorldPos,ray=RealismExtensionsTerrainWheelCollisionProbe,
+            lastClock=mission.time}
+        s.auto.scan=s.auto.ray.scanMainRay
+    end
     for x=ix-3,ix+3 do for z=iz-3,iz+3 do
         local k=tostring(x)..":"..tostring(z)
         local y=ctx.journal:getHeight(x*u,z*u)
@@ -1163,6 +1184,10 @@ function Cal.workedStatus()
     end
     local p,ready,terminal
     if s.state=="OBSERVING" then p,ready,terminal=workedReadiness(s) end
+    if s.auto then
+        report(string.format("WORKED AUTO STATUS phase=%s gate=%s ready=%s clearSince=%s NO_WRITE",
+            s.state,tostring(s.auto.gate),tostring(ready==true),tostring(s.auto.clearSince)))
+    end
     report(string.format("WORKED STATUS state=%s key=%s calls=%d creditM=%.12f steps=%d passes=%d NO_WRITE",
         s.state,s.key,s.calls,p and p.creditM or 0,p and p.nominalWholeSteps or 0,p and p.passes or 0))
     if s.full then
@@ -1381,6 +1406,7 @@ function Cal.applyWorkedTrial(confirmation,settled)
     if confirmation~="COPY" or not s or s.state~="OBSERVING" then
         return false,report("WORKED APPLY OBSERVING_COPY_REQUIRED")
     end
+    if s.auto then return false,report("WORKED AUTO ACTIVE; manual UP not admitted") end
     local ok,clear=pcall(workGuard,s,false)
     if not ok or not clear then return workFail(s,"APPLY_CONTEXT_CHANGED") end
     local p,ready,terminal=workedReadiness(s)
@@ -1400,8 +1426,95 @@ function Cal.applyWorkedTrial(confirmation,settled)
     if not ran then return false end
     return finishWorkedUp(s,receipt,final,terminal)
 end
+-- Admission is deliberately more conservative than a future regional
+-- scheduler: any active tracked tillage pass blocks automatic UP.
+-- This is not a complete registry of all possible native contacts.
+local function autoGate(s,gate)
+    local a=s.auto
+    if a.gate~=gate then
+        a.gate=gate
+        report("WORKED AUTO GATE "..gate)
+    end
+end
+local function autoContext(s)
+    local a=s.auto
+    local tr=RealismExtensionsTerrainPassTracker
+    return workGuard(s,false) and g_server~=nil
+        and tr==a.tracker and tr.active==a.active and tr.shadowCloseErrors==a.errors
+        and finite(tr.started)
+        and RealismExtensionsLoadedContactRegistry==a.contacts
+        and a.contacts.overlapsCircle==a.overlap
+        and setTerrainHeightAtWorldPos==a.setter
+        and RealismExtensionsTerrainWheelCollisionProbe==a.ray
+        and a.ray.scanMainRay==a.scan
+        and s.mission.terrainRootNode==s.terrain
+end
+local function autoAdmission(s,now)
+    local a=s.auto
+    if a.lastPoll and now-a.lastPoll<100 then return end
+    a.lastPoll=now
+    local p,ready,terminal=workedReadiness(s)
+    if not ready then
+        a.clearSince=nil
+        autoGate(s,"WAIT_FRESH_FUNDED_PASS")
+        return
+    end
+    if s.calls~=2+s.completedUps or s.completedUps>=2 then
+        return settledWorkedFail(s,"AUTO_CALL_LIMIT_CHANGED")
+    end
+    -- The credit is not reserved/debited while waiting. Reset the
+    -- clear interval on changed pass/credit or any active tracker.
+    if next(a.active)~=nil then
+        a.clearSince=nil
+        autoGate(s,"WAIT_ACTIVE_PASS_END")
+        return
+    end
+    local ok,clear=pcall(a.overlap,s.ctx.x,s.ctx.z,4.5*s.unit,now)
+    if not ok or type(clear)~="boolean" then return settledWorkedFail(s,"AUTO_CONTACT_QUERY_FAILED") end
+    if clear then
+        a.clearSince=nil
+        autoGate(s,"WAIT_CLEAR_CONTACTS")
+        return
+    end
+    if not a.clearSince or a.clearCredit~=p.creditM or a.clearPasses~=p.passes
+        or a.clearStarted~=a.tracker.started then
+        a.clearSince=now;a.clearCredit=p.creditM;a.clearPasses=p.passes
+        a.clearStarted=a.tracker.started
+        autoGate(s,"WAIT_CLEAR_INTERVAL")
+        return
+    end
+    if now-a.clearSince<500 then return end
+    local final=s.completedUps==1
+    local ran,armed,why=pcall(armWorkedSettled,s,p,terminal,final)
+    if not ran or not armed then
+        return settledWorkedFail(s,"AUTO_ADMISSION_REFUSED:"..tostring(ran and why or armed))
+    end
+    a.clearSince=nil;a.armedStarted=a.tracker.started
+    s.settling.sequence.lastClock=now
+    autoGate(s,"UP_ARMED")
+    report(string.format("WORKED AUTO ADMITTED up=%d passes=%d creditM=%.12f clearMs>=500",
+        s.completedUps+1,p.passes,p.creditM))
+end
 function Cal.updateWorkedSettled()
     local s=worked
+    if s and s.auto and s.state~="FAILED" and s.state~="COMPLETE" then
+        local a=s.auto
+        local now=s.mission.time
+        if not finite(now) or now<a.lastClock then return settledWorkedFail(s,"AUTO_CLOCK_REWIND") end
+        if now==a.lastClock then return end
+        a.lastClock=now
+        local ran,valid=pcall(autoContext,s)
+        if not ran or not valid then return settledWorkedFail(s,"AUTO_CONTEXT_CHANGED") end
+        if s.preparing or s.settling then
+            if next(a.active)~=nil or (s.settling and a.tracker.started~=a.armedStarted) then
+                return settledWorkedFail(s,"AUTO_CONCURRENT_TILLAGE")
+            end
+        elseif s.state=="OBSERVING" then
+            local ok,err=pcall(autoAdmission,s,now)
+            if not ok then return settledWorkedFail(s,"AUTO_ADMISSION_EXCEPTION:"..tostring(err)) end
+            return -- never execute setter in admission update
+        end
+    end
     local prep=s and s.preparing
     if prep then
         local ran,advanced,why=pcall(prep.sequence.update,prep.sequence,s.mission.time)
@@ -1440,12 +1553,20 @@ function Cal.updateWorkedSettled()
             s.key,a.receipt.actualRaiseM,a.sequence.receipts[1].confirmedMs,a.receipt.remainingCreditM))
         -- The fresh-pass boundary now follows collision confirmation,
         -- rather than the earlier geometry receipt.
-        return finishWorkedUp(s,a.receipt,a.final,a.terminal)
+        local finished,detail=finishWorkedUp(s,a.receipt,a.final,a.terminal)
+        if finished and s.auto then
+            s.auto.clearSince=nil
+            autoGate(s,s.state=="COMPLETE" and "COMPLETE" or "WAIT_FRESH_FUNDED_PASS")
+        end
+        return finished,detail
     end
 end
 function Cal.abortWorkedSettled(reason)
     local s=worked
-    if s and (s.settling or s.preparing) then return settledWorkedFail(s,reason or "CANCELLED") end
+    if s and (s.settling or s.preparing
+        or (s.auto and s.state=="OBSERVING")) then
+        return settledWorkedFail(s,reason or "CANCELLED")
+    end
 end
 
 -- Explicit second confirmation AFTER the destructive calibration. Merely
