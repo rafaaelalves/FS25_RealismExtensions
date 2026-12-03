@@ -17,3 +17,5 @@ CI #1929 PASS (run47216257013, head88ea55d). Automatic cycle harness, ZIP and up
 ## Acceptance usability and boundary tightening (Cal V10)
 
 CI #1929 approved. Automatic trial now presents local optional EN/PT-BR notices: ready, funded/lift/clear (once per UP), partial recovery, complete, failure. Missing HUD, translation or notification failure never alters a transaction; console/log still authoritative. During clear interval, observe eligibility each distinct update instead of only 100ms polls; before interval idle poll remains bounded. Exact 49-point MAIN reference also while awaiting real pass; preparation rejects any increase in tracker starts even if a complete pass occurred between updates. Not a proof of continuous collider occupancy between samples. No new physical authority; new CI and live acceptance pending.
+
+CI #1932 PASS. Follow the consolidated [live acceptance runbook](2026-12-03-live-acceptance-runbook.md) for actual procedure, expected depth, tool/credit interpretation, failure handling and log acceptance. Older commands above are historical.

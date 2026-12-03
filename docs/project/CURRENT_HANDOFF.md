@@ -6,6 +6,10 @@
 
 CI #1929 PASS (run47216257013, head88ea55d; all harnesses, ZIP/upload). Updated project status/roadmap and README navigation; see TERRAIN_RESUME for branch identities, evidence matrix, ownership, no-repeat tests, next acceptance and continuation policy. No gameplay writer enabled. RC PR59 head observed 670f8a4; last live RC differs, no RC changes here.
 
+## 03-Dec-2026 — roadmap review and consolidated live acceptance
+
+CI #1932 PASS run47217944512 head8ccf19a, artifact15780710166 (build merge e502824bcc3ea4a9e8e10b01150c54fd4426629f). Confirmed main Config TerrainDeformation=false/PTOControl=true; experimental branch SHADOW. Product PR64 remains not mergeable. ROADMAP now includes T0–T7 gates separating model, native contract, private lifecycle, fine, real demand, career recovery and release/parity. No percentage estimate or promise. Exact next test in docs/research/2026-12-03-live-acceptance-runbook.md: fineAuto then workedAuto, same disposable singleplayer session, no saving, two commands plus optional read-only workedStatus. Prior independent native/persistence/lag tests not repeated. Live evidence still pending. Docs-only change, test approved functional build #1932; no RC change.
+
 ## 03-Dec-2026 — continuity checkpoint follow-up: automatic test usability and boundary tightening
 
 CI #1929 PASS. Cal V10 adds optional local EN/PT-BR in-game notifications (ready, funded/lift/clear once per UP, partial confirmed, complete, failed). HUD failures advisory only; log remains authoritative. In workedAuto, exact 49-point MAIN reference throughout the waiting phase, not only settlement; once clearance window starts, check every distinct update rather than only 100ms polls. Reject tracker start-count rewind and any new tracked pass during DOWN preparation even if it opens/closes between Core ticks. No new writer or credit semantics, no auto save. Harness covers full-cycle notifications, brief sub-100ms return, 60nm outer-halo drift, entire pass between updates and existing interruption cases. New CI pending, live HUD/auto/fine still pending. See TERRAIN_RESUME and consolidated runbook. RC unchanged.
