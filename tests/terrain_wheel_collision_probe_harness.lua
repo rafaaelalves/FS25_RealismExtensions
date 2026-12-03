@@ -255,4 +255,48 @@ setupLag(false,false)
 for _,ms in ipairs({16,32,48,64,80,96,112,128,250,500,1000,2000,4000,8000,15000,30000,45000,60000}) do tick(ms) end
 assert(P.lagStatus().state=="TIMEOUT" and P.lagStatus().samples<=32)
 P.resetLag();assert(P.lagStatus().state=="IDLE")
+-- Fixed pitch does not imply native cell access.
+P.resetLag();mission.time=10000
+local changedFine,changedMain=false,false
+getTerrainHeightAtWorldPos=function(_,x,_,z)
+    return original+(changedMain and x==100 and z==100 and -q or 0)
+end
+raycastClosest=function(x,y,z,dx,dy,dz,len,callback,object,mask)
+    local v=original
+    if changedFine and x==100.125 and z==100.125 then v=v-0.004 end
+    if changedMain and x==100 and z==100 then v=v-q end
+    object[callback](object,999,x,v,z,y-v,0,1,0,0,7,true)
+    return 1
+end
+local clear=true
+RealismExtensionsLoadedContactRegistry={overlapsCircle=function()return not clear end}
+RealismExtensionsTerrainNativeQueueProbe={owner={},stats={submissions=0},pollIntegrity=function()return true end}
+RealismExtensionsTerrainNativeSpatialProbe={owner={},stats={directSubmissions=0,queueSubmissions=0},checkIntegrity=function()return true end}
+local grid=assert(P.scanFineGrid(mission,100,100,1))
+assert(#grid.points==81 and #grid.control==9 and not grid.provesFineSurfaceHeight)
+clear=false;assert(not P.beginFine(100,100));clear=true
+assert(P.beginFine(100,100))
+origin={100,153.1025360107421875,100};reprOrigin=origin
+mode="LOCAL";contactObject=999
+mission.time=10200;P.observeFineWheel(vehicle,wheel)
+changedFine=true;clear=false
+assert(not P.finishFine())
+clear=true;mission.time=11000
+local good,result=P.finishFine()
+assert(good and result:find("SUB_MAIN_RAY_CHANGE_CANDIDATE",1,true)
+    and result:find("changed=1",1,true))
+changedFine=false;assert(P.beginFine(100,100))
+mission.time=11200;P.observeFineWheel(vehicle,wheel)
+changedMain=true
+good,result=P.finishFine()
+assert(good and result:find("MAIN_CHANGED_MIXED_SURFACE",1,true))
+changedMain=false;assert(P.beginFine(100,100))
+mission.time=11400;P.observeFineWheel(vehicle,wheel)
+RealismExtensionsTerrainNativeQueueProbe.stats.submissions=1
+changedFine=true
+good,result=P.finishFine()
+assert(good and result:find("state=INCONCLUSIVE",1,true))
+changedFine=false;assert(P.beginFine(100,100))
+mission.time=11400+180001;P.updateFine();assert(not P.finishFine())
+P.resetFine()
 print("terrain_wheel_collision_probe_harness: OK")

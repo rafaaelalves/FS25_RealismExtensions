@@ -286,6 +286,20 @@ function Trial:consoleCommand(action,confirmation,extraConfirmation)
             tostring(RealismExtensionsTerrainAbsoluteSetterCalibration~=nil
                 and RealismExtensionsTerrainAbsoluteSetterCalibration.used==true)
         ))
+    elseif action=="finebegin" or action=="fineend" then
+        local probe=RealismExtensionsTerrainWheelCollisionProbe
+        if not probe or not Trial.isSinglePlayer() then return speak("FINE_UNAVAILABLE") end
+        local ok,why
+        if action=="finebegin" then
+            local gp=RealismExtensionsTerrainGeometryProbe
+            if not gp then return speak("FINE_MARK_UNAVAILABLE") end
+            Trial:consoleCommand("probe")
+            gp.position=nil;gp.previous=nil
+            gp:consoleMark()
+            if not gp.position then return speak("FINE_MARK_FAILED") end
+            ok,why=probe.beginFine(gp.position.x,gp.position.z)
+        else ok,why=probe.finishFine() end
+        return speak((ok and "FINE " or "FINE REFUSED ")..tostring(why))
     elseif action=="collisionlagstatus" then
         local probe=RealismExtensionsTerrainWheelCollisionProbe
         if not probe or not probe.lagStatus then return speak("LAG_UNAVAILABLE") end
@@ -590,7 +604,7 @@ function Trial:consoleCommand(action,confirmation,extraConfirmation)
             "ONE-SHOT ARMED ONLY near x=%.3f z=%.3f (wheel center within %.2fm). One <=3mm, <=0.60m-radius LOWER, then auto-disarm. COPIED SAVE ONLY.",
             mark.x,mark.z,Trial.MAX_MARK_OFFSET_M))
     end
-    return speak("Usage: reTerrainTrial [status|saveState|persistDown <q_m> COPY|persistUp COPY|persistCheck|collisionMain [label]|collisionLag <q_m> COPY|collisionLagStatus|probe|arm|calibrate|absoluteCheck|absoluteStep <quantum_m> COPY|absoluteRoundTrip <quantum_m> COPY|absoluteStageDown <quantum_m> COPY|absoluteStageUp <quantum_m> COPY|projection|patchPlan <candidate_q_m> <max_added_gradient>|patchReconcile <candidate_q_m> <max_added_gradient>|workedCredit <candidate_q_m>|workedPlan <candidate_q_m> <max_gradient>|workedStart <quantum_m> COPY|workedStartFull <quantum_m> COPY|workedStatus|workedApply COPY|patchRoundTrip <candidate_q_m> COPY|absolutePersist COPY|absoluteVerify|contact|lattice [heightScale]|cancel]")
+    return speak("Usage: reTerrainTrial [status|saveState|persistDown <q_m> COPY|persistUp COPY|persistCheck|collisionMain [label]|collisionLag <q_m> COPY|collisionLagStatus|fineBegin|fineEnd|probe|arm|calibrate|absoluteCheck|absoluteStep <quantum_m> COPY|absoluteRoundTrip <quantum_m> COPY|absoluteStageDown <quantum_m> COPY|absoluteStageUp <quantum_m> COPY|projection|patchPlan <candidate_q_m> <max_added_gradient>|patchReconcile <candidate_q_m> <max_added_gradient>|workedCredit <candidate_q_m>|workedPlan <candidate_q_m> <max_gradient>|workedStart <quantum_m> COPY|workedStartFull <quantum_m> COPY|workedStatus|workedApply COPY|patchRoundTrip <candidate_q_m> COPY|absolutePersist COPY|absoluteVerify|contact|lattice [heightScale]|cancel]")
 end
 
 function Trial.installCommands()
@@ -600,7 +614,7 @@ function Trial.installCommands()
     end
     addConsoleCommand("reTerrainTrial",
         "Protected RE terrain A/B test: observe, additive or isolated absolute diagnostic",
-        "consoleCommand",Trial,"[status|saveState|persistDown <q_m> COPY|persistUp COPY|persistCheck|collisionMain [label]|collisionLag <q_m> COPY|collisionLagStatus|probe|arm|calibrate|absoluteCheck|absoluteStep <quantum_m> COPY|absoluteRoundTrip <quantum_m> COPY|absoluteStageDown <quantum_m> COPY|absoluteStageUp <quantum_m> COPY|projection|patchPlan <candidate_q_m> <max_added_gradient>|patchReconcile <candidate_q_m> <max_added_gradient>|workedCredit <candidate_q_m>|workedPlan <candidate_q_m> <max_gradient>|workedStart <quantum_m> COPY|workedStartFull <quantum_m> COPY|workedStatus|workedApply COPY|patchRoundTrip <candidate_q_m> COPY|absolutePersist COPY|absoluteVerify|contact|lattice [heightScale]|cancel]")
+        "consoleCommand",Trial,"[status|saveState|persistDown <q_m> COPY|persistUp COPY|persistCheck|collisionMain [label]|collisionLag <q_m> COPY|collisionLagStatus|fineBegin|fineEnd|probe|arm|calibrate|absoluteCheck|absoluteStep <quantum_m> COPY|absoluteRoundTrip <quantum_m> COPY|absoluteStageDown <quantum_m> COPY|absoluteStageUp <quantum_m> COPY|projection|patchPlan <candidate_q_m> <max_added_gradient>|patchReconcile <candidate_q_m> <max_added_gradient>|workedCredit <candidate_q_m>|workedPlan <candidate_q_m> <max_gradient>|workedStart <quantum_m> COPY|workedStartFull <quantum_m> COPY|workedStatus|workedApply COPY|patchRoundTrip <candidate_q_m> COPY|absolutePersist COPY|absoluteVerify|contact|lattice [heightScale]|cancel]")
     Trial.commandsInstalled=true
     return true
 end

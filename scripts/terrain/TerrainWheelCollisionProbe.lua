@@ -5,7 +5,7 @@
 RealismExtensionsTerrainWheelCollisionProbe =
     RealismExtensionsTerrainWheelCollisionProbe or {}
 local Probe=RealismExtensionsTerrainWheelCollisionProbe
-Probe.VERSION=4
+Probe.VERSION=5
 
 local function finite(x)
     return type(x)=="number" and x==x
@@ -606,6 +606,176 @@ function Probe.updateLag()
     s.lastSampleMs=elapsed
     local ran,r=pcall(Probe.scanMainRay,m,s.x,s.z,s.unit)
     return lagSample(s,ran and r or nil,elapsed)
+end
+
+-- Fine-scale observation, NOT a fine-cell API. Pitch is not a
+-- proven native grid origin or a claim of physical cell identity.
+local fine
+local PITCH,THRESHOLD=0.125,0.0005
+local function fineLog(s)
+    local msg="RE FineRay | "..s.." READ_ONLY NO_FINE_CELL_AUTHORITY"
+    if type(print)=="function" then print(msg) end
+    return msg
+end
+local function fineContext()
+    local m=g_currentMission
+    local rt=RealismExtensionsTerrainRuntime
+    local j=rt and rt.geometryJournal
+    local cfg=RealismExtensionsConfig and RealismExtensionsConfig.modules
+    if g_server==nil or not m or not j or j.terrain~=m.terrainRootNode
+        or not finite(m.time) or not m.missionInfo or m.missionInfo.isValid~=true
+        or not cfg or cfg.TerrainPermanentActuator~="SHADOW"
+        or cfg.TerrainControlledWriteTrial~=true then return nil end
+    return m,rt,j
+end
+function Probe.scanFineGrid(m,x,z,unit)
+    local control,why=Probe.scanMainRay(m,x,z,unit)
+    if not control or control.valid~=9 then return nil,why or "MAIN_CONTROL_INCOMPLETE" end
+    local terrain=m.terrainRootNode
+    local rows={}
+    for iz=-4,4 do for ix=-4,4 do
+        local px,pz=x+ix*PITCH,z+iz*PITCH
+        local ok,main=pcall(getTerrainHeightAtWorldPos,terrain,px,0,pz)
+        if not ok or not finite(main) then return nil,"FINE_MAIN_UNAVAILABLE" end
+        local first,lo,hi
+        for n=1,3 do
+            local hit,reason=rayAt(terrain,px,pz,main)
+            if not hit then return nil,reason end
+            if first and (first.sub~=hit.sub or first.shape~=hit.shape) then
+                return nil,"FINE_RAY_SHAPE_CHANGED"
+            end
+            first=first or hit
+            lo=lo and math.min(lo,hit.y) or hit.y
+            hi=hi and math.max(hi,hit.y) or hit.y
+        end
+        if hi-lo>0.00005 then return nil,"FINE_RAY_UNSTABLE" end
+        rows[#rows+1]={x=px,z=pz,ix=ix,iz=iz,mainY=main,rayY=first.y}
+    end end
+    for _,list in ipairs({rows,control.points}) do
+        for _,v in ipairs(list) do
+            local ok,y=pcall(getTerrainHeightAtWorldPos,terrain,v.x,0,v.z)
+            if not ok or y~=v.mainY then return nil,"MAIN_CHANGED_DURING_FINE_SCAN" end
+        end
+    end
+    return {x=x,z=z,unitM=unit,points=rows,control=control.points,
+        authorizesTerrainWrite=false,provesFineSurfaceHeight=false}
+end
+local function queueEvidence()
+    local q=RealismExtensionsTerrainNativeQueueProbe
+    local p=RealismExtensionsTerrainNativeSpatialProbe
+    if not q or not p or not q.owner or not p.owner
+        or not q.pollIntegrity() or not p.checkIntegrity() then return nil end
+    return {q=q,p=p,qs=q.stats,ps=p.stats,
+        submissions=q.stats.submissions,direct=p.stats.directSubmissions,
+        queued=p.stats.queueSubmissions}
+end
+local function sameQueue(a,b)
+    return a and b and a.q==b.q and a.p==b.p and a.qs==b.qs and a.ps==b.ps
+        and a.submissions==b.submissions and a.direct==b.direct and a.queued==b.queued
+end
+local function fineGuard(s)
+    local m,rt,j=fineContext()
+    if m~=s.mission or rt~=s.rt or j~=s.journal
+        or m.missionInfo~=s.info or m.missionInfo.savegameDirectory~=s.directory
+        or j.unitM~=s.unit or m.time<s.lastTime or m.time-s.started>180000 then return false end
+    s.lastTime=m.time
+    return true
+end
+local function clearFine(s)
+    local reg=RealismExtensionsLoadedContactRegistry
+    return reg and type(reg.overlapsCircle)=="function"
+        and reg.overlapsCircle(s.x,s.z,2.0,s.mission.time)==false
+end
+function Probe.resetFine() fine=nil end
+function Probe.beginFine(x,z)
+    if fine then return false,"FINE_ALREADY_ACTIVE" end
+    local m,rt,j=fineContext()
+    if not m or not finite(x) or not finite(z) or not finite(j.unitM)
+        or j.unitM<=0 or j.unitM>10 or Probe.lagStatus().state=="OBSERVING" then
+        return false,"FINE_CONTEXT_UNAVAILABLE"
+    end
+    local s={mission=m,rt=rt,journal=j,info=m.missionInfo,
+        directory=m.missionInfo.savegameDirectory,unit=j.unitM,
+        x=x,z=z,started=m.time,lastTime=m.time,contacts=0,
+        lastByWheel=setmetatable({},{__mode="k"})}
+    if not clearFine(s) then return false,"FINE_CLEAR_WHEELS_FIRST" end
+    s.queue=queueEvidence()
+    local snap,why=Probe.scanFineGrid(m,x,z,s.unit)
+    if not snap then return false,why end
+    s.before=snap;fine=s
+    return true,fineLog(string.format("BEGIN x=%.6f z=%.6f samples=81 pitchM=0.125 control=9 queueObserved=%s; drive wheel over mark then clear area",
+        x,z,tostring(s.queue~=nil)))
+end
+-- Called from the existing passive wheel sampling path, no new hook.
+function Probe.observeFineWheel(vehicle,wheel)
+    local s=fine
+    if not s then return end
+    if not fineGuard(s) then fine=nil;fineLog("ABORT CONTEXT_OR_TIME_CHANGED");return end
+    if s.contacts>=32 or type(wheel)~="table" or not finite(wheel.repr)
+        or type(getWorldTranslation)~="function" then return end
+    local ok,x,y,z=pcall(getWorldTranslation,wheel.repr)
+    if not ok or not finite(x) or not finite(z)
+        or (x-s.x)^2+(z-s.z)^2>4 then return end
+    local prior=s.lastByWheel[wheel]
+    local now=s.mission.time
+    if prior and now-prior<150 then return end
+    s.lastByWheel[wheel]=now
+    local v=Probe.sampleWheel(vehicle,wheel,s.journal.terrain)
+    if not v or v.state~="TERRAIN_CONTACT_OBSERVED"
+        or planar(v.contact,s.x,s.z)>0.75 then return end
+    local a=v.contact
+    local ray=rayAt(s.journal.terrain,a.x,a.z,v.mainHeightM)
+    s.contacts=s.contacts+1
+    fineLog(string.format("CONTACT n=%d elapsedMs=%.3f x=%.8f z=%.8f contactY=%.8f mainY=%.8f rayY=%s contactMinusRayM=%s skinM=%s scale=%s frame=%s",
+        s.contacts,now-s.started,a.x,a.z,a.y,v.mainHeightM,
+        ray and string.format("%.8f",ray.y) or "UNAVAILABLE",
+        ray and string.format("%.8f",a.y-ray.y) or "UNAVAILABLE",
+        tostring(v.skinWidthM),tostring(v.physicsScale),v.frame))
+end
+function Probe.finishFine()
+    local s=fine
+    if not s then return false,"FINE_NOT_ACTIVE" end
+    if not fineGuard(s) then fine=nil;return false,"FINE_CONTEXT_OR_TIME_CHANGED" end
+    if not clearFine(s) then return false,"FINE_CLEAR_WHEELS_FIRST" end
+    local after,why=Probe.scanFineGrid(s.mission,s.x,s.z,s.unit)
+    if not after then fine=nil;return false,why end
+    fine=nil
+    local unchanged,controlsStable=true,true
+    local changed,lowered,raised=0,0,0
+    local maxResidual,maxMain,maxRay=0,0,0
+    for i,v in ipairs(after.control) do
+        local b=s.before.control[i]
+        if v.x~=b.x or v.z~=b.z or v.mainY~=b.mainY then unchanged=false end
+        if math.abs(v.rayY-b.rayY)>THRESHOLD then controlsStable=false end
+    end
+    for i,v in ipairs(after.points) do
+        local b=s.before.points[i]
+        local dm=v.mainY-b.mainY
+        local dr=v.rayY-b.rayY
+        local residual=dr-dm
+        if dm~=0 then unchanged=false end
+        maxMain=math.max(maxMain,math.abs(dm));maxRay=math.max(maxRay,math.abs(dr))
+        maxResidual=math.max(maxResidual,math.abs(residual))
+        if math.abs(residual)>=THRESHOLD then
+            changed=changed+1
+            if residual<0 then lowered=lowered+1 else raised=raised+1 end
+        end
+        fineLog(string.format("POINT ix=%d iz=%d x=%.6f z=%.6f beforeMain=%.12f afterMain=%.12f beforeRay=%.12f afterRay=%.12f deltaResidualM=%+.12f",
+            v.ix,v.iz,v.x,v.z,b.mainY,v.mainY,b.rayY,v.rayY,residual))
+    end
+    local quiet=sameQueue(s.queue,queueEvidence())==true
+    local state="INCONCLUSIVE"
+    if unchanged and controlsStable and quiet and s.contacts>0 then
+        state=changed>0 and "SUB_MAIN_RAY_CHANGE_CANDIDATE" or "NO_SUB_MAIN_RAY_CHANGE_DETECTED"
+    elseif not unchanged then state="MAIN_CHANGED_MIXED_SURFACE" end
+    return true,fineLog(string.format("RESULT state=%s contacts=%d samples=81 changed=%d lowered=%d raised=%d maxMainDeltaM=%.12f maxRayDeltaM=%.12f maxResidualDeltaM=%.12f controlsStable=%s queueQuiet=%s elapsedMs=%.3f thresholdM=%.6f",
+        state,s.contacts,changed,lowered,raised,maxMain,maxRay,maxResidual,
+        tostring(controlsStable),tostring(quiet),s.mission.time-s.started,THRESHOLD))
+end
+function Probe.updateFine()
+    if fine and not fineGuard(fine) then
+        fine=nil;fineLog("ABORT CONTEXT_OR_TIME_CHANGED")
+    end
 end
 
 return Probe

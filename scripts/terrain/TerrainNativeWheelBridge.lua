@@ -35,6 +35,10 @@ end
 -- scale is *not* attributed to MR/Mud or any other specific module; it merely
 -- means RE cannot claim the default baseline for an intrusive future writer.
 function Bridge.observe(vehicle,wheel)
+    local probe=RealismExtensionsTerrainWheelCollisionProbe
+    if probe and probe.observeFineWheel then
+        pcall(probe.observeFineWheel,vehicle,wheel)
+    end
     local s=Bridge.stats
     if s.samples==nil then Bridge.reset(); s=Bridge.stats end
     s.samples=s.samples+1
