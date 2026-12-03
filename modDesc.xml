@@ -45,6 +45,26 @@
             <en>RE: incomplete old terrain history. Check the save backup and log.</en>
             <br>RE: histórico antigo de terreno incompleto. Verifique o backup e o log.</br>
         </text>
+        <text name="re_workedAuto_ready">
+            <en>RE trial: ready. Work the marked point, lift and drive clear.</en>
+            <br>RE teste: pronto. Trabalhe o ponto marcado, levante o implemento e afaste-se.</br>
+        </text>
+        <text name="re_workedAuto_clear">
+            <en>RE trial: enough work. Lift the implement and drive clear.</en>
+            <br>RE teste: trabalho suficiente. Levante o implemento e afaste-se.</br>
+        </text>
+        <text name="re_workedAuto_partial">
+            <en>RE trial: partial recovery confirmed. Make another pass.</en>
+            <br>RE teste: recuperação parcial confirmada. Faça outra passagem.</br>
+        </text>
+        <text name="re_workedAuto_complete">
+            <en>RE trial: recovery confirmed. Exit without saving.</en>
+            <br>RE teste: recuperação confirmada. Saia sem salvar.</br>
+        </text>
+        <text name="re_workedAuto_failed">
+            <en>RE trial stopped. Exit without saving; see log.</en>
+            <br>RE teste interrompido. Saia sem salvar e consulte o log.</br>
+        </text>
     </l10n>
 
     <extraSourceFiles>

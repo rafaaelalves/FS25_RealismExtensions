@@ -7,7 +7,7 @@ RealismExtensionsTerrainAbsoluteSetterCalibration =
 local Cal=RealismExtensionsTerrainAbsoluteSetterCalibration
 Cal.REQUEST_M=0.0015
 Cal.used=Cal.used==true
-Cal.VERSION=9
+Cal.VERSION=10
 Cal.pendingWitness=nil
 Cal.persistRequested=false
 Cal.witnessSaveAttempted=false
@@ -840,11 +840,41 @@ end
 -- invalidates the trial instead of rebasing the reference.
 local worked
 local WORK_EPS=0.000001
+-- Inform the local researcher without requiring an open console.
+-- Advisory only: missing HUD/localization or failed notification must
+-- never change admission or the physical transaction result.
+local AUTO_NOTICE={
+    ready="RE trial: ready. Work the marked point, lift and drive clear.",
+    clear="RE trial: enough work. Lift the implement and drive clear.",
+    partial="RE trial: partial recovery confirmed. Make another pass.",
+    complete="RE trial: recovery confirmed. Exit without saving.",
+    failed="RE trial stopped. Exit without saving; see log."
+}
+local function autoNotice(s,event)
+    local a=s.auto
+    if not a or g_currentMission~=s.mission then return end
+    local mission=s.mission
+    if not mission.hud or type(mission.addIngameNotification)~="function"
+        or not FSBaseMission or FSBaseMission.INGAME_NOTIFICATION_INFO==nil then return end
+    local k=event
+    if event=="clear" then k=k..tostring(s.completedUps) end
+    if a.notices[k] then return end
+    a.notices[k]=true
+    local msg=AUTO_NOTICE[event]
+    if not msg then return end
+    if g_i18n and type(g_i18n.getText)=="function" then
+        local key="re_workedAuto_"..event
+        local ok,v=pcall(g_i18n.getText,g_i18n,key)
+        if ok and type(v)=="string" and v~="" and v~=key then msg=v end
+    end
+    pcall(mission.addIngameNotification,mission,FSBaseMission.INGAME_NOTIFICATION_INFO,msg)
+end
 local function workFail(s,why)
     s.state="FAILED";s.reason=why
     s.j:quarantine("WORKED_TRIAL_"..tostring(why))
     s.b.quarantined=true
     report("WORKED TRIAL FAILED "..tostring(why).." QUIT_COPY_WITHOUT_SAVE")
+    autoNotice(s,"failed")
     return false
 end
 function Cal.resetWorkedTrial()
@@ -891,7 +921,7 @@ local function workGuard(s,clearContacts)
     end
     for _,v in ipairs(s.points) do
         local y=j:getHeight(v.x,v.z)
-        if not finite(y) or math.abs(y-v.y)>WORK_EPS
+        if not finite(y) or math.abs(y-v.y)>WORK_EPS or (s.auto and y~=v.y)
             or j.observations[v.key]~=nil or j.recoveryFences[v.key]~=nil
             or j.pendingByVertex[v.key]~=nil then return false end
     end
@@ -906,6 +936,7 @@ local function workedPrepared(s)
         s.key,s.ctx.x,s.ctx.z,s.originalY,s.originalY-s.center.y))
     if s.auto then
         report("WORKED AUTO WAIT_PASS; perform real tillage, lift implement and move clear; UP admission automatic, do not save")
+        autoNotice(s,"ready")
     end
     return true,"WORKED_START_READY"
 end
@@ -1068,7 +1099,8 @@ function Cal.startWorkedTrial(quantumInput,confirmation,full,settledPreparation,
         s.auto={tracker=tracker,active=tracker.active,errors=tracker.shadowCloseErrors,
             contacts=contacts,overlap=contacts.overlapsCircle,
             setter=setTerrainHeightAtWorldPos,ray=RealismExtensionsTerrainWheelCollisionProbe,
-            lastClock=mission.time}
+            lastClock=mission.time,prepStarted=tracker.started,lastStarted=tracker.started,
+            notices={}}
         s.auto.scan=s.auto.ray.scanMainRay
     end
     for x=ix-3,ix+3 do for z=iz-3,iz+3 do
@@ -1434,6 +1466,8 @@ local function autoGate(s,gate)
     if a.gate~=gate then
         a.gate=gate
         report("WORKED AUTO GATE "..gate)
+        if gate=="WAIT_CLEAR_CONTACTS" or gate=="WAIT_ACTIVE_PASS_END"
+            or gate=="WAIT_CLEAR_INTERVAL" then autoNotice(s,"clear") end
     end
 end
 local function autoContext(s)
@@ -1441,7 +1475,7 @@ local function autoContext(s)
     local tr=RealismExtensionsTerrainPassTracker
     return workGuard(s,false) and g_server~=nil
         and tr==a.tracker and tr.active==a.active and tr.shadowCloseErrors==a.errors
-        and finite(tr.started)
+        and finite(tr.started) and tr.started>=a.lastStarted
         and RealismExtensionsLoadedContactRegistry==a.contacts
         and a.contacts.overlapsCircle==a.overlap
         and setTerrainHeightAtWorldPos==a.setter
@@ -1451,7 +1485,10 @@ local function autoContext(s)
 end
 local function autoAdmission(s,now)
     local a=s.auto
-    if a.lastPoll and now-a.lastPoll<100 then return end
+    -- Idle polling is amortized; once a clearance window exists,
+    -- every distinct update must observe eligibility. A contact that
+    -- appears for one frame must invalidate even a sub-100ms window.
+    if not a.clearSince and a.lastPoll and now-a.lastPoll<100 then return end
     a.lastPoll=now
     local p,ready,terminal=workedReadiness(s)
     if not ready then
@@ -1505,8 +1542,11 @@ function Cal.updateWorkedSettled()
         a.lastClock=now
         local ran,valid=pcall(autoContext,s)
         if not ran or not valid then return settledWorkedFail(s,"AUTO_CONTEXT_CHANGED") end
+        a.lastStarted=a.tracker.started
         if s.preparing or s.settling then
-            if next(a.active)~=nil or (s.settling and a.tracker.started~=a.armedStarted) then
+            if next(a.active)~=nil
+                or (s.preparing and a.tracker.started~=a.prepStarted)
+                or (s.settling and a.tracker.started~=a.armedStarted) then
                 return settledWorkedFail(s,"AUTO_CONCURRENT_TILLAGE")
             end
         elseif s.state=="OBSERVING" then
@@ -1557,6 +1597,7 @@ function Cal.updateWorkedSettled()
         if finished and s.auto then
             s.auto.clearSince=nil
             autoGate(s,s.state=="COMPLETE" and "COMPLETE" or "WAIT_FRESH_FUNDED_PASS")
+            autoNotice(s,s.state=="COMPLETE" and "complete" or "partial")
         end
         return finished,detail
     end

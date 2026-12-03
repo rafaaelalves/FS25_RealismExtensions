@@ -611,8 +611,19 @@ for _,mode in ipairs({"queue","contact","save","halo","timeout"}) do
 end
 C.resetWorkedTrial()
 -- Full automatic admission: no commands between valid passes.
-local function setupAuto()
+local notices
+local function setupAuto(hud)
     C.resetWorkedTrial();setupSettled();T.reset();W.reset()
+    notices={}
+    if hud then
+        FSBaseMission={INGAME_NOTIFICATION_INFO=1}
+        g_i18n={getText=function(_,k)return k end}
+        g_currentMission.hud={}
+        g_currentMission.addIngameNotification=function(_,kind,msg)
+            assert(kind==1)
+            notices[#notices+1]=msg
+        end
+    end
     op.toolProfile={id="DISC",surfaceRegrade01=0.65}
     assert(C.startWorkedTrial(fq,"COPY",true,true,true) and calls==0)
     workTick(10016);assert(calls==1)
@@ -623,7 +634,8 @@ local function setupAuto()
     for _,ms in ipairs({10180,10230,10280,10296}) do workTick(ms) end
     workTick(10400);assert(calls==2)
 end
-setupAuto()
+setupAuto(true)
+assert(#notices==1 and notices[1]:find("ready",1,true))
 workTick(11000);assert(calls==2)
 workPass(11000);assert(C.workedStatus())
 assert(not C.applyWorkedTrial("COPY"))
@@ -648,6 +660,36 @@ syncWorkedRay()
 for _,ms in ipairs({18548,18598,18648,18664}) do workTick(ms) end
 assert(h["10:20"]==140 and calls==4 and not rt.geometryJournal.quarantined)
 workTick(20000);assert(calls==4)
+assert(#notices==5 and notices[2]:find("enough work",1,true)
+    and notices[3]:find("partial recovery",1,true)
+    and notices[4]:find("enough work",1,true)
+    and notices[5]:find("Exit without saving",1,true))
+-- A brief renewed contact inside the old 100ms poll interval must
+-- restart clearance rather than allow an early third native call.
+setupAuto()
+workPass(11000)
+workTick(12016)
+blocked=true;workTick(12032)
+blocked=false;workTick(12132)
+workTick(12532);assert(calls==2)
+workTick(12548);assert(calls==2)
+workTick(12632);assert(calls==2)
+workTick(12648);assert(calls==3)
+C.abortWorkedSettled("TEST_END")
+-- Even a small foreign change inside the old 1um guard tolerance is
+-- not silently incorporated while waiting for real work.
+setupAuto()
+h["7:17"]=140+0.00000006
+workTick(11000)
+assert(calls==2 and rt.geometryJournal.quarantined)
+-- An entire tracked pass may open and close between Core updates.
+-- Preparation must still notice the changed start counter.
+C.resetWorkedTrial();setupSettled();T.reset();W.reset()
+assert(C.startWorkedTrial(fq,"COPY",true,true,true))
+workTick(10016);assert(calls==1)
+workPass(10100)
+workTick(11116)
+assert(calls==1 and rt.geometryJournal.quarantined)
 -- Interrupt while waiting as well as after admission; no hidden retry.
 for _,mode in ipairs({"save","queue","clock","active","tracker"}) do
     setupAuto()
