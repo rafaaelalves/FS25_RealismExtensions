@@ -243,6 +243,11 @@ local finalDir="C:/profile/savegame2"
 local stageDir="C:/profile/tempsavegame"
 local W=RealismExtensionsTerrainAbsolutePersistenceWitness
 local function stagedFixture()
+    -- Each independent scenario starts from a fresh disposable backup.
+    -- Do not carry the promoted DOWN witness from the prior scenario.
+    witnessFiles[W.path({savegameDirectory=finalDir})]=nil
+    witnessFiles[W.path({savegameDirectory=stageDir})]=nil
+    witnessFiles[W.path({savegameDirectory=stageDir.."/"})]=nil
     g_currentMission={time=10000,missionInfo={isMultiplayer=false,
         isValid=true,mapId="SaoCarlos",savegameDirectory=finalDir}}
     resetRoundtrip()
