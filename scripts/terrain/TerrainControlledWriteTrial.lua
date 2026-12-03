@@ -144,7 +144,7 @@ end
 -- Explicit per-session orchestration; no auto-save, no startup writer,
 -- no bypass of any existing absolute setter or witness guard. Use typed
 -- return values, never parse printed console text to decide success.
-function Trial.persistenceSequence(stage,quantum,confirmation)
+function Trial.persistenceSequence(stage,quantum,confirmation,lagOnly)
     local function stop(reason)
         return false,speak("PERSIST SEQUENCE STOP stage="..tostring(stage)
             .." reason="..tostring(reason).."; NO SAVE OR AUTOMATIC RETRY")
@@ -153,6 +153,7 @@ function Trial.persistenceSequence(stage,quantum,confirmation)
         return stop("INVALID_STAGE")
     end
     if stage~="CHECK" and confirmation~="COPY" then return stop("COPY_REQUIRED") end
+    if lagOnly and stage~="DOWN" then return stop("INVALID_LAG_STAGE") end
     local cfg=RealismExtensionsConfig and RealismExtensionsConfig.modules
     local cal=RealismExtensionsTerrainAbsoluteSetterCalibration
     local gp=RealismExtensionsTerrainGeometryProbe
@@ -205,10 +206,11 @@ function Trial.persistenceSequence(stage,quantum,confirmation)
             speak("PERSIST SEQUENCE RAY_OPTIONAL_UNAVAILABLE "..label)
             return
         end
-        local ran,ok,reason=pcall(ray.consoleMainRay,label)
+        local ran,ok,reason,result=pcall(ray.consoleMainRay,label)
         if not ran or not ok then
             speak("PERSIST SEQUENCE RAY_OPTIONAL_INCOMPLETE "..label.." "..tostring(ran and reason or ok))
         end
+        return ran and ok and result or nil
     end
     if stage=="CHECK" then
         observe("reloadedUp")
@@ -219,15 +221,33 @@ function Trial.persistenceSequence(stage,quantum,confirmation)
     if not gp.capture("beforeAbsolute") then return stop("BASELINE_SNAPSHOT_FAILED") end
     local ok,why=cal.inspect()
     if not ok then return stop(why or "PREFLIGHT_FAILED") end
-    observe(stage=="DOWN" and "beforeDown" or "reloadedDown")
+    local baseline=observe(stage=="DOWN" and "beforeDown" or "reloadedDown")
+    if lagOnly then
+        if not ray or type(ray.canStartLag)~="function" or type(ray.startLag)~="function"
+            or not ray.canStartLag(baseline) then return stop("LAG_BASELINE_REQUIRED") end
+    end
     ok,why=cal.runRoundTrip(q,"COPY",stage=="DOWN" and "RECOVERY_DOWN" or "RECOVERY_UP")
     if not ok then return stop(why or "PHYSICAL_STEP_FAILED") end
-    observe(stage=="DOWN" and "afterDown" or "afterUp")
+    local immediate=observe(stage=="DOWN" and "afterDown" or "afterUp")
+    local witness=cal.pendingWitness
+    -- Lag-only is deliberately non-persistable, even if a user later
+    -- tries the old absolutePersist command. Keep the consumed one-shot.
+    if lagOnly then cal.pendingWitness=nil end
+    local watching=false
+    if baseline and immediate and witness and ray and type(ray.startLag)=="function" then
+        local ran,started,detail=pcall(ray.startLag,witness,baseline,immediate)
+        watching=ran and started==true
+        if not watching then speak("MAIN RAY LAG unavailable "..tostring(ran and detail or started)) end
+    end
     local snap=gp.capture(stage=="DOWN" and "afterStageDown" or "afterStageUp")
     if not snap then
         -- A valid physical receipt can exist, but this sequence must
         -- never arm persistence after a failed required diagnostic.
         return stop("POST_SNAPSHOT_FAILED")
+    end
+    if lagOnly then
+        if not watching then return stop("LAG_OBSERVATION_UNAVAILABLE_AFTER_WRITE") end
+        return true,speak("MAIN RAY LAG OBSERVING; leave game running until RESULT (max 60 mission seconds); QUIT COPY WITHOUT SAVING. No additional commands required.")
     end
     ok,why=cal.armPersistence("COPY")
     if not ok then return stop(why or "WITNESS_ARM_FAILED") end
@@ -241,11 +261,11 @@ function Trial:consoleCommand(action,confirmation,extraConfirmation)
         return speak("Inactive in this build; no trial controls installed")
     end
     action=tostring(action or "status"):lower()
-    if action=="persistdown" or action=="persistup" or action=="persistcheck" then
-        local stage=action=="persistdown" and "DOWN" or action=="persistup" and "UP" or "CHECK"
+    if action=="collisionlag" or action=="persistdown" or action=="persistup" or action=="persistcheck" then
+        local stage=(action=="persistdown" or action=="collisionlag") and "DOWN" or action=="persistup" and "UP" or "CHECK"
         local ran,ok,msg=pcall(Trial.persistenceSequence,stage,
             stage=="DOWN" and confirmation or nil,
-            stage=="DOWN" and extraConfirmation or confirmation)
+            stage=="DOWN" and extraConfirmation or confirmation,action=="collisionlag")
         if not ran then return speak("PERSIST SEQUENCE STOP exception="..tostring(ok).."; NO SAVE OR AUTOMATIC RETRY") end
         return msg
     elseif action=="status" then
@@ -266,6 +286,13 @@ function Trial:consoleCommand(action,confirmation,extraConfirmation)
             tostring(RealismExtensionsTerrainAbsoluteSetterCalibration~=nil
                 and RealismExtensionsTerrainAbsoluteSetterCalibration.used==true)
         ))
+    elseif action=="collisionlagstatus" then
+        local probe=RealismExtensionsTerrainWheelCollisionProbe
+        if not probe or not probe.lagStatus then return speak("LAG_UNAVAILABLE") end
+        local s=probe.lagStatus()
+        return speak(string.format("MAIN RAY LAG state=%s reason=%s samples=%s lastMismatchMs=%s firstAgreeMs=%s confirmedMs=%s NO_WRITE",
+            s.state,tostring(s.reason),tostring(s.samples),tostring(s.lastMismatchMs),
+            tostring(s.firstAgreeMs),tostring(s.confirmedMs)))
     elseif action=="collisionmain" then
         local probe=RealismExtensionsTerrainWheelCollisionProbe
         if not probe then return speak("MAIN_RAY_UNAVAILABLE") end
@@ -563,7 +590,7 @@ function Trial:consoleCommand(action,confirmation,extraConfirmation)
             "ONE-SHOT ARMED ONLY near x=%.3f z=%.3f (wheel center within %.2fm). One <=3mm, <=0.60m-radius LOWER, then auto-disarm. COPIED SAVE ONLY.",
             mark.x,mark.z,Trial.MAX_MARK_OFFSET_M))
     end
-    return speak("Usage: reTerrainTrial [status|saveState|persistDown <q_m> COPY|persistUp COPY|persistCheck|collisionMain [label]|probe|arm|calibrate|absoluteCheck|absoluteStep <quantum_m> COPY|absoluteRoundTrip <quantum_m> COPY|absoluteStageDown <quantum_m> COPY|absoluteStageUp <quantum_m> COPY|projection|patchPlan <candidate_q_m> <max_added_gradient>|patchReconcile <candidate_q_m> <max_added_gradient>|workedCredit <candidate_q_m>|workedPlan <candidate_q_m> <max_gradient>|workedStart <quantum_m> COPY|workedStartFull <quantum_m> COPY|workedStatus|workedApply COPY|patchRoundTrip <candidate_q_m> COPY|absolutePersist COPY|absoluteVerify|contact|lattice [heightScale]|cancel]")
+    return speak("Usage: reTerrainTrial [status|saveState|persistDown <q_m> COPY|persistUp COPY|persistCheck|collisionMain [label]|collisionLag <q_m> COPY|collisionLagStatus|probe|arm|calibrate|absoluteCheck|absoluteStep <quantum_m> COPY|absoluteRoundTrip <quantum_m> COPY|absoluteStageDown <quantum_m> COPY|absoluteStageUp <quantum_m> COPY|projection|patchPlan <candidate_q_m> <max_added_gradient>|patchReconcile <candidate_q_m> <max_added_gradient>|workedCredit <candidate_q_m>|workedPlan <candidate_q_m> <max_gradient>|workedStart <quantum_m> COPY|workedStartFull <quantum_m> COPY|workedStatus|workedApply COPY|patchRoundTrip <candidate_q_m> COPY|absolutePersist COPY|absoluteVerify|contact|lattice [heightScale]|cancel]")
 end
 
 function Trial.installCommands()
@@ -573,7 +600,7 @@ function Trial.installCommands()
     end
     addConsoleCommand("reTerrainTrial",
         "Protected RE terrain A/B test: observe, additive or isolated absolute diagnostic",
-        "consoleCommand",Trial,"[status|saveState|persistDown <q_m> COPY|persistUp COPY|persistCheck|collisionMain [label]|probe|arm|calibrate|absoluteCheck|absoluteStep <quantum_m> COPY|absoluteRoundTrip <quantum_m> COPY|absoluteStageDown <quantum_m> COPY|absoluteStageUp <quantum_m> COPY|projection|patchPlan <candidate_q_m> <max_added_gradient>|patchReconcile <candidate_q_m> <max_added_gradient>|workedCredit <candidate_q_m>|workedPlan <candidate_q_m> <max_gradient>|workedStart <quantum_m> COPY|workedStartFull <quantum_m> COPY|workedStatus|workedApply COPY|patchRoundTrip <candidate_q_m> COPY|absolutePersist COPY|absoluteVerify|contact|lattice [heightScale]|cancel]")
+        "consoleCommand",Trial,"[status|saveState|persistDown <q_m> COPY|persistUp COPY|persistCheck|collisionMain [label]|collisionLag <q_m> COPY|collisionLagStatus|probe|arm|calibrate|absoluteCheck|absoluteStep <quantum_m> COPY|absoluteRoundTrip <quantum_m> COPY|absoluteStageDown <quantum_m> COPY|absoluteStageUp <quantum_m> COPY|projection|patchPlan <candidate_q_m> <max_added_gradient>|patchReconcile <candidate_q_m> <max_added_gradient>|workedCredit <candidate_q_m>|workedPlan <candidate_q_m> <max_gradient>|workedStart <quantum_m> COPY|workedStartFull <quantum_m> COPY|workedStatus|workedApply COPY|patchRoundTrip <candidate_q_m> COPY|absolutePersist COPY|absoluteVerify|contact|lattice [heightScale]|cancel]")
     Trial.commandsInstalled=true
     return true
 end

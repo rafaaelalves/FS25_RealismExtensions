@@ -221,6 +221,8 @@ function RealismExtensionsCore:loadMap()
 end
 
 function RealismExtensionsCore:update(dt)
+    local ray=RealismExtensionsTerrainWheelCollisionProbe
+    if ray and ray.updateLag then ray.updateLag() end
     local a=self.terrainSaveLoadState
     if a and a.noticeKey and not a.noticeAttempted and g_client~=nil then
         self.terrainSaveNoticeElapsedMs=(self.terrainSaveNoticeElapsedMs or 0)
@@ -1177,6 +1179,8 @@ function RealismExtensionsCore:update(dt)
 end
 
 function RealismExtensionsCore:deleteMap()
+    local ray=RealismExtensionsTerrainWheelCollisionProbe
+    if ray and ray.resetLag then ray.resetLag() end
     if RealismExtensionsTerrainControlledWriteTrial~=nil then
         RealismExtensionsTerrainControlledWriteTrial.uninstallCommands()
     end

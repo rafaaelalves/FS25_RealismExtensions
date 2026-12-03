@@ -5,7 +5,7 @@
 RealismExtensionsTerrainWheelCollisionProbe =
     RealismExtensionsTerrainWheelCollisionProbe or {}
 local Probe=RealismExtensionsTerrainWheelCollisionProbe
-Probe.VERSION=3
+Probe.VERSION=4
 
 local function finite(x)
     return type(x)=="number" and x==x
@@ -438,7 +438,174 @@ function Probe.consoleMainRay(label,x,z)
         end
     end
     for _,line in ipairs(lines) do if type(print)=="function" then print(line) end end
-    return r.state=="OBSERVED",table.concat(lines,"\n")
+    return r.state=="OBSERVED",table.concat(lines,"\n"),r
+end
+
+-- Bounded, read-only temporal experiment. One active fixed 3x3 patch;
+-- no timers, background writes, wheel authority or runtime admission.
+-- Timestamps are mission update milliseconds since immediate readback,
+-- not a measurement of native physics ticks or wall-clock latency.
+local LAG_TOL=0.0001
+local LAG_LIMIT_MS=60000
+local LAG_MAX_SAMPLES=32
+local LAG_SCHEDULE={250,500,1000,2000,4000,8000,15000,30000,45000,60000}
+local lag
+local function lagLog(s)
+    local msg="RE MainRayLag | "..s.." READ_ONLY NOT_WHEEL_OR_FINE_PROOF"
+    if type(print)=="function" then print(msg) end
+    return msg
+end
+local function finishLag(s,state,reason)
+    s.state=state;s.reason=reason
+    lagLog(string.format("RESULT state=%s reason=%s stage=%s x=%.12f z=%.12f samples=%d lastMismatchMs=%s firstAgreeMs=%s confirmedMs=%s clock=MISSION_UPDATE authorizesWrite=false",
+        state,tostring(reason),s.stage,s.x,s.z,s.samples,tostring(s.lastMismatchMs),
+        tostring(s.firstAgreeMs),tostring(s.confirmedMs)))
+    return state=="RAY_CONVERGED",state
+end
+function Probe.resetLag()
+    lag=nil
+end
+function Probe.lagStatus()
+    if not lag then return {state="IDLE",authorizesTerrainWrite=false} end
+    return {state=lag.state,reason=lag.reason,stage=lag.stage,samples=lag.samples,
+        x=lag.x,z=lag.z,lastMismatchMs=lag.lastMismatchMs,firstAgreeMs=lag.firstAgreeMs,
+        confirmedMs=lag.confirmedMs,authorizesTerrainWrite=false,
+        provesWheelCollision=false,provesFineSurfaceHeight=false}
+end
+local function lagSample(s,r,elapsed)
+    s.samples=s.samples+1
+    if not r or r.x~=s.x or r.z~=s.z or r.unitM~=s.unit or #r.points~=9 then
+        return finishLag(s,"INCONCLUSIVE","RAY_SAMPLE_UNAVAILABLE")
+    end
+    local maxResidual,maxMotionError=0,0
+    for i,v in ipairs(s.points) do
+        local a=r.points[i]
+        if not a or a.x~=v.x or a.z~=v.z or not finite(a.mainY) then
+            return finishLag(s,"INCONCLUSIVE","MAIN_SAMPLE_UNAVAILABLE")
+        end
+        if a.mainY~=v.expectedY then return finishLag(s,"INVALIDATED","MAIN_CHANGED") end
+        if finite(a.rayY) then
+            maxResidual=math.max(maxResidual,math.abs(a.rayY-a.mainY))
+            maxMotionError=math.max(maxMotionError,
+                math.abs((a.rayY-v.rayBefore)-(v.expectedY-v.beforeY)))
+        end
+    end
+    local valid=r.valid==9 and r.state=="OBSERVED"
+    local agrees=valid and maxResidual<=LAG_TOL and maxMotionError<=LAG_TOL
+    if agrees then
+        if not s.firstAgreeMs then s.firstAgreeMs=elapsed end
+        s.streak=s.streak+1
+    else
+        s.firstAgreeMs=nil;s.streak=0
+        if valid then s.lastMismatchMs=elapsed end
+    end
+    lagLog(string.format("SAMPLE stage=%s n=%d elapsedMs=%.3f valid=%d/9 agrees=%s streak=%d maxResidualM=%s maxMotionErrorM=%s centerMainY=%.12f centerRayY=%s",
+        s.stage,s.samples,elapsed,r.valid,tostring(agrees),s.streak,
+        valid and string.format("%.12f",maxResidual) or "UNAVAILABLE",
+        valid and string.format("%.12f",maxMotionError) or "UNAVAILABLE",
+        r.points[5].mainY,tostring(r.points[5].rayY)))
+    if agrees and s.streak>=3 and elapsed-s.firstAgreeMs>=100 then
+        s.confirmedMs=elapsed
+        return finishLag(s,"RAY_CONVERGED","THREE_DISTINCT_UPDATE_SAMPLES")
+    end
+    if elapsed>=LAG_LIMIT_MS or s.samples>=LAG_MAX_SAMPLES then
+        return finishLag(s,"TIMEOUT","NO_STABLE_AGREEMENT_OBSERVED")
+    end
+    return true,"OBSERVING"
+end
+function Probe.canStartLag(baseline)
+    if not baseline or baseline.state~="OBSERVED" or baseline.valid~=9
+        or type(baseline.points)~="table" or #baseline.points~=9 then
+        return false,"BASELINE_RAY_INCOMPLETE"
+    end
+    for _,v in ipairs(baseline.points) do
+        if not finite(v.mainY) or not finite(v.rayY)
+            or math.abs(v.rayY-v.mainY)>LAG_TOL then
+            return false,"BASELINE_RAY_NOT_ALIGNED"
+        end
+    end
+    return true
+end
+function Probe.startLag(witness,baseline,immediate)
+    if lag and lag.state=="OBSERVING" then return false,"LAG_ALREADY_ACTIVE" end
+    local m=g_currentMission
+    local rt=RealismExtensionsTerrainRuntime
+    local j=rt and rt.geometryJournal
+    local info=m and m.missionInfo
+    if g_server==nil or not m or not j or j.terrain~=m.terrainRootNode
+        or not info or info.isValid~=true or not finite(m.time)
+        or type(info.savegameDirectory)~="string" or info.savegameDirectory==""
+        or type(witness)~="table" or type(witness.points)~="table" or #witness.points~=9
+        or witness.unitM~=j.unitM
+        or (witness.stage~="RECOVERY_DOWN" and witness.stage~="RECOVERY_UP") then
+        return false,"LAG_CONTEXT_UNAVAILABLE"
+    end
+    local good,why=Probe.canStartLag(baseline)
+    if not good then return false,why end
+    if baseline.x~=witness.x or baseline.z~=witness.z or baseline.unitM~=j.unitM then
+        return false,"LAG_BASELINE_COORDINATES_CHANGED"
+    end
+    local s={state="OBSERVING",mission=m,info=info,directory=info.savegameDirectory,
+        map=info.mapId or info.mapTitle,rt=rt,journal=j,terrain=j.terrain,unit=j.unitM,
+        x=witness.x,z=witness.z,stage=witness.stage,started=m.time,lastClock=m.time,
+        lastSampleMs=0,samples=0,streak=0,early=0,schedule=1,points={}}
+    local changed=0
+    for i,b in ipairs(baseline.points) do
+        local w
+        for _,v in ipairs(witness.points) do
+            if v.x==b.x and v.z==b.z then w=v;break end
+        end
+        if not w or not finite(w.afterY) or b.mainY~=w.beforeY then
+            return false,"LAG_WITNESS_BASELINE_MISMATCH"
+        end
+        if w.afterY~=w.beforeY then
+            local delta=w.afterY-w.beforeY
+            if w.x~=s.x or w.z~=s.z or math.abs(delta)<0.003 or math.abs(delta)>0.012
+                or (s.stage=="RECOVERY_DOWN" and delta>=0)
+                or (s.stage=="RECOVERY_UP" and delta<=0) then
+                return false,"LAG_UNEXPECTED_WITNESS_CHANGE"
+            end
+            changed=changed+1
+        end
+        s.points[i]={x=b.x,z=b.z,beforeY=w.beforeY,expectedY=w.afterY,rayBefore=b.rayY}
+    end
+    if changed~=1 then return false,"LAG_EXPECTS_ONE_CHANGED_VERTEX" end
+    lag=s
+    lagLog(string.format("START stage=%s x=%.12f z=%.12f maxMs=%d maxSamples=%d toleranceM=%.6f clock=MISSION_UPDATE noSaveRequired=true",
+        s.stage,s.x,s.z,LAG_LIMIT_MS,LAG_MAX_SAMPLES,LAG_TOL))
+    return lagSample(s,immediate,0)
+end
+function Probe.updateLag()
+    local s=lag
+    if not s or s.state~="OBSERVING" then return end
+    local m=g_currentMission
+    local cfg=RealismExtensionsConfig and RealismExtensionsConfig.modules
+    if g_server==nil or m~=s.mission or m.missionInfo~=s.info
+        or m.terrainRootNode~=s.terrain or s.info.isValid~=true
+        or s.info.savegameDirectory~=s.directory or (s.info.mapId or s.info.mapTitle)~=s.map
+        or RealismExtensionsTerrainRuntime~=s.rt or s.rt.geometryJournal~=s.journal
+        or s.journal.terrain~=s.terrain or s.journal.unitM~=s.unit
+        or not cfg or cfg.TerrainControlledWriteTrial~=true
+        or cfg.TerrainPermanentActuator~="SHADOW" then
+        return finishLag(s,"INVALIDATED","CONTEXT_CHANGED")
+    end
+    local now=m.time
+    if not finite(now) or now<s.lastClock then return finishLag(s,"INVALIDATED","CLOCK_REWIND") end
+    if now==s.lastClock then return end
+    s.lastClock=now
+    local elapsed=now-s.started
+    if elapsed>LAG_LIMIT_MS then return finishLag(s,"TIMEOUT","DEADLINE_BEFORE_NEXT_SAMPLE") end
+    -- Never catch up by running several scans in a single frame.
+    local due=s.early<8 or elapsed>=LAG_SCHEDULE[s.schedule]
+        or (s.streak>0 and elapsed-s.lastSampleMs>=50)
+    if not due then return end
+    s.early=s.early+1
+    while s.schedule<#LAG_SCHEDULE and elapsed>=LAG_SCHEDULE[s.schedule] do
+        s.schedule=s.schedule+1
+    end
+    s.lastSampleMs=elapsed
+    local ran,r=pcall(Probe.scanMainRay,m,s.x,s.z,s.unit)
+    return lagSample(s,ran and r or nil,elapsed)
 end
 
 return Probe

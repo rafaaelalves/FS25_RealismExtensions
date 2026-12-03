@@ -79,4 +79,26 @@ preflightFails=false;physicalFails=true
 assert(not T.persistenceSequence("UP",nil,"COPY"));order("verify,mark,probe,status,beforeAbsolute,inspect,reloadedDown,RECOVERY_UP")
 cal.used=false;physicalFails=false;snapFails=true
 assert(not T.persistenceSequence("UP",nil,"COPY"));order("verify,mark,probe,status,beforeAbsolute,inspect,reloadedDown,RECOVERY_UP,afterUp,afterStageUp")
+-- New lag-only command requires a valid baseline before physical
+-- attempt and consumes the receipt without granting save permission.
+cal.used=false;state="NO_PREVIOUS_STATE";present=false;snapFails=false;rayFails=false
+local ray=RealismExtensionsTerrainWheelCollisionProbe
+ray.consoleMainRay=function(label)add(label);return true,"OK",{label=label} end
+ray.canStartLag=function()return false end
+assert(not T.persistenceSequence("DOWN",0.0038910505836576,"COPY",true))
+order("mark,probe,status,beforeAbsolute,inspect,beforeDown")
+ray.canStartLag=function()return true end
+local originalRoundTrip=cal.runRoundTrip
+cal.runRoundTrip=function(...)
+    local ok,why=originalRoundTrip(...)
+    cal.pendingWitness={stage="RECOVERY_DOWN"}
+    return ok,why
+end
+ray.startLag=function(w,b,i)
+    assert(w.stage=="RECOVERY_DOWN" and b.label=="beforeDown" and i.label=="afterDown")
+    add("lag");return true
+end
+assert(T.persistenceSequence("DOWN",0.0038910505836576,"COPY",true))
+order("mark,probe,status,beforeAbsolute,inspect,beforeDown,RECOVERY_DOWN,afterDown,lag,afterStageDown")
+assert(cal.pendingWitness==nil and cal.used)
 print("terrain_persistence_sequence_harness: OK")

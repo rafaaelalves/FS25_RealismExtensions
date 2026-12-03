@@ -195,4 +195,64 @@ assert(rayOk and rayLog:find("valid=9/9",1,true)
     and rayLog:find("NOT_WHEEL_OR_FINE_PROOF",1,true))
 assert(P.scanMainRay(mission,100,100,0)==nil)
 assert(P.scanMainRay({},100,100,1)==nil)
+-- Temporal read-only monitor: same-frame agreement is not sufficient.
+mission.missionInfo={isValid=true,mapId="map",savegameDirectory="/copy"}
+RealismExtensionsConfig={modules={TerrainControlledWriteTrial=true,TerrainPermanentActuator="SHADOW"}}
+local original=152.5525360107421875
+local function setupLag(up,immediateMatch)
+    P.resetLag()
+    mission.time=10000
+    mainY=up and original-q or original
+    rayY=mainY;rayMode="OK"
+    local before=assert(P.scanMainRay(mission,100,100,1))
+    local w={x=100,z=100,unitM=1,stage=up and "RECOVERY_UP" or "RECOVERY_DOWN",points={}}
+    local expected=up and original or original-q
+    for _,v in ipairs(before.points) do
+        w.points[#w.points+1]={x=v.x,z=v.z,beforeY=v.mainY,
+            afterY=v.x==100 and v.z==100 and expected or v.mainY}
+    end
+    mainY=expected
+    if immediateMatch then rayY=mainY end
+    local instant=assert(P.scanMainRay(mission,100,100,1))
+    assert(P.startLag(w,before,instant))
+    return w,before,instant
+end
+local function tick(elapsed)
+    mission.time=10000+elapsed;P.updateLag()
+end
+local w,b,i=setupLag(false,false)
+assert(P.lagStatus().lastMismatchMs==0)
+local beforeCalls=rayCalls
+tick(0);assert(rayCalls==beforeCalls)
+tick(16);tick(32)
+rayY=mainY
+tick(48);tick(64);tick(80);tick(96);tick(112);tick(128)
+assert(P.lagStatus().state=="OBSERVING")
+tick(148);tick(180)
+local s=P.lagStatus()
+assert(s.state=="RAY_CONVERGED" and s.lastMismatchMs==32
+    and s.firstAgreeMs==48 and s.confirmedMs==180 and not s.authorizesTerrainWrite)
+beforeCalls=rayCalls;tick(1000);assert(rayCalls==beforeCalls)
+setupLag(true,true)
+tick(16);tick(32);assert(P.lagStatus().state=="OBSERVING")
+tick(100);assert(P.lagStatus().state=="RAY_CONVERGED")
+-- Interrupted agreement must restart the stability window.
+setupLag(false,false);rayY=mainY;tick(16)
+rayMode="MISS";tick(32)
+assert(P.lagStatus().firstAgreeMs==nil)
+rayMode="OK";tick(48);tick(98);tick(148)
+assert(P.lagStatus().state=="RAY_CONVERGED" and P.lagStatus().firstAgreeMs==48)
+setupLag(false,false);mainY=mainY-q;tick(16)
+assert(P.lagStatus().reason=="MAIN_CHANGED")
+setupLag(false,false);tick(16);tick(15)
+assert(P.lagStatus().reason=="CLOCK_REWIND")
+setupLag(false,false);mission.missionInfo.savegameDirectory="/other";tick(16)
+assert(P.lagStatus().reason=="CONTEXT_CHANGED")
+mission.missionInfo.savegameDirectory="/copy"
+setupLag(false,false);tick(60001)
+assert(P.lagStatus().state=="TIMEOUT")
+setupLag(false,false)
+for _,ms in ipairs({16,32,48,64,80,96,112,128,250,500,1000,2000,4000,8000,15000,30000,45000,60000}) do tick(ms) end
+assert(P.lagStatus().state=="TIMEOUT" and P.lagStatus().samples<=32)
+P.resetLag();assert(P.lagStatus().state=="IDLE")
 print("terrain_wheel_collision_probe_harness: OK")
