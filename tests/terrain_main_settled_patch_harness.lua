@@ -72,4 +72,7 @@ assert(not a:update(16) and calls()==1 and a:status().reason=="PRIVATE_LEDGER_CH
 o,live,sync,calls=fixture();a=assert(A.new(o))
 assert(a:update(0));a.j.observations["0:0"].owned=false
 assert(not a:update(16) and calls()==1)
+o,live,sync,calls=fixture();a=assert(A.new(o))
+assert(a:update(0));a:abort("SAVE_ATTEMPT")
+assert(not a:update(500) and calls()==1 and a.j.quarantined)
 print("terrain_main_settled_patch_harness: OK")

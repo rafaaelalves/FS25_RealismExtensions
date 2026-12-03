@@ -5,3 +5,7 @@ CI #1915 PASS for auto-target fine observer; live evidence #1913 MAIN converged 
 ## Private patch adapter
 
 V2 sequence permits measuredReverse only for distinct DOWN vertices followed by exact reverse UP. The verified measured lowering may refine its linked UP reference within 1um of nominal, never beyond q+1nm; final UP must equal original. V1 patch adapter uses actual candidate and paid ledger, freezes all 25 MAIN vertices, checks full fresh live halo and shape, verifies private fences and zero paid depth, quarantines on failure. Real measured 3.8909912109375mm vs nominal 3.8910505836576mm exercised in harness. Still caller must implement session, queue and wheel exclusion; no gameplay, console or save hook. No new game test now.
+
+## Explicit session adapter
+
+First UP in #1919 failed because the terminal continuation option requires a pre-existing partial recovery fence and anchor. Ordinary one-step U is correct for a new private owned depression with exact measured debt; preserve exact original postcondition and full paid/fence closure. Cal V6 adds experimental `settledPatch <q> COPY`, self-contained setup, update-driven four steps, frozen live context, queue counters and clear contacts; no runtime automation unless expressly armed. A save callback aborts rather than continuing across staging; GIANTS may still save, so disposable copy only. The normal gameplay path remains SHADOW. Do not request live test until CI is green and remaining integration review complete. This proves MAIN ray settlement in the mock, not real wheel or fine deformation.

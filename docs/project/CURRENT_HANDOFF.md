@@ -1,5 +1,9 @@
 # Current development handoff — experimental terrain, 2026-11-13
 
+## 03-Dec-2026 — explicit settledPatch session adapter
+
+CI #1921 PASS, preserve private ledger boundary checks and first-UP fix from 007b8ef. Cal V6 session adapter settledPatch q COPY automatically marks/probes/snaps and arms once; Core update advances four distinct native steps only after settled ray. Frozen 5x5 live halo, same mission/map/directory/server/SHADOW, setter/ray identity, queue/direct counters and pointer integrity, clear loaded contacts each update; live runtime quarantine held throughout. Cal.used consumed before first tick, no witness/save authority. Cancel, save callback or unload aborts; ordinary GIANTS save not blocked, copied save only. After ambiguous/failed write quarantine live journal; no retry. Log progress and RESULT, optional status. Harness actual private candidates + mocked ray timing, completion, interruption, queue/contact tests. CI pending; no live test requested. fineAuto remains separate. RC unchanged.
+
 ## 03-Dec-2026 — fix settled adapter first-UP contract and guard private ledger between updates
 
 CI #1919 failed terrain_main_settled_patch_harness line47 (first UP after both DOWN settled). Root cause: adapter selected terminalOriginalY, reserved by U V2 for a previously partially recovered vertex with accounted partial fence and recovery anchor, not a first single-quantum UP. Use normal U path; still require receipt.afterY==original, completed=true, no owner, paid zero, accounted complete fence. Do not loosen U or synthesize partial fence. V2 adapter also checks idle private journal/paid/fence/anchor identities and fields on each update boundary (separate from candidate's temporary-token guard); changed ledger blocks/quarantines before next call. Added regression tests for paid/owner mutation, reason on first UP. No runtime/console connection or live test yet. CI pending. RC unchanged.

@@ -7,7 +7,7 @@ RealismExtensionsTerrainAbsoluteSetterCalibration =
 local Cal=RealismExtensionsTerrainAbsoluteSetterCalibration
 Cal.REQUEST_M=0.0015
 Cal.used=Cal.used==true
-Cal.VERSION=5
+Cal.VERSION=6
 Cal.pendingWitness=nil
 Cal.persistRequested=false
 Cal.witnessSaveAttempted=false
@@ -711,6 +711,125 @@ function Cal.runPatchRoundTrip(quantumInput,confirmation)
         tostring(ran and out and out.reason or runWhy or out)))
     return matched,matched and "PATCH_MAIN_ROUNDTRIP_IMMEDIATE_ONLY"
         or "PATCH_ROUNDTRIP_NOT_VERIFIED"
+end
+
+-- Explicit asynchronous private two-vertex trial. No automatic start,
+-- persistence witness, gameplay writer or agricultural authority.
+local settledTrial
+local function settledFinish(s,reason)
+    if s.finished then return end
+    if reason and s.adapter.state~="BLOCKED" then s.adapter:abort(reason) end
+    s.finished=true
+    local out=s.adapter:status()
+    local matched=not reason and out.state=="COMPLETE" and out.nativeCalls==4 and out.settled==4
+    if not matched and out.nativeCalls>0 then
+        s.ctx.journal:quarantine("DISPOSABLE_SETTLED_PATCH_UNVERIFIED")
+    end
+    report(string.format("SETTLED PATCH RESULT matched=%s state=%s calls=%d verified=%d settled=%d reason=%s PRIVATE MAIN_RAY_ONLY NO_WITNESS QUIT_COPY_WITHOUT_SAVE",
+        tostring(matched),out.state,out.nativeCalls,out.verified,out.settled,tostring(reason or out.reason)))
+end
+function Cal.abortSettledPatch(reason)
+    local s=settledTrial
+    if s and not s.finished then settledFinish(s,reason or "CANCELLED") end
+end
+function Cal.resetSettledPatch()
+    Cal.abortSettledPatch("MISSION_UNLOAD")
+    settledTrial=nil
+end
+function Cal.startSettledPatch(quantumInput,confirmation)
+    if confirmation~="COPY" then return false,report("SETTLED PATCH COPY_REQUIRED") end
+    local q=tonumber(quantumInput)
+    if not finite(q) or q<0.003 or q>0.012 then return false,report("SETTLED PATCH INVALID_QUANTUM") end
+    if settledTrial and not settledTrial.finished then return false,report("SETTLED PATCH ALREADY_ACTIVE") end
+    local ctx,why=absoluteContext(q)
+    if not ctx then return false,report("SETTLED PATCH REFUSED "..tostring(why)) end
+    local A=RealismExtensionsTerrainMainSettledPatch
+    local ray=RealismExtensionsTerrainWheelCollisionProbe
+    local qp=RealismExtensionsTerrainNativeQueueProbe
+    local sp=RealismExtensionsTerrainNativeSpatialProbe
+    local mission=g_currentMission
+    local info=mission.missionInfo
+    local j,rt,w=ctx.journal,ctx.rt,ctx.writer
+    local contacts=RealismExtensionsLoadedContactRegistry
+    if not A or not ray or type(ray.scanMainRay)~="function"
+        or not info or info.isValid~=true or type(info.savegameDirectory)~="string"
+        or info.savegameDirectory=="" or not (info.mapId or info.mapTitle)
+        or not finite(mission.time) or mission.terrainRootNode~=j.terrain
+        or not qp.stats or not sp.stats or not finite(qp.stats.submissions)
+        or not finite(sp.stats.directSubmissions) or not finite(sp.stats.queueSubmissions)
+        or rt.absoluteHeightBudget~=nil then return false,report("SETTLED PATCH CONTEXT_UNAVAILABLE") end
+    local u=ctx.unitM
+    local directory,map=info.savegameDirectory,info.mapId or info.mapTitle
+    local qo,so,qs,ss=qp.owner,sp.owner,qp.stats,sp.stats
+    local qc,dc,sc=qs.submissions,ss.directSubmissions,ss.queueSubmissions
+    local terrain=j.terrain
+    local setter,scan=setTerrainHeightAtWorldPos,ray.scanMainRay
+    local started,last=mission.time,mission.time
+    local active=false
+    local function guard()
+        local cfg=RealismExtensionsConfig and RealismExtensionsConfig.modules
+        local tr=RealismExtensionsTerrainControlledWriteTrial
+        if g_currentMission~=mission or mission.missionInfo~=info
+            or info.isValid~=true or info.savegameDirectory~=directory
+            or (info.mapId or info.mapTitle)~=map or mission.terrainRootNode~=terrain
+            or not finite(mission.time) or mission.time<last or mission.time-started>245000
+            or RealismExtensionsTerrainRuntime~=rt or rt.geometryJournal~=j or rt.writer~=w
+            or j.terrain~=terrain or j.unitM~=u or j.quarantined
+            or j.pendingCount~=0 or j.reservedObservationSlots~=0 or rt.absoluteHeightBudget~=nil
+            or (rt.nativeDamageQuarantined==true)~=active
+            or w.nativeCausalPending or w:getQueueSize()~=0
+            or not cfg or cfg.TerrainPermanentActuator~="SHADOW" or cfg.TerrainControlledWriteTrial~=true
+            or not tr or not tr.isSinglePlayer() or tr.armed or tr.pending or tr.reserved~=nil
+            or RealismExtensionsTerrainNativeQueueProbe~=qp or RealismExtensionsTerrainNativeSpatialProbe~=sp
+            or qp.owner~=qo or sp.owner~=so or not qp.pollIntegrity() or not sp.checkIntegrity()
+            or qp.stats~=qs or sp.stats~=ss or qs.submissions~=qc
+            or ss.directSubmissions~=dc or ss.queueSubmissions~=sc
+            or RealismExtensionsLoadedContactRegistry~=contacts
+            or setTerrainHeightAtWorldPos~=setter
+            or RealismExtensionsTerrainWheelCollisionProbe~=ray or ray.scanMainRay~=scan then return false end
+        last=mission.time
+        return contacts.overlapsCircle(ctx.x,ctx.z,3.5*u,mission.time)==false
+    end
+    local safe,clear=pcall(guard)
+    if not safe or clear~=true then return false,report("SETTLED PATCH EXCLUSIVITY_REQUIRED") end
+    local ok,adapter,err=pcall(A.new,{liveJournal=j,ix=math.floor(ctx.x/u+0.5),
+        iz=math.floor(ctx.z/u+0.5),quantumM=q,explicitResearchPermission=true,
+        disposableSaveConfirmed=true,verifyExclusive=guard,
+        scanRay=function(x,z,unit)return scan(mission,x,z,unit) end,
+        writeHeight=function(x,z,target)
+            if not guard() then return false end
+            return setter(terrain,x,0,z,target)
+        end})
+    if not ok or not adapter then return false,report("SETTLED PATCH REFUSED "..tostring(ok and err or adapter)) end
+    Cal.used=true
+    Cal.pendingWitness=nil;Cal.persistRequested=false
+    Cal.witnessSaveAttempted=false;Cal.witnessOriginMission=nil
+    Cal.witnessOriginInfo=nil;Cal.witnessOriginDirectory=nil
+    rt.nativeDamageQuarantined=true;active=true
+    settledTrial={adapter=adapter,ctx=ctx,mission=mission,lastState="READY",
+        lastVerified=0,lastSettled=0}
+    return true,report(string.format("SETTLED PATCH ARMED x=%.6f z=%.6f q=%.12f; four bounded steps in mission updates; do not move vehicles or save; wait for RESULT",
+        ctx.x,ctx.z,q))
+end
+function Cal.updateSettledPatch()
+    local s=settledTrial
+    if not s or s.finished then return end
+    local ok,advanced,why=pcall(s.adapter.update,s.adapter,s.mission.time)
+    if not ok or not advanced then settledFinish(s,ok and why or advanced);return end
+    local out=s.adapter:status()
+    if out.verified~=s.lastVerified or out.settled~=s.lastSettled or out.state~=s.lastState then
+        report(string.format("SETTLED PATCH PROGRESS state=%s calls=%d verified=%d settled=%d",
+            out.state,out.nativeCalls,out.verified,out.settled))
+        s.lastState=out.state;s.lastVerified=out.verified;s.lastSettled=out.settled
+    end
+    if out.state=="COMPLETE" then settledFinish(s) end
+end
+function Cal.settledPatchStatus()
+    local s=settledTrial
+    if not s then return false,report("SETTLED PATCH IDLE") end
+    local out=s.adapter:status()
+    return true,report(string.format("SETTLED PATCH STATUS state=%s calls=%d verified=%d settled=%d reason=%s NO_SAVE",
+        out.state,out.nativeCalls,out.verified,out.settled,tostring(out.reason)))
 end
 
 -- Multi-phase disposable agricultural experiment. One synthetic depression

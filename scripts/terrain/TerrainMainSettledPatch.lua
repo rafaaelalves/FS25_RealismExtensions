@@ -156,6 +156,13 @@ function A.new(o)
     end
     return self
 end
+function A:abort(reason)
+    if self.state=="COMPLETE" or self.state=="BLOCKED" then return false,self.state end
+    self.state="BLOCKED";self.reason=reason
+    self.sequence:stop(reason)
+    self.b.quarantined=true;self.j:quarantine(reason)
+    return false,reason
+end
 function A:update(now)
     if self.state=="COMPLETE" or self.state=="BLOCKED" then return false,self.state end
     local function advance()

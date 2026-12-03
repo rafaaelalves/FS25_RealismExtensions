@@ -481,6 +481,22 @@ function Trial:consoleCommand(action,confirmation,extraConfirmation)
             result.maxAddedGradient,result.candidateVertices,result.wholeSteps,
             result.rawDepthSumM,result.plannedDepthSumM,
             result.quantizationWithheldM,result.slopeWithheldM,result.sweeps))
+    elseif action=="settledpatchstatus" then
+        local cal=RealismExtensionsTerrainAbsoluteSetterCalibration
+        if not cal or not cal.settledPatchStatus then return speak("SETTLED_PATCH_UNAVAILABLE") end
+        local _,msg=cal.settledPatchStatus()
+        return speak(msg)
+    elseif action=="settledpatch" then
+        local cal=RealismExtensionsTerrainAbsoluteSetterCalibration
+        local gp=RealismExtensionsTerrainGeometryProbe
+        if not cal or not cal.startSettledPatch or not gp or extraConfirmation~="COPY"
+            or not Trial.isSinglePlayer() or cal.used then return speak("SETTLED_PATCH_COPY_AND_IDLE_REQUIRED") end
+        Trial:consoleCommand("probe")
+        gp.position=nil;gp.previous=nil
+        gp:consoleMark()
+        if not gp.position or not gp.capture("beforeAbsolute") then return speak("SETTLED_PATCH_MARK_FAILED") end
+        local ran,ok,msg=pcall(cal.startSettledPatch,confirmation,extraConfirmation)
+        return speak(ran and msg or ("SETTLED_PATCH_EXCEPTION "..tostring(ok)))
     elseif action=="patchroundtrip" then
         local c=RealismExtensionsTerrainAbsoluteSetterCalibration
         if not c or type(c.runPatchRoundTrip)~="function" then
@@ -558,6 +574,8 @@ function Trial:consoleCommand(action,confirmation,extraConfirmation)
         return speak("MAIN absolute witness reload comparison: "
             ..tostring(status).." (read-only)")
     elseif action=="cancel" or action=="observe" then
+        local cal=RealismExtensionsTerrainAbsoluteSetterCalibration
+        if cal and cal.abortSettledPatch then cal.abortSettledPatch("USER_CANCELLED") end
         if Trial.pending then
             return speak("A native RE job is already in flight; cannot undo it. Further RE writes remain disarmed.")
         end
@@ -605,7 +623,7 @@ function Trial:consoleCommand(action,confirmation,extraConfirmation)
             "ONE-SHOT ARMED ONLY near x=%.3f z=%.3f (wheel center within %.2fm). One <=3mm, <=0.60m-radius LOWER, then auto-disarm. COPIED SAVE ONLY.",
             mark.x,mark.z,Trial.MAX_MARK_OFFSET_M))
     end
-    return speak("Usage: reTerrainTrial [status|saveState|persistDown <q_m> COPY|persistUp COPY|persistCheck|collisionMain [label]|collisionLag <q_m> COPY|collisionLagStatus|fineAuto|fineBegin|fineEnd|probe|arm|calibrate|absoluteCheck|absoluteStep <quantum_m> COPY|absoluteRoundTrip <quantum_m> COPY|absoluteStageDown <quantum_m> COPY|absoluteStageUp <quantum_m> COPY|projection|patchPlan <candidate_q_m> <max_added_gradient>|patchReconcile <candidate_q_m> <max_added_gradient>|workedCredit <candidate_q_m>|workedPlan <candidate_q_m> <max_gradient>|workedStart <quantum_m> COPY|workedStartFull <quantum_m> COPY|workedStatus|workedApply COPY|patchRoundTrip <candidate_q_m> COPY|absolutePersist COPY|absoluteVerify|contact|lattice [heightScale]|cancel]")
+    return speak("Usage: reTerrainTrial [status|saveState|persistDown <q_m> COPY|persistUp COPY|persistCheck|collisionMain [label]|collisionLag <q_m> COPY|collisionLagStatus|fineAuto|fineBegin|fineEnd|probe|arm|calibrate|absoluteCheck|absoluteStep <quantum_m> COPY|absoluteRoundTrip <quantum_m> COPY|absoluteStageDown <quantum_m> COPY|absoluteStageUp <quantum_m> COPY|projection|patchPlan <candidate_q_m> <max_added_gradient>|patchReconcile <candidate_q_m> <max_added_gradient>|workedCredit <candidate_q_m>|workedPlan <candidate_q_m> <max_gradient>|workedStart <quantum_m> COPY|workedStartFull <quantum_m> COPY|workedStatus|workedApply COPY|patchRoundTrip <candidate_q_m> COPY|settledPatch <candidate_q_m> COPY|settledPatchStatus|absolutePersist COPY|absoluteVerify|contact|lattice [heightScale]|cancel]")
 end
 
 function Trial.installCommands()
@@ -615,7 +633,7 @@ function Trial.installCommands()
     end
     addConsoleCommand("reTerrainTrial",
         "Protected RE terrain A/B test: observe, additive or isolated absolute diagnostic",
-        "consoleCommand",Trial,"[status|saveState|persistDown <q_m> COPY|persistUp COPY|persistCheck|collisionMain [label]|collisionLag <q_m> COPY|collisionLagStatus|fineAuto|fineBegin|fineEnd|probe|arm|calibrate|absoluteCheck|absoluteStep <quantum_m> COPY|absoluteRoundTrip <quantum_m> COPY|absoluteStageDown <quantum_m> COPY|absoluteStageUp <quantum_m> COPY|projection|patchPlan <candidate_q_m> <max_added_gradient>|patchReconcile <candidate_q_m> <max_added_gradient>|workedCredit <candidate_q_m>|workedPlan <candidate_q_m> <max_gradient>|workedStart <quantum_m> COPY|workedStartFull <quantum_m> COPY|workedStatus|workedApply COPY|patchRoundTrip <candidate_q_m> COPY|absolutePersist COPY|absoluteVerify|contact|lattice [heightScale]|cancel]")
+        "consoleCommand",Trial,"[status|saveState|persistDown <q_m> COPY|persistUp COPY|persistCheck|collisionMain [label]|collisionLag <q_m> COPY|collisionLagStatus|fineAuto|fineBegin|fineEnd|probe|arm|calibrate|absoluteCheck|absoluteStep <quantum_m> COPY|absoluteRoundTrip <quantum_m> COPY|absoluteStageDown <quantum_m> COPY|absoluteStageUp <quantum_m> COPY|projection|patchPlan <candidate_q_m> <max_added_gradient>|patchReconcile <candidate_q_m> <max_added_gradient>|workedCredit <candidate_q_m>|workedPlan <candidate_q_m> <max_gradient>|workedStart <quantum_m> COPY|workedStartFull <quantum_m> COPY|workedStatus|workedApply COPY|patchRoundTrip <candidate_q_m> COPY|settledPatch <candidate_q_m> COPY|settledPatchStatus|absolutePersist COPY|absoluteVerify|contact|lattice [heightScale]|cancel]")
     Trial.commandsInstalled=true
     return true
 end

@@ -341,6 +341,65 @@ setTerrainHeightAtWorldPos=function(_,x,_,z,target)
 end
 assert(not C.runPatchRoundTrip(pq,"COPY") and calls==1)
 assert(rt.geometryJournal.quarantined and rt.nativeDamageQuarantined)
+-- Asynchronous adapter uses the same real candidate chain. A save,
+-- changed queue or new contact cannot authorize a second write.
+dofile("scripts/terrain/TerrainMainSettledSequence.lua")
+dofile("scripts/terrain/TerrainMainSettledPatch.lua")
+local rayHeights={}
+local function setupSettled()
+    C.resetSettledPatch()
+    resetPatch()
+    g_currentMission.time=10000;g_currentMission.terrainRootNode=999
+    RealismExtensionsTerrainNativeQueueProbe.stats={submissions=0}
+    RealismExtensionsTerrainNativeSpatialProbe.stats={directSubmissions=0,queueSubmissions=0}
+    RealismExtensionsLoadedContactRegistry.overlapsCircle=function()return blocked end
+    rayHeights={}
+    RealismExtensionsTerrainWheelCollisionProbe={scanMainRay=function(m,x,z,u)
+        assert(m==g_currentMission and u==1)
+        local r={x=x,z=z,unitM=u,valid=9,state="OBSERVED",points={}}
+        for dx=-1,1 do for dz=-1,1 do
+            local a,b=x+dx,z+dz
+            r.points[#r.points+1]={x=a,z=b,mainY=h[key(a,b)] or 140,
+                rayY=rayHeights[key(a,b)] or 140,spanM=0}
+        end end
+        return r
+    end}
+end
+local function settledTick(ms)
+    g_currentMission.time=10000+ms;C.updateSettledPatch()
+end
+setupSettled()
+assert(not C.startSettledPatch(pq,"NO") and calls==0)
+assert(C.startSettledPatch(pq,"COPY") and calls==0 and C.used and rt.nativeDamageQuarantined)
+assert(not C.armPersistence("COPY"))
+settledTick(0);assert(calls==1)
+settledTick(16);assert(calls==1)
+for step=1,4 do
+    for id,y in pairs(h) do rayHeights[id]=y end
+    local start=(step-1)*150
+    for _,dt in ipairs({32,82,132,140}) do settledTick(start+dt) end
+    assert(calls==step)
+    if step<4 then settledTick(start+150);assert(calls==step+1) end
+end
+local _,status=C.settledPatchStatus()
+assert(status:find("state=COMPLETE",1,true) and calls==4)
+assert(h["10:20"]==140 and h["11:20"]==140 and C.pendingWitness==nil)
+assert(not C.startSettledPatch(pq,"COPY") and calls==4)
+for _,mode in ipairs({"queue","contact","save","cancel"}) do
+    setupSettled()
+    assert(C.startSettledPatch(pq,"COPY"))
+    settledTick(0);assert(calls==1)
+    if mode=="queue" then RealismExtensionsTerrainNativeQueueProbe.stats.submissions=1
+    elseif mode=="contact" then blocked=true
+    else C.abortSettledPatch(mode) end
+    settledTick(32);settledTick(500)
+    local _,st=C.settledPatchStatus()
+    assert(st:find("state=BLOCKED",1,true) and calls==1 and rt.geometryJournal.quarantined)
+end
+C.resetSettledPatch()
+RealismExtensionsTerrainWheelCollisionProbe=nil
+RealismExtensionsLoadedContactRegistry.overlapsCircle=oldContact
+g_currentMission.time=10000
 -- Integrated private observer, real pass tracker, two DOWN and one UP.
 dofile("scripts/terrain/TerrainWorkedPatchShadow.lua")
 dofile("scripts/terrain/TerrainWorkedRecoveryPlanner.lua")
