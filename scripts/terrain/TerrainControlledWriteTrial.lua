@@ -141,12 +141,114 @@ function Trial.isSinglePlayer()
     return true
 end
 
+-- Explicit per-session orchestration; no auto-save, no startup writer,
+-- no bypass of any existing absolute setter or witness guard. Use typed
+-- return values, never parse printed console text to decide success.
+function Trial.persistenceSequence(stage,quantum,confirmation)
+    local function stop(reason)
+        return false,speak("PERSIST SEQUENCE STOP stage="..tostring(stage)
+            .." reason="..tostring(reason).."; NO SAVE OR AUTOMATIC RETRY")
+    end
+    if stage~="DOWN" and stage~="UP" and stage~="CHECK" then
+        return stop("INVALID_STAGE")
+    end
+    if stage~="CHECK" and confirmation~="COPY" then return stop("COPY_REQUIRED") end
+    local cfg=RealismExtensionsConfig and RealismExtensionsConfig.modules
+    local cal=RealismExtensionsTerrainAbsoluteSetterCalibration
+    local gp=RealismExtensionsTerrainGeometryProbe
+    local W=RealismExtensionsTerrainAbsolutePersistenceWitness
+    local P=RealismExtensionsTerrainPersistence
+    local ray=RealismExtensionsTerrainWheelCollisionProbe
+    local rt=RealismExtensionsTerrainRuntime
+    local mission=g_currentMission
+    local info=mission and mission.missionInfo
+    local j=rt and rt.geometryJournal
+    if not Trial.enabled() or not Trial.isSinglePlayer()
+        or not cfg or cfg.TerrainPermanentActuator~="SHADOW"
+        or not cal or not gp or not W or not P or not j
+        or not info or info.isValid~=true or type(fileExists)~="function" then
+        return stop("RESEARCH_CONTEXT_UNAVAILABLE")
+    end
+    if stage~="CHECK" and (cal.used or Trial.armed or Trial.pending
+        or Trial.reserved~=nil or j.quarantined or rt.nativeDamageQuarantined) then
+        return stop("SESSION_NOT_IDLE_OR_ALREADY_USED")
+    end
+    local disk=P.assessSaveState(info)
+    speak("PERSIST SEQUENCE disk="..disk.state.." reason="..tostring(disk.reason))
+    if disk.state=="CONFLICT" then return stop(disk.reason) end
+    local q,x,z
+    if stage=="DOWN" then
+        q=tonumber(quantum)
+        if not finite(q) or q<0.003 or q>0.012 then return stop("INVALID_QUANTUM") end
+        local path=W.path(info)
+        if not path or fileExists(path) then return stop("FRESH_COPY_WITHOUT_WITNESS_REQUIRED") end
+    else
+        if disk.state~="PAIRED" then return stop("PAIRED_SAVE_REQUIRED") end
+        local ok,why,evidence=cal.verifyReload()
+        if not ok then return stop(why) end
+        local expected=stage=="UP" and "RECOVERY_DOWN" or "RECOVERY_UP"
+        if not evidence or evidence.stage~=expected or evidence.exactStage~=true
+            or evidence.witnessVersion~=W.VERSION or evidence.maxDriftM~=0
+            or evidence.matchedVertices~=9 or evidence.unitM~=j.unitM
+            or not finite(evidence.x) or not finite(evidence.z)
+            or not finite(evidence.requestedM) then return stop("WRONG_OR_INEXACT_WITNESS_STAGE") end
+        q,x,z=evidence.requestedM,evidence.x,evidence.z
+    end
+    -- Never reuse a previous mark after a failed player-position query.
+    gp.position=nil;gp.previous=nil
+    if x~=nil then gp:consoleMark(x,z) else gp:consoleMark() end
+    if not gp.position or (x~=nil and (gp.position.x~=x or gp.position.z~=z)) then
+        return stop("MARK_FAILED")
+    end
+    local function observe(label)
+        if not ray or type(ray.consoleMainRay)~="function" then
+            speak("PERSIST SEQUENCE RAY_OPTIONAL_UNAVAILABLE "..label)
+            return
+        end
+        local ran,ok,reason=pcall(ray.consoleMainRay,label)
+        if not ran or not ok then
+            speak("PERSIST SEQUENCE RAY_OPTIONAL_INCOMPLETE "..label.." "..tostring(ran and reason or ok))
+        end
+    end
+    if stage=="CHECK" then
+        observe("reloadedUp")
+        return true,speak("PERSIST SEQUENCE COMPLETE exact UP readback; no save required; QUIT WITHOUT SAVING. Ray evidence separate.")
+    end
+    Trial:consoleCommand("probe")
+    Trial:consoleCommand("status")
+    if not gp.capture("beforeAbsolute") then return stop("BASELINE_SNAPSHOT_FAILED") end
+    local ok,why=cal.inspect()
+    if not ok then return stop(why or "PREFLIGHT_FAILED") end
+    observe(stage=="DOWN" and "beforeDown" or "reloadedDown")
+    ok,why=cal.runRoundTrip(q,"COPY",stage=="DOWN" and "RECOVERY_DOWN" or "RECOVERY_UP")
+    if not ok then return stop(why or "PHYSICAL_STEP_FAILED") end
+    observe(stage=="DOWN" and "afterDown" or "afterUp")
+    local snap=gp.capture(stage=="DOWN" and "afterStageDown" or "afterStageUp")
+    if not snap then
+        -- A valid physical receipt can exist, but this sequence must
+        -- never arm persistence after a failed required diagnostic.
+        return stop("POST_SNAPSHOT_FAILED")
+    end
+    ok,why=cal.armPersistence("COPY")
+    if not ok then return stop(why or "WITNESS_ARM_FAILED") end
+    return true,speak("PERSIST SEQUENCE READY_TO_SAVE stage="..stage
+        .."; manually save ONCE, confirm PERSIST SEQUENCE SAVE_OK, quit and restart SAME copy. Next: reTerrainTrial "
+        ..(stage=="DOWN" and "persistUp COPY" or "persistCheck"))
+end
+
 function Trial:consoleCommand(action,confirmation,extraConfirmation)
     if not Trial.enabled() then
         return speak("Inactive in this build; no trial controls installed")
     end
     action=tostring(action or "status"):lower()
-    if action=="status" then
+    if action=="persistdown" or action=="persistup" or action=="persistcheck" then
+        local stage=action=="persistdown" and "DOWN" or action=="persistup" and "UP" or "CHECK"
+        local ran,ok,msg=pcall(Trial.persistenceSequence,stage,
+            stage=="DOWN" and confirmation or nil,
+            stage=="DOWN" and extraConfirmation or confirmation)
+        if not ran then return speak("PERSIST SEQUENCE STOP exception="..tostring(ok).."; NO SAVE OR AUTOMATIC RETRY") end
+        return msg
+    elseif action=="status" then
         local q=RealismExtensionsTerrainNativeQueueProbe
         local sp=RealismExtensionsTerrainNativeSpatialProbe
         return speak(string.format(
@@ -461,7 +563,7 @@ function Trial:consoleCommand(action,confirmation,extraConfirmation)
             "ONE-SHOT ARMED ONLY near x=%.3f z=%.3f (wheel center within %.2fm). One <=3mm, <=0.60m-radius LOWER, then auto-disarm. COPIED SAVE ONLY.",
             mark.x,mark.z,Trial.MAX_MARK_OFFSET_M))
     end
-    return speak("Usage: reTerrainTrial [status|saveState|collisionMain [label]|probe|arm|calibrate|absoluteCheck|absoluteStep <quantum_m> COPY|absoluteRoundTrip <quantum_m> COPY|absoluteStageDown <quantum_m> COPY|absoluteStageUp <quantum_m> COPY|projection|patchPlan <candidate_q_m> <max_added_gradient>|patchReconcile <candidate_q_m> <max_added_gradient>|workedCredit <candidate_q_m>|workedPlan <candidate_q_m> <max_gradient>|workedStart <quantum_m> COPY|workedStartFull <quantum_m> COPY|workedStatus|workedApply COPY|patchRoundTrip <candidate_q_m> COPY|absolutePersist COPY|absoluteVerify|contact|lattice [heightScale]|cancel]")
+    return speak("Usage: reTerrainTrial [status|saveState|persistDown <q_m> COPY|persistUp COPY|persistCheck|collisionMain [label]|probe|arm|calibrate|absoluteCheck|absoluteStep <quantum_m> COPY|absoluteRoundTrip <quantum_m> COPY|absoluteStageDown <quantum_m> COPY|absoluteStageUp <quantum_m> COPY|projection|patchPlan <candidate_q_m> <max_added_gradient>|patchReconcile <candidate_q_m> <max_added_gradient>|workedCredit <candidate_q_m>|workedPlan <candidate_q_m> <max_gradient>|workedStart <quantum_m> COPY|workedStartFull <quantum_m> COPY|workedStatus|workedApply COPY|patchRoundTrip <candidate_q_m> COPY|absolutePersist COPY|absoluteVerify|contact|lattice [heightScale]|cancel]")
 end
 
 function Trial.installCommands()
@@ -471,7 +573,7 @@ function Trial.installCommands()
     end
     addConsoleCommand("reTerrainTrial",
         "Protected RE terrain A/B test: observe, additive or isolated absolute diagnostic",
-        "consoleCommand",Trial,"[status|saveState|collisionMain [label]|probe|arm|calibrate|absoluteCheck|absoluteStep <quantum_m> COPY|absoluteRoundTrip <quantum_m> COPY|absoluteStageDown <quantum_m> COPY|absoluteStageUp <quantum_m> COPY|projection|patchPlan <candidate_q_m> <max_added_gradient>|patchReconcile <candidate_q_m> <max_added_gradient>|workedCredit <candidate_q_m>|workedPlan <candidate_q_m> <max_gradient>|workedStart <quantum_m> COPY|workedStartFull <quantum_m> COPY|workedStatus|workedApply COPY|patchRoundTrip <candidate_q_m> COPY|absolutePersist COPY|absoluteVerify|contact|lattice [heightScale]|cancel]")
+        "consoleCommand",Trial,"[status|saveState|persistDown <q_m> COPY|persistUp COPY|persistCheck|collisionMain [label]|probe|arm|calibrate|absoluteCheck|absoluteStep <quantum_m> COPY|absoluteRoundTrip <quantum_m> COPY|absoluteStageDown <quantum_m> COPY|absoluteStageUp <quantum_m> COPY|projection|patchPlan <candidate_q_m> <max_added_gradient>|patchReconcile <candidate_q_m> <max_added_gradient>|workedCredit <candidate_q_m>|workedPlan <candidate_q_m> <max_gradient>|workedStart <quantum_m> COPY|workedStartFull <quantum_m> COPY|workedStatus|workedApply COPY|patchRoundTrip <candidate_q_m> COPY|absolutePersist COPY|absoluteVerify|contact|lattice [heightScale]|cancel]")
     Trial.commandsInstalled=true
     return true
 end

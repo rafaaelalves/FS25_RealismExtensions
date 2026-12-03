@@ -306,6 +306,7 @@ function Witness.verifyReload(info,journal)
     return true,"MAIN_HEIGHT_MATCHES_SAVED_WITNESS",{
         matchedVertices=9,centerDeltaM=centerDelta,maxDriftM=maxDrift,
         stage=data.stage,exactStage=exactStage(data),witnessVersion=data.version,
+        x=data.x,z=data.z,unitM=data.unitM,requestedM=data.requestedM,
         -- We do not know from Lua whether this is a fresh game session;
         -- the user must actually reload the copied save before claiming it.
         provesNativeFinePersistence=false,provesCollision=false,

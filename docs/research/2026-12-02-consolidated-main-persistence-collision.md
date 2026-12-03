@@ -4,7 +4,11 @@ Use one disposable copy of the original save. Goal: demonstrate exact persisted 
 
 Prerequisites: green CI for this build, SHADOW research profile, no previous experimental witness in clone, fresh unowned patch, on foot and all wheels clear. Pause unrelated terrain activity. Use familiar Sao Carlos quantum 0.0038910505836576 only for the tested map. Do not use another map's q.
 
-## Session 1
+## Simplified sequence (preferred)
+
+New command wrappers execute the detailed procedure below internally. Start on a fresh disposable copy without a prior witness, on foot with wheels clear. Session 1: `reTerrainTrial persistDown 0.0038910505836576 COPY`. On READY_TO_SAVE, manually save once; require PERSIST SEQUENCE SAVE_OK (both RE pair and witness XML saved and re-read), quit completely. Session 2, same copy: `reTerrainTrial persistUp COPY`. Coordinates and q taken from exact verified DOWN witness, no need to mark manually. On READY_TO_SAVE, manually save once and require SAVE_OK, quit completely. Session 3, same copy: `reTerrainTrial persistCheck`. Require COMPLETE, quit without save. STOP or SAVE_INCOMPLETE: do not continue; send log. No automatic save, no auto retry, no missing witness reconstruction. Optional ray failure is reported and does not authorize a physical write. Preserve logs before next launch. Native persistence not established by SAVE_OK alone.
+
+## Session 1 (manual fallback)
 
 ```
 reTerrainTrial saveState

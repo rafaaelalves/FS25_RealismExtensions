@@ -1253,6 +1253,7 @@ function RealismExtensionsCore.saveToXMLFile(missionInfo)
         or RealismExtensionsCore.geometryJournalExpectedFromHistory==true
     local persistence=RealismExtensionsTerrainPersistence
     local rt=RealismExtensionsTerrainRuntime
+    local pairSaved=false
     if requiresGeometry then
         -- Never advance just the mechanical-history file if the MAIN
         -- journal is absent, pending or quarantined. GIANTS normal save
@@ -1260,6 +1261,7 @@ function RealismExtensionsCore.saveToXMLFile(missionInfo)
         local ok,detail,geoCount,unknown,id=persistence.savePair(
             missionInfo,rt.history,rt.geometryJournal)
         if ok then
+            pairSaved=true
             RealismExtensionsDiagnostics.info(string.format(
                 "TerrainSavePair | MATCHED id=%s history=%d geometry=%d unknown=%d",
                 tostring(id),detail or 0,geoCount or 0,unknown or 0))
@@ -1286,6 +1288,13 @@ function RealismExtensionsCore.saveToXMLFile(missionInfo)
         RealismExtensionsDiagnostics.info(
             "absolute height witness save "..(saved and "PASS" or
                 "REFUSED: "..tostring(reason)))
+        if pairSaved and saved then
+            RealismExtensionsDiagnostics.info("PERSIST SEQUENCE SAVE_OK; RE pair and witness verified on disk; native restart still required")
+        else
+            RealismExtensionsDiagnostics.warn("PERSIST SEQUENCE SAVE_INCOMPLETE pair="
+                ..tostring(pairSaved).." witness="..tostring(saved)
+                .."; do not proceed to UP; preserve log and copied save")
+        end
     end
 end
 
