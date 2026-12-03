@@ -5,7 +5,7 @@
 RealismExtensionsTerrainWheelCollisionProbe =
     RealismExtensionsTerrainWheelCollisionProbe or {}
 local Probe=RealismExtensionsTerrainWheelCollisionProbe
-Probe.VERSION=5
+Probe.VERSION=6
 
 local function finite(x)
     return type(x)=="number" and x==x
@@ -610,7 +610,7 @@ end
 
 -- Fine-scale observation, NOT a fine-cell API. Pitch is not a
 -- proven native grid origin or a claim of physical cell identity.
-local fine
+local fine,acquisition
 local PITCH,THRESHOLD=0.125,0.0005
 local function fineLog(s)
     local msg="RE FineRay | "..s.." READ_ONLY NO_FINE_CELL_AUTHORITY"
@@ -686,7 +686,31 @@ local function clearFine(s)
     return reg and type(reg.overlapsCircle)=="function"
         and reg.overlapsCircle(s.x,s.z,2.0,s.mission.time)==false
 end
-function Probe.resetFine() fine=nil end
+function Probe.resetFine() fine=nil;acquisition=nil end
+local function count(s,key)
+    s.counts[key]=(s.counts[key] or 0)+1
+end
+local function countText(s)
+    local keys={}
+    for k,v in pairs(s.counts) do keys[#keys+1]=k.."="..tostring(v) end
+    table.sort(keys)
+    return table.concat(keys,",")
+end
+local function nearest(old,d)
+    return old and math.min(old,d) or d
+end
+function Probe.armFineAuto(x,z)
+    if fine or acquisition then return false,"FINE_ALREADY_ACTIVE" end
+    local m,rt,j=fineContext()
+    if not m or not finite(x) or not finite(z) or Probe.lagStatus().state=="OBSERVING" then
+        return false,"FINE_CONTEXT_UNAVAILABLE"
+    end
+    acquisition={mission=m,rt=rt,journal=j,info=m.missionInfo,
+        directory=m.missionInfo.savegameDirectory,unit=j.unitM,
+        x=x,z=z,started=m.time,lastTime=m.time,attempts=0,
+        counts={},last=setmetatable({},{__mode="k"})}
+    return true,fineLog("AUTO_ARMED near mark (12m); drive slowly straight past the area; no manual tire alignment or end command")
+end
 function Probe.beginFine(x,z)
     if fine then return false,"FINE_ALREADY_ACTIVE" end
     local m,rt,j=fineContext()
@@ -697,6 +721,7 @@ function Probe.beginFine(x,z)
     local s={mission=m,rt=rt,journal=j,info=m.missionInfo,
         directory=m.missionInfo.savegameDirectory,unit=j.unitM,
         x=x,z=z,started=m.time,lastTime=m.time,contacts=0,
+        counts={},contextHits=0,
         lastByWheel=setmetatable({},{__mode="k"})}
     if not clearFine(s) then return false,"FINE_CLEAR_WHEELS_FIRST" end
     s.queue=queueEvidence()
@@ -706,24 +731,88 @@ function Probe.beginFine(x,z)
     return true,fineLog(string.format("BEGIN x=%.6f z=%.6f samples=81 pitchM=0.125 control=9 queueObserved=%s; drive wheel over mark then clear area",
         x,z,tostring(s.queue~=nil)))
 end
--- Called from the existing passive wheel sampling path, no new hook.
-function Probe.observeFineWheel(vehicle,wheel)
+-- Acquire from two distinct real RE wheel-context samples. Predict
+-- only where to measure BEFORE the wheel arrives; never manufacture
+-- evidence that it actually arrived. A turn or missed patch is not PASS.
+local function acquire(vehicle,wheel,x,z)
+    local a=acquisition
+    if not a then return end
+    if not fineGuard(a) then acquisition=nil;fineLog("AUTO_ABORT CONTEXT_OR_TIME_CHANGED");return end
+    if not finite(x) or not finite(z) or type(wheel)~="table"
+        or type(vehicle)~="table" or vehicle.isServer~=true
+        or vehicle.isAddedToPhysics~=true then return end
+    if (x-a.x)^2+(z-a.z)^2>144 then return end
+    local now=a.mission.time
+    local prior=a.last[wheel]
+    a.last[wheel]={x=x,z=z,time=now,vehicle=vehicle}
+    if not prior or prior.vehicle~=vehicle then return end
+    local dt=now-prior.time
+    local dx,dz=x-prior.x,z-prior.z
+    local distance=math.sqrt(dx*dx+dz*dz)
+    if dt<100 or dt>750 or distance<0.08 or distance>1.0
+        or distance/(dt/1000)>2 then return end
+    if a.attempts>=8 then acquisition=nil;fineLog("AUTO_ABORT BASELINE_ATTEMPTS_EXHAUSTED");return end
+    -- A 2.5m lead provides time to take the before snapshot at slow
+    -- speed. Only one baseline per selected patch; require clear area.
+    local px,pz=x+dx/distance*2.5,z+dz/distance*2.5
+    a.attempts=a.attempts+1
+    local ok,why=Probe.beginFine(px,pz)
+    if not ok then
+        fineLog("AUTO_BASELINE_REFUSED "..tostring(why))
+        return
+    end
+    local s=fine
+    s.auto=true;s.selectedWheel=wheel;s.selectedVehicle=vehicle
+    s.lastNear=now;s.selectedPassed=false
+    acquisition=nil
+    fineLog(string.format("AUTO_BASELINE x=%.6f z=%.6f leadM=2.5 from measured movement; continue straight until RESULT",px,pz))
+end
+-- Called from the existing RE accepted-context sampling path, no new
+-- native hook. Context position is separate from native contact frame.
+function Probe.observeFineWheel(vehicle,wheel,contextX,contextZ)
+    if acquisition then acquire(vehicle,wheel,contextX,contextZ) end
     local s=fine
     if not s then return end
     if not fineGuard(s) then fine=nil;fineLog("ABORT CONTEXT_OR_TIME_CHANGED");return end
-    if s.contacts>=32 or type(wheel)~="table" or not finite(wheel.repr)
-        or type(getWorldTranslation)~="function" then return end
-    local ok,x,y,z=pcall(getWorldTranslation,wheel.repr)
-    if not ok or not finite(x) or not finite(z)
-        or (x-s.x)^2+(z-s.z)^2>4 then return end
-    local prior=s.lastByWheel[wheel]
+    count(s,"contextSamples")
     local now=s.mission.time
+    local hasContext=finite(contextX) and finite(contextZ)
+    if hasContext then
+        local dx,dz=contextX-s.x,contextZ-s.z
+        local dist=math.sqrt(dx*dx+dz*dz)
+        s.nearestContext=nearest(s.nearestContext,dist)
+        if dist<=2 then s.lastNear=now end
+        if math.abs(dx)<=0.5 and math.abs(dz)<=0.5 then
+            s.contextHits=s.contextHits+1
+            if not s.auto or (wheel==s.selectedWheel and vehicle==s.selectedVehicle) then
+                s.selectedPassed=true
+            end
+        end
+    end
+    if s.contacts>=32 then return end
+    if type(wheel)~="table" or not finite(wheel.repr)
+        or type(getWorldTranslation)~="function" then count(s,"reprUnavailable");return end
+    local ok,x,y,z=pcall(getWorldTranslation,wheel.repr)
+    if not ok or not finite(x) or not finite(z) then count(s,"reprUnavailable");return end
+    local dist=math.sqrt((x-s.x)^2+(z-s.z)^2)
+    s.nearestRepr=nearest(s.nearestRepr,dist)
+    if dist>3 and (not hasContext or (contextX-s.x)^2+(contextZ-s.z)^2>9) then
+        count(s,"outsidePrefilter");return
+    end
+    local prior=s.lastByWheel[wheel]
     if prior and now-prior<150 then return end
     s.lastByWheel[wheel]=now
-    local v=Probe.sampleWheel(vehicle,wheel,s.journal.terrain)
-    if not v or v.state~="TERRAIN_CONTACT_OBSERVED"
-        or planar(v.contact,s.x,s.z)>0.75 then return end
+    local v,reason=Probe.sampleWheel(vehicle,wheel,s.journal.terrain)
+    if not v then count(s,reason or "NATIVE_SAMPLE_FAILED");return end
+    if v.state~="TERRAIN_CONTACT_OBSERVED" then count(s,v.reason or v.state);return end
     local a=v.contact
+    s.nearestNative=nearest(s.nearestNative,planar(a,s.x,s.z))
+    if math.abs(a.x-s.x)>0.5 or math.abs(a.z-s.z)>0.5 then
+        count(s,"NATIVE_OUTSIDE_GRID");return
+    end
+    if s.auto and (wheel~=s.selectedWheel or vehicle~=s.selectedVehicle) then
+        count(s,"NATIVE_OTHER_WHEEL");return
+    end
     local ray=rayAt(s.journal.terrain,a.x,a.z,v.mainHeightM)
     s.contacts=s.contacts+1
     fineLog(string.format("CONTACT n=%d elapsedMs=%.3f x=%.8f z=%.8f contactY=%.8f mainY=%.8f rayY=%s contactMinusRayM=%s skinM=%s scale=%s frame=%s",
@@ -764,8 +853,12 @@ function Probe.finishFine()
             v.ix,v.iz,v.x,v.z,b.mainY,v.mainY,b.rayY,v.rayY,residual))
     end
     local quiet=sameQueue(s.queue,queueEvidence())==true
+    fineLog(string.format("COVERAGE contextHits=%d nearestContextM=%s nearestReprM=%s nearestNativeM=%s auto=%s selectedPassed=%s counts=[%s]",
+        s.contextHits,tostring(s.nearestContext),tostring(s.nearestRepr),tostring(s.nearestNative),
+        tostring(s.auto==true),tostring(s.selectedPassed==true),countText(s)))
     local state="INCONCLUSIVE"
-    if unchanged and controlsStable and quiet and s.contacts>0 then
+    if unchanged and controlsStable and quiet and s.contacts>0
+        and (not s.auto or s.selectedPassed==true) then
         state=changed>0 and "SUB_MAIN_RAY_CHANGE_CANDIDATE" or "NO_SUB_MAIN_RAY_CHANGE_DETECTED"
     elseif not unchanged then state="MAIN_CHANGED_MIXED_SURFACE" end
     return true,fineLog(string.format("RESULT state=%s contacts=%d samples=81 changed=%d lowered=%d raised=%d maxMainDeltaM=%.12f maxRayDeltaM=%.12f maxResidualDeltaM=%.12f controlsStable=%s queueQuiet=%s elapsedMs=%.3f thresholdM=%.6f",
@@ -773,8 +866,19 @@ function Probe.finishFine()
         tostring(controlsStable),tostring(quiet),s.mission.time-s.started,THRESHOLD))
 end
 function Probe.updateFine()
+    if acquisition and (not fineGuard(acquisition)
+        or acquisition.mission.time-acquisition.started>60000) then
+        acquisition=nil;fineLog("AUTO_ABORT NO_SUITABLE_MOVING_WHEEL_WITHIN_60S")
+    end
     if fine and not fineGuard(fine) then
-        fine=nil;fineLog("ABORT CONTEXT_OR_TIME_CHANGED")
+        fineLog("ABORT CONTEXT_OR_TIME_CHANGED counts=["..countText(fine).."]")
+        fine=nil
+    end
+    local s=fine
+    if s and s.auto and s.selectedPassed and s.mission.time-s.lastNear>=1000
+        and clearFine(s) then
+        local ok,why=Probe.finishFine()
+        if not ok then fineLog("AUTO_FINISH_REFUSED "..tostring(why)) end
     end
 end
 

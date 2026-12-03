@@ -299,4 +299,36 @@ assert(good and result:find("state=INCONCLUSIVE",1,true))
 changedFine=false;assert(P.beginFine(100,100))
 mission.time=11400+180001;P.updateFine();assert(not P.finishFine())
 P.resetFine()
+-- Automatic acquisition from measured wheel context, not the player's
+-- presumed tire path. Select an untouched ahead patch then require
+-- actual same-wheel native contact and context passage before finish.
+mission.time=20000
+changedFine=false;changedMain=false
+clear=true
+assert(P.armFineAuto(98,100))
+assert(not P.armFineAuto(98,100))
+origin={97,153.1025360107421875,100};reprOrigin=origin
+P.observeFineWheel(vehicle,wheel,97,100)
+mission.time=20250
+origin={97.5,153.1025360107421875,100};reprOrigin=origin
+P.observeFineWheel(vehicle,wheel,97.5,100) -- baseline at 100:100
+mission.time=21500
+origin={100,153.1025360107421875,100};reprOrigin=origin
+P.observeFineWheel(vehicle,wheel,100,100)
+changedFine=true
+mission.time=22501;clear=false;P.updateFine()
+mission.time=24000;clear=true
+-- Auto finish reports a candidate; capture only diagnostic text.
+local logs={}
+local oldPrint=print
+print=function(line) logs[#logs+1]=line end
+P.updateFine()
+print=oldPrint
+assert(table.concat(logs,"\n"):find("SUB_MAIN_RAY_CHANGE_CANDIDATE",1,true))
+assert(table.concat(logs,"\n"):find("contextHits=1",1,true))
+assert(not P.finishFine())
+P.resetFine()
+assert(P.armFineAuto(98,100))
+mission.time=84001;P.updateFine()
+assert(P.armFineAuto(98,100));P.resetFine()
 print("terrain_wheel_collision_probe_harness: OK")

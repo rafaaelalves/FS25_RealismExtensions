@@ -1113,6 +1113,12 @@ function Engine.processWheel(vehicle, wheel, dt)
         RealismExtensionsTerrainGeometryProbe.observeWheelContact(
             context.worldX,context.worldZ,"context")
     end
+    -- Feed the existing accepted RE context into the fine observer.
+    -- It is not a substitute for classified native contact readback.
+    local fineProbe=RealismExtensionsTerrainWheelCollisionProbe
+    if fineProbe and fineProbe.observeFineWheel then
+        pcall(fineProbe.observeFineWheel,vehicle,wheel,context.worldX,context.worldZ)
+    end
     -- Per-wheel 250ms-capability sampling is passive and makes NO native
     -- heightmap or wheel-physics change. Crucially, it records any non-1
     -- scale already owned by another mod before we plan a future writer.
