@@ -566,4 +566,48 @@ for _,mode in ipairs({"queue","contact","timeout","save","halo"}) do
     assert(rt.geometryJournal.quarantined and calls==3 and not C.applyWorkedTrial("COPY"))
 end
 C.resetWorkedTrial()
+-- Full synchronized cycle: first measured DOWN refines the second
+-- DOWN, both settle before tillage is admitted, all UPs remain settled.
+local function setupPrepared()
+    C.resetWorkedTrial();setupSettled();T.reset();W.reset()
+    op.toolProfile={id="DISC",surfaceRegrade01=0.65}
+    assert(C.startWorkedTrial(fq,"COPY",true,true) and calls==0)
+end
+setupPrepared()
+workTick(10016);assert(calls==1)
+workTick(10032);assert(calls==1)
+syncWorkedRay()
+for _,ms in ipairs({10048,10098,10148,10164}) do workTick(ms) end
+assert(calls==1 and not C.workedStatus())
+workTick(10164);assert(calls==1)
+workTick(10180);assert(calls==2 and h["10:20"]==140-2*pq)
+workTick(10196);assert(not C.workedStatus() and calls==2)
+syncWorkedRay()
+for _,ms in ipairs({10212,10262,10312,10328}) do workTick(ms) end
+assert(not C.workedStatus() and not C.applyWorkedTrial("COPY"))
+workPass(11000);assert(C.workedStatus())
+assert(C.applyWorkedTrial("COPY") and calls==2)
+workTick(12016);assert(calls==3)
+syncWorkedRay()
+for _,ms in ipairs({12032,12082,12132,12148}) do workTick(ms) end
+workPass(13000);assert(not C.workedStatus())
+workPass(15000);assert(C.workedStatus())
+assert(C.applyWorkedTrial("COPY") and calls==3)
+workTick(16016);assert(calls==4)
+syncWorkedRay()
+for _,ms in ipairs({16032,16082,16132,16148}) do workTick(ms) end
+assert(h["10:20"]==140 and not rt.geometryJournal.quarantined
+    and calls==4 and not C.applyWorkedTrial("COPY"))
+for _,mode in ipairs({"queue","contact","save","halo","timeout"}) do
+    setupPrepared()
+    workTick(10016);assert(calls==1)
+    if mode=="queue" then RealismExtensionsTerrainNativeQueueProbe.stats.submissions=1
+    elseif mode=="contact" then blocked=true
+    elseif mode=="save" then C.abortWorkedSettled("SAVE")
+    elseif mode=="halo" then h["7:17"]=140-pq
+    else workTick(70017) end
+    workTick(mode=="timeout" and 70033 or 10032)
+    assert(calls==1 and rt.geometryJournal.quarantined and not C.workedStatus())
+end
+C.resetWorkedTrial()
 print("terrain_absolute_setter_calibration_harness: OK")

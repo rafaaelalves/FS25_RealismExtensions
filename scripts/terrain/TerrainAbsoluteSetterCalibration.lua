@@ -7,7 +7,7 @@ RealismExtensionsTerrainAbsoluteSetterCalibration =
 local Cal=RealismExtensionsTerrainAbsoluteSetterCalibration
 Cal.REQUEST_M=0.0015
 Cal.used=Cal.used==true
-Cal.VERSION=7
+Cal.VERSION=8
 Cal.pendingWitness=nil
 Cal.persistRequested=false
 Cal.witnessSaveAttempted=false
@@ -897,7 +897,115 @@ local function workGuard(s,clearContacts)
     end
     return true
 end
-function Cal.startWorkedTrial(quantumInput,confirmation,full)
+local function workedPrepared(s)
+    s.state="OBSERVING";s.readyMs=s.mission.time
+    if s.full then
+        report(string.format("WORKED FULL START maxCalls=4 maxDurationMs=%d measuredDownM=%.12f NO_SAVE",s.maxDurationMs,s.measuredDownM))
+    end
+    report(string.format("WORKED START READY key=%s x=%.3f z=%.3f original=%.12f depthM=%.12f calls=2 PRIVATE NO_SAVE WAIT_REAL_PASS",
+        s.key,s.ctx.x,s.ctx.z,s.originalY,s.originalY-s.center.y))
+    return true,"WORKED_START_READY"
+end
+-- DOWN preparation runs on the same one-step sequence as UP, but
+-- before any agricultural evidence exists. First measured quantum
+-- becomes the exact second target; no rebasing of original terrain.
+local function prepContext(s,a)
+    if not workGuard(s,true) or s.mission.terrainRootNode~=s.terrain
+        or setTerrainHeightAtWorldPos~=a.setter
+        or RealismExtensionsTerrainWheelCollisionProbe~=a.ray
+        or a.ray.scanMainRay~=a.scan
+        or RealismExtensionsTerrainNativeQueueProbe~=a.qp
+        or RealismExtensionsTerrainNativeSpatialProbe~=a.sp
+        or s.j~=a.j or s.b~=a.b or s.observer~=a.observer then return false end
+    for _,v in ipairs(s.points) do
+        if s.ctx.journal:getHeight(v.x,v.z)~=v.y
+            or (v.key~=s.key and (s.j.observations[v.key]~=nil
+                or s.j.recoveryFences[v.key]~=nil or s.b.entries[v.key]~=nil)) then return false end
+    end
+    return true
+end
+local function prepReference(s,a)
+    if not prepContext(s,a) or s.j.pendingCount~=0 or s.j.reservedObservationSlots~=0
+        or s.observer.creditCount~=0 or s.calls~=a.expectedCalls
+        or s.j.observationCount~=(s.calls==0 and 0 or 1)
+        or next(s.j.recoveryFences)~=nil or next(s.j.pendingByVertex)~=nil
+        or next(s.j.recoveryProofs)~=nil then return false end
+    local owner,item=s.j.observations[s.key],s.b.entries[s.key]
+    if s.calls==0 then return owner==nil and item==nil end
+    local f=a.paid
+    return owner==a.owner and owner and owner.owned==true
+        and owner.x==s.ctx.x and owner.z==s.ctx.z
+        and owner.preREHeightM==s.originalY and owner.observedHeightM==s.center.y
+        and item==a.item and item and f and item.mode=="TARGET"
+        and not item.pending and not item.recoveryEpochPending and not item.epochTicket
+        and item.committedM==s.originalY-s.center.y
+        and item.demandTargetM==f.target and item.debtM==f.debt
+        and item.authorizedTargetM==f.authorized
+end
+local function armPreparationStep(s,a)
+    local S=RealismExtensionsTerrainMainSettledSequence
+    local D=RealismExtensionsTerrainAbsoluteVertexCandidate
+    local i=s.calls+1
+    if i>2 or not prepReference(s,a) then return false,"DOWN_PREPARATION_REFERENCE_CHANGED" end
+    local before=s.center.y
+    local after=i==1 and before-s.q or before-s.measuredDownM
+    local sequence,why=S.new({unitM=s.unit,quantumM=s.q,
+        steps={{x=s.ctx.x,z=s.ctx.z,beforeY=before,afterY=after,direction="DOWN"}},
+        measuredSingleDown=i==1,explicitResearchPermission=true,
+        disposableSaveConfirmed=true,privateLedgerConfirmed=true,
+        readHeight=function(x,z)return s.ctx.journal:getHeight(x,z) end,
+        verifyExclusive=function()return prepReference(s,a)==true end,
+        scanRay=function(x,z,u)return a.scan(s.mission,x,z,u) end,
+        applyVerifiedStep=function(step)
+            if not prepReference(s,a) or step.beforeY~=before then
+                return nil,"DOWN_PREPARATION_REFERENCE_CHANGED"
+            end
+            local candidate,reason=D.new({journal=s.j,budget=s.b,explicitWrite=true,
+                verifyExclusive=function()return prepContext(s,a) end,
+                writeHeight=function(x,z,target)
+                    if s.calls~=i-1 or x~=s.ctx.x or z~=s.ctx.z
+                        or not prepContext(s,a)
+                        or math.abs(target-(before-0.75*s.q))>WORK_EPS then return false end
+                    s.calls=s.calls+1
+                    return a.setter(s.terrain,x,0,z,target)
+                end})
+            if not candidate then return nil,reason end
+            local v,err=candidate:applyOne(s.ctx.x,s.ctx.z,i*s.q,"CUMULATIVE")
+            if not v or not v.verified or s.calls~=i or v.beforeY~=before
+                or not finite(v.afterY) then return nil,err or "DOWN_PREPARATION_RECEIPT" end
+            local measured=before-v.afterY
+            if measured<0.003 or measured>s.q+0.000000001
+                or math.abs(measured-s.q)>WORK_EPS
+                or (i==2 and (measured~=s.measuredDownM or v.afterY~=after)) then
+                return nil,"DOWN_PREPARATION_MEASURED_QUANTUM"
+            end
+            if i==1 then s.measuredDownM=measured end
+            s.center.y=v.afterY
+            a.expectedCalls=i;a.owner=s.j.observations[s.key];a.item=s.b.entries[s.key]
+            if not a.item then return nil,"DOWN_PREPARATION_PAID_MISSING" end
+            a.paid={target=a.item.demandTargetM,debt=a.item.debtM,authorized=a.item.authorizedTargetM}
+            if not prepReference(s,a) then return nil,"DOWN_PREPARATION_POST_REFERENCE" end
+            report(string.format("WORKED SETTLED DOWN step=%d key=%s before=%.12f after=%.12f",i,s.key,before,v.afterY))
+            return v
+        end})
+    if not sequence then return false,why end
+    a.sequence=sequence
+    return true
+end
+local function beginWorkedPreparation(s)
+    local ray=RealismExtensionsTerrainWheelCollisionProbe
+    local a={expectedCalls=0,j=s.j,b=s.b,observer=s.observer,
+        ray=ray,scan=ray.scanMainRay,setter=setTerrainHeightAtWorldPos,
+        qp=RealismExtensionsTerrainNativeQueueProbe,sp=RealismExtensionsTerrainNativeSpatialProbe}
+    s.state="PREPARING_SETTLED";s.preparing=a;s.settledMode=true
+    local ran,ok,why=pcall(armPreparationStep,s,a)
+    if not ran or not ok then
+        s.preparing=nil
+        return workFail(s,ran and why or ok)
+    end
+    return true,report("WORKED SETTLED PREPARATION ARMED; two bounded DOWN steps; keep area clear until WORKED START READY")
+end
+function Cal.startWorkedTrial(quantumInput,confirmation,full,settledPreparation)
     if confirmation~="COPY" then return false,report("WORKED START COPY_REQUIRED") end
     local q=tonumber(quantumInput)
     if not finite(q) or q<0.003 or q>0.006 then
@@ -921,6 +1029,14 @@ function Cal.startWorkedTrial(quantumInput,confirmation,full)
         or not finite(qp.stats.submissions) or not finite(sp.stats.directSubmissions)
         or not finite(sp.stats.queueSubmissions) then
         return false,report("WORKED START CONTEXT_OR_OBSERVERS_UNAVAILABLE")
+    end
+    if settledPreparation then
+        local ray=RealismExtensionsTerrainWheelCollisionProbe
+        if not full or not RealismExtensionsTerrainMainSettledSequence
+            or not ray or type(ray.scanMainRay)~="function"
+            or mission.terrainRootNode~=ctx.journal.terrain then
+            return false,report("WORKED SETTLED PREPARATION_CONTEXT_REQUIRED")
+        end
     end
     local u=ctx.unitM
     local ix,iz=math.floor(ctx.x/u+0.5),math.floor(ctx.z/u+0.5)
@@ -958,6 +1074,7 @@ function Cal.startWorkedTrial(quantumInput,confirmation,full)
     worked=s
     -- Even during waiting, normal native writers stay quarantined.
     ctx.rt.nativeDamageQuarantined=true
+    if settledPreparation then return beginWorkedPreparation(s) end
     local function lower()
         local Dn=assert(D.new({journal=s.j,budget=s.b,explicitWrite=true,
             verifyExclusive=function()return workGuard(s,true) end,
@@ -999,13 +1116,7 @@ function Cal.startWorkedTrial(quantumInput,confirmation,full)
         if s.calls>0 then ctx.journal:quarantine("DISPOSABLE_WORKED_DOWN_UNVERIFIED") end
         return workFail(s,ran and reason or success)
     end
-    s.state="OBSERVING";s.readyMs=mission.time
-    if s.full then
-        report(string.format("WORKED FULL START maxCalls=4 maxDurationMs=%d measuredDownM=%.12f NO_SAVE",s.maxDurationMs,s.measuredDownM))
-    end
-    report(string.format("WORKED START READY key=%s x=%.3f z=%.3f original=%.12f depthM=%.12f calls=2 PRIVATE NO_SAVE WAIT_REAL_PASS",
-        s.key,ctx.x,ctx.z,s.originalY,s.originalY-s.center.y))
-    return true,"WORKED_START_READY"
+    return workedPrepared(s)
 end
 -- Invoked only from real tillage post callback; private observer receives
 -- the same operation, never replaces the live observer or tracker.
@@ -1160,7 +1271,8 @@ end
 -- two-step path. No new work credit while a pending UP settles.
 local function settledWorkedFail(s,reason)
     if s.settling then s.settling.sequence:stop(reason) end
-    s.settling=nil
+    if s.preparing and s.preparing.sequence then s.preparing.sequence:stop(reason) end
+    s.settling=nil;s.preparing=nil
     s.ctx.journal:quarantine("DISPOSABLE_WORKED_SETTLEMENT_UNVERIFIED")
     return workFail(s,reason)
 end
@@ -1290,6 +1402,30 @@ function Cal.applyWorkedTrial(confirmation,settled)
 end
 function Cal.updateWorkedSettled()
     local s=worked
+    local prep=s and s.preparing
+    if prep then
+        local ran,advanced,why=pcall(prep.sequence.update,prep.sequence,s.mission.time)
+        if not ran or not advanced then return settledWorkedFail(s,ran and why or advanced) end
+        if prep.sequence.state=="COMPLETE" then
+            local ok,valid=pcall(prepReference,s,prep)
+            if not ok or not valid or prep.sequence.settled~=1 then
+                return settledWorkedFail(s,"DOWN_PREPARATION_FINAL_REFERENCE_CHANGED")
+            end
+            report(string.format("WORKED SETTLED DOWN CONFIRMED step=%d confirmedMs=%.3f MAIN_RAY_ONLY",
+                s.calls,prep.sequence.receipts[1].confirmedMs))
+            if s.calls==1 then
+                local built,ready,reason=pcall(armPreparationStep,s,prep)
+                if not built or not ready then return settledWorkedFail(s,built and reason or ready) end
+                -- The next sequence starts only in a later update, even
+                -- if Core.update is invoked again at the same mission time.
+                prep.sequence.lastClock=s.mission.time
+            elseif s.calls==2 then
+                s.preparing=nil
+                return workedPrepared(s)
+            else return settledWorkedFail(s,"DOWN_PREPARATION_CALL_LIMIT") end
+        end
+        return
+    end
     local a=s and s.settling
     if not a then return end
     local ok,advanced,why=pcall(a.sequence.update,a.sequence,s.mission.time)
@@ -1309,7 +1445,7 @@ function Cal.updateWorkedSettled()
 end
 function Cal.abortWorkedSettled(reason)
     local s=worked
-    if s and s.settling then return settledWorkedFail(s,reason or "CANCELLED") end
+    if s and (s.settling or s.preparing) then return settledWorkedFail(s,reason or "CANCELLED") end
 end
 
 -- Explicit second confirmation AFTER the destructive calibration. Merely

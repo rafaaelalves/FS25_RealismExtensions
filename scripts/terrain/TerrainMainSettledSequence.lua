@@ -5,7 +5,7 @@
 RealismExtensionsTerrainMainSettledSequence =
     RealismExtensionsTerrainMainSettledSequence or {}
 local S=RealismExtensionsTerrainMainSettledSequence
-S.VERSION=2
+S.VERSION=3
 local EPS=0.0001
 local MAX_STEPS=8
 local MAX_POINTS=81
@@ -71,6 +71,12 @@ function S.new(o)
     -- Opt-in only for a distinct-vertex DOWN prefix followed by its
     -- exact reverse UP. Allow a measured DOWN to refine its paired UP
     -- reference, never allow arbitrary future targets to be rebased.
+    if o.measuredSingleDown==true then
+        if o.measuredReverse==true or #self.steps~=1 or self.steps[1].direction~="DOWN" then
+            return nil,"MEASURED_SINGLE_DOWN_REQUIRED"
+        end
+        self.steps[1].measuredSingleDown=true
+    end
     if o.measuredReverse==true then
         local n=#self.steps
         if n%2~=0 then return nil,"MEASURED_REVERSE_REQUIRES_PAIRS" end
@@ -191,14 +197,14 @@ function S:update(now)
         or receipt.beforeY~=step.beforeY or not finite(receipt.afterY) then
         return self:stop(reason or "VERIFIED_RECEIPT_MISMATCH")
     end
-    if step.reverseIndex then
+    if step.reverseIndex or step.measuredSingleDown then
         local measured=step.beforeY-receipt.afterY
-        if measured<=0 or math.abs(measured-self.q)>0.000001
+        if measured<0.003 or math.abs(measured-self.q)>0.000001
             or measured>self.q+0.000000001 then
             return self:stop("MEASURED_DOWN_OUTSIDE_RECOVERABLE_QUANTUM")
         end
         step.afterY=receipt.afterY
-        self.steps[step.reverseIndex].beforeY=receipt.afterY
+        if step.reverseIndex then self.steps[step.reverseIndex].beforeY=receipt.afterY end
     elseif receipt.afterY~=step.afterY then
         return self:stop("VERIFIED_RECEIPT_MISMATCH")
     end
