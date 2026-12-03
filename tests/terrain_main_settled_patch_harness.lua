@@ -44,7 +44,8 @@ assert(calls()==1 and a:status().settled==1)
 assert(a:update(164) and calls()==2)
 sync()
 for _,t in ipairs({180,230,280,296}) do assert(a:update(t)) end
-assert(a:update(312) and calls()==3)
+local upOK,upWhy=a:update(312)
+assert(upOK and calls()==3,tostring(upWhy))
 sync()
 for _,t in ipairs({328,378,428,444}) do assert(a:update(t)) end
 assert(a:update(460) and calls()==4)
@@ -64,4 +65,11 @@ o,live,sync,calls=fixture();live.recoveryFences["-2:-2"]={}
 assert(not A.new(o) and calls()==0)
 o,live,sync,calls=fixture();a=assert(A.new(o))
 assert(a:update(0));assert(not a:update(60001) and calls()==1)
+-- Private paid state cannot change underneath a pending collision receipt.
+o,live,sync,calls=fixture();a=assert(A.new(o))
+assert(a:update(0));a.b.entries["0:0"].committedM=0
+assert(not a:update(16) and calls()==1 and a:status().reason=="PRIVATE_LEDGER_CHANGED")
+o,live,sync,calls=fixture();a=assert(A.new(o))
+assert(a:update(0));a.j.observations["0:0"].owned=false
+assert(not a:update(16) and calls()==1)
 print("terrain_main_settled_patch_harness: OK")

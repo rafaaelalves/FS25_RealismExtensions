@@ -3,7 +3,7 @@
 -- mission/queue/contact guard and setter; real candidates own accounting.
 RealismExtensionsTerrainMainSettledPatch=RealismExtensionsTerrainMainSettledPatch or {}
 local A=RealismExtensionsTerrainMainSettledPatch
-A.VERSION=1
+A.VERSION=2
 local function finite(n)return type(n)=="number" and n==n and math.abs(n)~=math.huge end
 local function key(x,z)return tostring(x)..":"..tostring(z) end
 local function yes(fn)local ok,v=pcall(fn);return ok and v==true end
@@ -75,8 +75,12 @@ function A.new(o)
             candidate,why=D.new({journal=self.j,budget=self.b,explicitWrite=true,verifyExclusive=guard,writeHeight=write})
             if candidate then receipt,why=candidate:applyOne(p.x,p.z,q,"CUMULATIVE") end
         else
+            -- This is the first and only UP for a fresh single-quantum
+            -- DOWN. The terminal continuation option requires an already
+            -- accounted partial-recovery fence; do not fabricate one.
+            -- Exact original height remains mandatory in our receipt check.
             candidate,why=U.new({journal=self.j,budget=self.b,quantumM=q,
-                terminalOriginalY=p.original,explicitResearchPermission=true,disposableSaveConfirmed=true,
+                explicitResearchPermission=true,disposableSaveConfirmed=true,
                 verifyExclusive=guard,writeHeight=write})
             if candidate then receipt,why=candidate:applyOnce(p.x,p.z) end
         end
@@ -102,22 +106,65 @@ function A.new(o)
             or fence.pendingProof or entry.recoveryEpochPending~=true
             or entry.committedM~=0 then return nil,"PATCH_UP_FENCE_NOT_CLOSED" end
         p.y=receipt.afterY
+        p.phase=step.direction
+        p.paid=entry;p.owner=owner;p.fence=fence
         if not guard() then return nil,"PATCH_FULL_HALO_CHANGED" end
         return receipt
     end
     local steps={}
     for _,p in ipairs({a,b}) do steps[#steps+1]={x=p.x,z=p.z,beforeY=p.original,afterY=p.original-q,direction="DOWN"} end
     for _,p in ipairs({b,a}) do steps[#steps+1]={x=p.x,z=p.z,beforeY=p.original-q,afterY=p.original,direction="UP"} end
-    self.sequence=assert(S.new({unitM=u,quantumM=q,steps=steps,measuredReverse=true,
+    local sequence,reason=S.new({unitM=u,quantumM=q,steps=steps,measuredReverse=true,
         explicitResearchPermission=true,disposableSaveConfirmed=true,privateLedgerConfirmed=true,
         verifyExclusive=guard,readHeight=function(x,z)return live:getHeight(x,z) end,
-        scanRay=o.scanRay,applyVerifiedStep=apply}))
+        scanRay=o.scanRay,applyVerifiedStep=apply})
+    if not sequence then return nil,reason end
+    self.sequence=sequence
     self.guard=guard
+    -- The candidate's internal guard permits its own temporary token.
+    -- At asynchronous update boundaries require the private ledger to
+    -- be idle and still describe precisely the already verified prefix.
+    function self:idleLedger()
+        if self.j.pendingCount~=0 or self.j.reservedObservationSlots~=0
+            or self.j.quarantined or self.b.quarantined then return false end
+        for _,p in ipairs(self.points) do
+            local k=p.key
+            local paid,owner,fence=self.b.entries[k],self.j.observations[k],self.j.recoveryFences[k]
+            if paid~=p.paid or owner~=p.owner or fence~=p.fence
+                or self.j.pendingByVertex[k]~=nil or self.j.recoveryProofs[k]~=nil then return false end
+            if p.phase then
+                if not paid or paid.mode~="TARGET" or paid.pending~=nil or paid.epochTicket~=nil
+                    or not finite(paid.committedM)
+                    or math.abs(paid.committedM-(p.original-p.y))>0.000001 then return false end
+                if p.phase=="DOWN" then
+                    if not owner or owner.owned~=true or owner.x~=p.x or owner.z~=p.z
+                        or owner.preREHeightM~=p.original or owner.observedHeightM~=p.y
+                        or fence or paid.recoveryEpochPending then return false end
+                else
+                    local anchor=paid.recoveryAnchor
+                    if owner or not fence or not fence.trusted or not fence.accounted
+                        or not fence.completed or fence.pendingProof
+                        or fence.originalY~=p.original or fence.observedHeightM~=p.y
+                        or paid.committedM~=0 or paid.debtM~=0 or paid.demandTargetM~=0
+                        or paid.recoveryEpochPending~=true or not anchor
+                        or anchor.journal~=self.j or anchor.key~=k or anchor.completed~=true
+                        or anchor.originalY~=p.original or anchor.afterY~=p.y then return false end
+                end
+            end
+        end
+        return true
+    end
     return self
 end
 function A:update(now)
     if self.state=="COMPLETE" or self.state=="BLOCKED" then return false,self.state end
-    local ran,ok,why=pcall(self.sequence.update,self.sequence,now)
+    local function advance()
+        if not self:idleLedger() then return false,"PRIVATE_LEDGER_CHANGED" end
+        local ok,why=self.sequence:update(now)
+        if ok and not self:idleLedger() then return false,"PRIVATE_LEDGER_CHANGED" end
+        return ok,why
+    end
+    local ran,ok,why=pcall(advance)
     if not ran or not ok then
         self.state="BLOCKED";self.reason=ran and why or ok
         self.b.quarantined=true;self.j:quarantine("SETTLED_PATCH_BLOCKED")
