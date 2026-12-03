@@ -1289,7 +1289,7 @@ function RealismExtensionsCore.saveToXMLFile(missionInfo)
             "absolute height witness save "..(saved and "PASS" or
                 "REFUSED: "..tostring(reason)))
         if pairSaved and saved then
-            RealismExtensionsDiagnostics.info("PERSIST SEQUENCE SAVE_OK; RE pair and witness verified on disk; native restart still required")
+            RealismExtensionsDiagnostics.info("PERSIST SEQUENCE SAVE_OK; RE pair and witness verified in save callback directory; wait for Game saved successfully; native restart still required")
         else
             RealismExtensionsDiagnostics.warn("PERSIST SEQUENCE SAVE_INCOMPLETE pair="
                 ..tostring(pairSaved).." witness="..tostring(saved)

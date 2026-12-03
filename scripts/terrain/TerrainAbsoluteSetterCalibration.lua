@@ -1084,6 +1084,18 @@ local function witnessInfoMapId(info)
     return id~="" and id or nil
 end
 
+-- A career save may temporarily point to GIANTS' sibling tempsavegame.
+-- Accept only the exact staging destination of the original profile
+-- and only with the same live mission-info owner. Never infer arbitrary
+-- backup/slot directories, or write to the old final path during staging.
+local function normalizedSaveDirectory(path)
+    if type(path)~="string" or path=="" then return nil end
+    local s=path:gsub("\\","/"):gsub("/+$","")
+    if s=="" or s:find("/../",1,true) or s:find("/./",1,true)
+        or s:sub(-3)=="/.." or s:sub(-2)=="/." then return nil end
+    return s
+end
+
 -- The FSCareerMissionInfo:saveToXMLFile appended callback may pass an
 -- equivalent save context that is NOT the SAME TABLE/OBJECT REFERENCE as
 -- g_currentMission.missionInfo. The old triple reference equality guard
@@ -1107,12 +1119,24 @@ local function witnessSaveContextStatus(info)
         or original.isValid~=true then
         return false,"WITNESS_SAVE_CONTEXT_INVALID"
     end
-    if type(Cal.witnessOriginDirectory)~="string"
-        or Cal.witnessOriginDirectory==""
-        or info.savegameDirectory~=Cal.witnessOriginDirectory
-        or currentInfo.savegameDirectory~=Cal.witnessOriginDirectory
-        or original.savegameDirectory~=Cal.witnessOriginDirectory then
-        return false,"WITNESS_SAVE_DIRECTORY_CHANGED"
+    local origin=normalizedSaveDirectory(Cal.witnessOriginDirectory)
+    local dest=normalizedSaveDirectory(info.savegameDirectory)
+    local current=normalizedSaveDirectory(currentInfo.savegameDirectory)
+    local originalDir=normalizedSaveDirectory(original.savegameDirectory)
+    if not origin or not dest or not current or not originalDir then
+        return false,"WITNESS_SAVE_DIRECTORY_INVALID"
+    end
+    local mode="DIRECT"
+    if dest~=origin or current~=origin or originalDir~=origin then
+        local parent=origin:match("^(.*)/savegame%d+$")
+        if not parent or parent=="" or dest~=parent.."/tempsavegame"
+            or current~=dest or originalDir~=dest or currentInfo~=original then
+            report("WITNESS PATH REFUSED origin="..tostring(origin)
+                .." callback="..tostring(dest).." current="..tostring(current)
+                .." originalInfo="..tostring(originalDir))
+            return false,"WITNESS_SAVE_DIRECTORY_CHANGED"
+        end
+        mode="GIANTS_STAGING"
     end
     local mapId=expected.mapId
     if type(mapId)~="string" or mapId==""
@@ -1129,7 +1153,8 @@ local function witnessSaveContextStatus(info)
         or RealismExtensionsConfig.modules.TerrainPermanentActuator~="SHADOW" then
         return false,"WITNESS_SAVE_POLICY_CHANGED"
     end
-    return true,nil
+    report("WITNESS SAVE PATH mode="..mode.." origin="..origin.." destination="..dest)
+    return true,mode
 end
 
 function Cal.saveWitness(info)
@@ -1149,6 +1174,15 @@ function Cal.saveWitness(info)
     if W==nil or type(W.save)~="function"
         or rt==nil or rt.geometryJournal==nil then
         return false,"WITNESS_MODULE_NOT_READY"
+    end
+    -- A second, delayed collision sample at the precise saved vertex.
+    -- No mark movement, no physical edit, no effect on save authorization.
+    local ray=RealismExtensionsTerrainWheelCollisionProbe
+    local data=Cal.pendingWitness
+    if data.stage and ray and type(ray.consoleMainRay)=="function" then
+        local label=data.stage=="RECOVERY_DOWN" and "beforeSaveDown" or "beforeSaveUp"
+        local ran,ok=pcall(ray.consoleMainRay,label,data.x,data.z)
+        if not ran or not ok then report("WITNESS SAVE optional delayed ray incomplete "..label) end
     end
     local saved,reason=W.save(info,Cal.pendingWitness,rt.geometryJournal)
     if saved then

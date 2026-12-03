@@ -236,6 +236,69 @@ assert(C.verifyReload())
 h["10:20"]=savedHeight -- stale DOWN disk height MUST fail UP verification
 assert(not C.verifyReload())
 assert(not C.runRoundTrip(q,"COPY","RECOVERY_UP") and calls==0)
+-- FS25 save callback mutates the live mission-info directory to the
+-- sibling tempsavegame before promotion. Preserve the same mission,
+-- same live owner, same map; reject other slots, parents and mismatches.
+local finalDir="C:/profile/savegame2"
+local stageDir="C:/profile/tempsavegame"
+local W=RealismExtensionsTerrainAbsolutePersistenceWitness
+local function stagedFixture()
+    g_currentMission={time=10000,missionInfo={isMultiplayer=false,
+        isValid=true,mapId="SaoCarlos",savegameDirectory=finalDir}}
+    resetRoundtrip()
+    assert(C.runRoundTrip(q,"COPY","RECOVERY_DOWN") and calls==1)
+    assert(C.armPersistence("COPY"))
+end
+stagedFixture()
+local originalInfo=g_currentMission.missionInfo
+originalInfo.savegameDirectory=stageDir.."/"
+local stageInfo={isValid=true,mapId="SaoCarlos",savegameDirectory=stageDir.."/"}
+local rays=0
+RealismExtensionsTerrainWheelCollisionProbe={consoleMainRay=function(label,x,z)
+    assert(label=="beforeSaveDown" and x==10 and z==20)
+    rays=rays+1
+    return true
+end}
+assert(C.saveWitness(stageInfo) and rays==1)
+assert(witnessFiles[W.path(stageInfo)])
+assert(not witnessFiles[W.path({savegameDirectory=finalDir})])
+assert(not C.saveWitness(stageInfo) and rays==1)
+-- Emulate engine promotion, then load the exact saved stage.
+local promoted=witnessFiles[W.path(stageInfo)]
+witnessFiles[W.path({savegameDirectory=finalDir})]=promoted
+local stageY=h["10:20"]
+g_currentMission={time=10000,missionInfo={isMultiplayer=false,
+    isValid=true,mapId="SaoCarlos",savegameDirectory=finalDir}}
+resetRoundtrip()
+h["10:20"]=stageY
+assert(C.verifyReload())
+assert(C.runRoundTrip(q,"COPY","RECOVERY_UP") and calls==1)
+assert(C.armPersistence("COPY"))
+RealismExtensionsTerrainWheelCollisionProbe.consoleMainRay=function(label,x,z)
+    assert(label=="beforeSaveUp" and x==10 and z==20)
+    rays=rays+1
+    return false -- optional evidence must not block valid witness
+end
+g_currentMission.missionInfo.savegameDirectory=stageDir.."/"
+assert(C.saveWitness(stageInfo) and rays==2)
+RealismExtensionsTerrainWheelCollisionProbe=nil
+for _,bad in ipairs({"C:/profile/savegame3","D:/foreign/tempsavegame",
+    "C:/profile/savegameBackup/tempsavegame","C:/profile/../profile/tempsavegame"}) do
+    stagedFixture()
+    g_currentMission.missionInfo.savegameDirectory=bad
+    assert(not C.saveWitness({isValid=true,mapId="SaoCarlos",savegameDirectory=bad}))
+    assert(C.witnessSaveAttempted and not C.persistRequested)
+end
+stagedFixture()
+-- A callback cannot name a staging destination while the live owner
+-- still names the original slot.
+assert(not C.saveWitness(stageInfo))
+stagedFixture()
+g_currentMission.missionInfo={isValid=true,mapId="SaoCarlos",savegameDirectory=stageDir}
+assert(not C.saveWitness(g_currentMission.missionInfo))
+g_currentMission={time=10000,missionInfo={isMultiplayer=false,
+    isValid=true,mapId="SaoCarlos",savegameDirectory="/copy"}}
+resetRoundtrip()
 -- Full adapter guard + same executor, binary lattice isolates ordering.
 dofile("scripts/terrain/TerrainAbsoluteHeightPlanner.lua")
 dofile("scripts/terrain/TerrainMainPatchReconciliation.lua")

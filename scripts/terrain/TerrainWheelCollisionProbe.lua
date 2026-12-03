@@ -407,11 +407,15 @@ function Probe.scanMainRay(mission,x,z,unit)
     report.state=report.valid==9 and "OBSERVED" or "INCOMPLETE"
     return report
 end
-function Probe.consoleMainRay(label)
+function Probe.consoleMainRay(label,x,z)
     local gp=RealismExtensionsTerrainGeometryProbe
     local rt=RealismExtensionsTerrainRuntime
     local j=rt and rt.geometryJournal
-    local mark=gp and gp.position
+    local mark
+    if x~=nil or z~=nil then
+        if not finite(x) or not finite(z) then return false,"RAY_EXPLICIT_COORDINATE_INVALID" end
+        mark={x=x,z=z}
+    else mark=gp and gp.position end
     if not mark or not j or not g_currentMission
         or j.terrain~=g_currentMission.terrainRootNode then
         return false,"RAY_MARK_OR_JOURNAL_UNAVAILABLE"
