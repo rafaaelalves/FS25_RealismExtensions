@@ -303,9 +303,22 @@ local function pairHeader(path,root)
     end
     return id,true
 end
+-- GIANTS can promote tempsavegame even when the RE save was refused.
+-- Marker presence is a conflict, including a malformed marker.
+Persistence.REFUSAL_FILE_NAME="realismExtensionsTerrainSaveRefused.xml"
+local REFUSAL_ROOT="realismExtensionsTerrainSaveRefused"
+function Persistence.refusalPath(info)
+    if not info or type(info.savegameDirectory)~="string"
+        or info.savegameDirectory=="" then return nil end
+    return info.savegameDirectory.."/"..Persistence.REFUSAL_FILE_NAME
+end
 function Persistence.inspectSavePair(info)
     local hp,gp=Persistence.getPath(info),Persistence.getGeometryPath(info)
     if not hp or not gp then return "CONFLICT","RE_SAVE_PATH_UNAVAILABLE" end
+    if fileExists(Persistence.refusalPath(info)) then
+        return "CONFLICT","RE_PREVIOUS_STAGED_SAVE_REFUSED",
+            {history=fileExists(hp),geometry=fileExists(gp)}
+    end
     local h,he=pairHeader(hp,Persistence.ROOT_KEY)
     local g,ge=pairHeader(gp,Persistence.GEOMETRY_ROOT)
     local presence={history=he,geometry=ge}
@@ -408,6 +421,127 @@ function Persistence.savePair(info,history,journal)
     end
     return true,#h.cells,#g.cells,gs.unknown,id
 end
+-- Bind to the actual loaded slot, not the transient callback path.
+-- This is an admission check, NOT an engine save transaction or a
+-- backup archive. It never copies another slot or modifies GIANTS XML.
+local session
+local function normalizedDirectory(path)
+    if type(path)~="string" or path=="" then return nil end
+    local s=path:gsub("\\","/"):gsub("/+$","")
+    if s=="" or s:find("/../",1,true) or s:find("/./",1,true)
+        or s:sub(-3)=="/.." or s:sub(-2)=="/." then return nil end
+    return s
+end
+local function identity(info)
+    return info and tostring(info.mapId or info.mapTitle or "") or ""
+end
+local function sameAssessment(a,b)
+    return a and b and a.pairStatus==b.pairStatus and a.reason==b.reason
+        and a.historyPresent==b.historyPresent and a.geometryPresent==b.geometryPresent
+end
+function Persistence.resetSaveSession() session=nil end
+function Persistence.beginSaveSession(info,assessment)
+    session=nil
+    local m=g_currentMission
+    local origin=info and normalizedDirectory(info.savegameDirectory)
+    if g_server==nil or not m or m.missionInfo~=info or not origin
+        or origin:match("/tempsavegame$") or identity(info)=="" then
+        return false,"RE_SAVE_SOURCE_UNAVAILABLE"
+    end
+    local a=assessment or Persistence.assessSaveState(info)
+    session={mission=m,info=info,origin=origin,sourcePath=info.savegameDirectory,
+        map=identity(info),expected=a,blocked=a.pairStatus=="CONFLICT" and a.reason or nil}
+    return true
+end
+function Persistence.noteLoadFailure(reason)
+    if session then session.blocked=session.blocked or tostring(reason) end
+end
+local function destination(s,info)
+    local m=g_currentMission
+    if not s or g_server==nil or m~=s.mission or m.missionInfo~=s.info
+        or not info or info.isValid~=true or s.info.isValid~=true
+        or identity(info)~=s.map or identity(s.info)~=s.map then
+        return nil,"RE_SAVE_SESSION_CONTEXT_CHANGED"
+    end
+    local dest=normalizedDirectory(info.savegameDirectory)
+    if not dest or normalizedDirectory(s.info.savegameDirectory)~=dest then
+        return nil,"RE_SAVE_DESTINATION_CHANGED"
+    end
+    if dest==s.origin then return "DIRECT" end
+    local parent=s.origin:match("^(.*)/savegame%d+$")
+    if parent and parent~="" and dest==parent.."/tempsavegame" then return "GIANTS_STAGING" end
+    return nil,"RE_SAVE_DESTINATION_CHANGED"
+end
+local function writeRefusal(info,reason)
+    local path=Persistence.refusalPath(info)
+    if not path then return false end
+    if fileExists(path) then return true end
+    local ok,xml=pcall(XMLFile.create,REFUSAL_ROOT,path,REFUSAL_ROOT)
+    if not ok or not xml then return false end
+    local ran,result=pcall(function()
+        xml:setInt(REFUSAL_ROOT.."#version",1)
+        xml:setString(REFUSAL_ROOT.."#reason",tostring(reason):sub(1,300))
+        xml:setString(REFUSAL_ROOT.."#mapId",identity(info))
+        return xml:save()
+    end)
+    pcall(xml.delete,xml)
+    if not ran or result==false then return false end
+    local loaded,read=pcall(XMLFile.load,REFUSAL_ROOT,path)
+    if not loaded or not read then return false end
+    local verified,v=pcall(read.getInt,read,REFUSAL_ROOT.."#version",0)
+    pcall(read.delete,read)
+    return verified and v==1
+end
+function Persistence.saveSession(info,history,journal,requiresGeometry)
+    local s=session
+    local mode,why=destination(s,info)
+    -- Unrecognized destination: do not write even a refusal marker.
+    if not mode then return false,why end
+    local function refuse(reason)
+        s.blocked=s.blocked or tostring(reason)
+        if mode=="GIANTS_STAGING" then
+            local ok=writeRefusal(info,s.blocked)
+            return false,s.blocked..(ok and "; STAGED_REFUSAL_MARKER_WRITTEN"
+                or "; STAGED_REFUSAL_MARKER_FAILED")
+        end
+        return false,s.blocked
+    end
+    if s.blocked then return refuse(s.blocked) end
+    local source={savegameDirectory=s.sourcePath,isValid=true,mapId=s.map}
+    local actual=Persistence.assessSaveState(source)
+    if actual.pairStatus=="CONFLICT" then return refuse(actual.reason) end
+    if not sameAssessment(actual,s.expected) then
+        return refuse("RE_SAVE_SOURCE_CHANGED_SINCE_LOAD_OR_PREVIOUS_SAVE")
+    end
+    if mode=="GIANTS_STAGING" then
+        local dest=Persistence.assessSaveState(info)
+        -- Exact paired source may have been copied by the engine.
+        -- Unbound legacy copies cannot be proven equivalent.
+        if dest.state~="NO_PREVIOUS_STATE"
+            and not (actual.pairStatus=="MATCHED" and sameAssessment(actual,dest)) then
+            return refuse("RE_STAGING_DESTINATION_NOT_EMPTY_OR_MATCHING")
+        end
+    end
+    local ran,ok,detail,geoCount,unknown,id=pcall(function()
+        if requiresGeometry then return Persistence.savePair(info,history,journal) end
+        -- Never silently replace a loaded paired source by a standalone
+        -- mechanical-history file just because staging is empty.
+        if actual.pairStatus=="MATCHED" then
+            return false,"RE_SAVE_PAIR_REQUIRES_BOTH_SIDECARS"
+        end
+        return Persistence.save(info,history)
+    end)
+    if not ran or not ok then return refuse(ran and detail or ok) end
+    local saved=Persistence.assessSaveState(info)
+    if saved.pairStatus=="CONFLICT" or (requiresGeometry and saved.reason~=id) then
+        return refuse("RE_SAVE_SESSION_READBACK_FAILED")
+    end
+    -- Promotion is NOT assumed. The next callback checks the original
+    -- slot against the state actually read back from this callback.
+    s.expected=saved
+    return true,detail,geoCount,unknown,id,mode
+end
+
 function Persistence.save(missionInfo, history, options)
     if g_server == nil or history == nil or missionInfo == nil
         or missionInfo.isValid ~= true then

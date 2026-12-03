@@ -65,6 +65,9 @@ function RealismExtensionsCore:loadMap()
     self.geometryJournalExpectedFromHistory=false
     self.terrainSaveLoadState=nil
     self.terrainSaveNoticeElapsedMs=0
+    if RealismExtensionsTerrainPersistence then
+        RealismExtensionsTerrainPersistence.resetSaveSession()
+    end
 
     if RealismExtensionsTerrainRecovery ~= nil
         and type(RealismExtensionsTerrainRecovery.resetRuntimeState) == "function" then
@@ -130,6 +133,8 @@ function RealismExtensionsCore:loadMap()
         local info=g_currentMission and g_currentMission.missionInfo
         local a=RealismExtensionsTerrainPersistence.assessSaveState(info)
         self.terrainSaveLoadState=a
+        local bound,bindReason=RealismExtensionsTerrainPersistence.beginSaveSession(info,a)
+        if not bound then RealismExtensionsDiagnostics.warn("TerrainSaveSource | "..tostring(bindReason)) end
         local message="TerrainSaveLoad | "..a.state.." reason="..tostring(a.reason)
             .." history="..tostring(a.historyPresent).." geometry="..tostring(a.geometryPresent)
             .."; "..a.message
@@ -153,6 +158,7 @@ function RealismExtensionsCore:loadMap()
                 "restored terrain history cells=" .. tostring(detail)
             )
         elseif detail ~= "no persisted terrain history" then
+            RealismExtensionsTerrainPersistence.noteLoadFailure(detail)
             RealismExtensionsDiagnostics.verbose(
                 "terrain history not restored: " .. tostring(detail)
             )
@@ -178,12 +184,14 @@ function RealismExtensionsCore:loadMap()
                 RealismExtensionsTerrainRuntime.geometryJournal.stats.reloadOwnershipDriftDowngraded or 0
             ))
         elseif RealismExtensionsTerrainRuntime.geometryJournal.quarantined then
+            RealismExtensionsTerrainPersistence.noteLoadFailure(restored)
             RealismExtensionsDiagnostics.warn(
                 "Terrain MAIN journal QUARANTINED on load: "
                 ..tostring(restored)
                 .."; native recovery and new RE MAIN writes denied"
             )
         elseif restored ~= "no persisted geometry journal" then
+            RealismExtensionsTerrainPersistence.noteLoadFailure(restored)
             RealismExtensionsDiagnostics.verbose(
                 "geometry journal not restored: "..tostring(restored)
             )
@@ -349,12 +357,14 @@ function RealismExtensionsCore:update(dt)
                         RealismExtensionsTerrainRuntime.geometryJournal.stats.reloadOwnershipDriftDowngraded or 0
                     ))
                 elseif RealismExtensionsTerrainRuntime.geometryJournal.quarantined then
+                    jp.noteLoadFailure(restored)
                     RealismExtensionsDiagnostics.warn(
                         "Terrain MAIN journal QUARANTINED after deferred load: "
                         ..tostring(restored)
                         .."; native recovery and new RE MAIN writes denied"
                     )
                 else
+                    if restored~="no persisted geometry journal" then jp.noteLoadFailure(restored) end
                     RealismExtensionsDiagnostics.info(
                         "native journal ready; no trusted sidecar: "..tostring(restored)
                     )
@@ -1215,6 +1225,9 @@ function RealismExtensionsCore:deleteMap()
     self.geometryJournalExpectedFromHistory=false
     self.terrainSaveLoadState=nil
     self.terrainSaveNoticeElapsedMs=0
+    if RealismExtensionsTerrainPersistence then
+        RealismExtensionsTerrainPersistence.resetSaveSession()
+    end
 
     if RealismExtensionsTerrainRecovery ~= nil
         and type(RealismExtensionsTerrainRecovery.resetRuntimeState) == "function" then
@@ -1259,23 +1272,23 @@ function RealismExtensionsCore.saveToXMLFile(missionInfo)
     local rt=RealismExtensionsTerrainRuntime
     local pairSaved=false
     if requiresGeometry then
-        -- Never advance just the mechanical-history file if the MAIN
-        -- journal is absent, pending or quarantined. GIANTS normal save
-        -- remains untouched; preserve existing RE provenance on failure.
-        local ok,detail,geoCount,unknown,id=persistence.savePair(
-            missionInfo,rt.history,rt.geometryJournal)
+        -- Check the loaded source as well as the actual callback path.
+        -- GIANTS save remains independent. Refused staging is marked so
+        -- promotion cannot silently turn known loss into a fresh state.
+        local ok,detail,geoCount,unknown,id,mode=persistence.saveSession(
+            missionInfo,rt.history,rt.geometryJournal,true)
         if ok then
             pairSaved=true
             RealismExtensionsDiagnostics.info(string.format(
-                "TerrainSavePair | MATCHED id=%s history=%d geometry=%d unknown=%d",
-                tostring(id),detail or 0,geoCount or 0,unknown or 0))
+                "TerrainSavePair | MATCHED id=%s history=%d geometry=%d unknown=%d pathMode=%s",
+                tostring(id),detail or 0,geoCount or 0,unknown or 0,tostring(mode)))
         else
             RealismExtensionsDiagnostics.warn(
                 "TerrainSavePair | RE sidecar save refused or incomplete: "
                 ..tostring(detail).."; GIANTS save unaffected; do not assume coherent RE backup")
         end
     else
-        local ok,detail=persistence.save(missionInfo,rt.history)
+        local ok,detail=persistence.saveSession(missionInfo,rt.history,nil,false)
         if ok then
             RealismExtensionsDiagnostics.verbose("saved terrain history cells="..tostring(detail))
         else

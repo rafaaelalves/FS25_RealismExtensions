@@ -385,6 +385,91 @@ assertConflict()
 files[historyPath]=newH;files[geometryPath]=newG
 assert(P.inspectSavePair(info)=="MATCHED")
 
+-- Real FS25 callback uses a temporary sibling directory. An empty
+-- destination must not hide a conflict in the loaded source slot.
+local src="/profile/savegame2"
+local dst="/profile/tempsavegame"
+local owner={mapId=info.mapId,savegameDirectory=src,isValid=true}
+g_currentMission={missionInfo=owner}
+local dest={mapId=owner.mapId,savegameDirectory=dst,isValid=true}
+local sh,sg=P.getPath(owner),P.getGeometryPath(owner)
+local dh,dg=P.getPath(dest),P.getGeometryPath(dest)
+local sm,dm=P.refusalPath(owner),P.refusalPath(dest)
+local function cleanStage()
+    files[dh]=nil;files[dg]=nil;files[dm]=nil
+end
+local function begin(ha,ga)
+    cleanStage();files[sh]=ha;files[sg]=ga;files[sm]=nil
+    owner.savegameDirectory=src
+    assert(P.beginSaveSession(owner))
+    owner.savegameDirectory=dst
+end
+local function promote()
+    files[sh]=files[dh];files[sg]=files[dg];files[sm]=files[dm]
+    cleanStage();owner.savegameDirectory=src
+end
+begin(oldH,newG)
+local ok,why=P.saveSession(dest,h,journal,true)
+assert(not ok and why:find("STAGED_REFUSAL_MARKER_WRITTEN",1,true))
+assert(files[sh]==oldH and files[sg]==newG)
+assert(files[dh]==nil and files[dg]==nil and files[dm])
+promote()
+assert(P.assessSaveState(owner).state=="CONFLICT")
+local rejected=geoApi.new(42,{unitM=1})
+assert(not P.loadGeometryJournal(owner,rejected,false) and rejected.quarantined)
+local noHistory=RealismExtensionsSpatialHistory.new({cellSizeM=0.2,maxCells=100})
+assert(not P.load(owner,noHistory) and noHistory.count==0)
+-- Marker propagates even when both old sidecars were lost.
+assert(P.beginSaveSession(owner))
+owner.savegameDirectory=dst
+assert(not P.saveSession(dest,h,journal,true) and files[dm])
+-- Coherent older backup is still allowed, then promotion must be
+-- observed before a subsequent save. No global counter.
+begin(oldH,oldG)
+local yes,_,_,_,id,mode=P.saveSession(dest,h,journal,true)
+assert(yes and mode=="GIANTS_STAGING" and id)
+assert(files[sh]==oldH and files[sg]==oldG and not files[dm])
+promote()
+assert(P.inspectSavePair(owner)=="MATCHED")
+owner.savegameDirectory=dst
+assert(P.saveSession(dest,h,journal,true))
+promote()
+-- Same session cannot silently accept an externally rolled-back pair.
+files[sh]=oldH;files[sg]=oldG
+owner.savegameDirectory=dst
+assert(not P.saveSession(dest,h,journal,true) and files[dm])
+-- Refuse a different slot before touching anything there.
+begin(newH,newG)
+owner.savegameDirectory="/profile/savegame3"
+local foreignDest={mapId=owner.mapId,isValid=true,savegameDirectory=owner.savegameDirectory}
+assert(not P.saveSession(foreignDest,h,journal,true))
+assert(not files[P.refusalPath(foreignDest)] and not files[P.getPath(foreignDest)])
+-- Ordinary absent-state fresh installation still succeeds.
+begin(nil,nil)
+assert(P.saveSession(dest,empty,emptyJ,true))
+promote()
+assert(P.inspectSavePair(owner)=="MATCHED")
+-- No false fresh state after a failed journal export / interrupted save.
+begin(newH,newG)
+assert(not P.saveSession(dest,h,nil,true) and files[dm])
+begin(newH,newG)
+P.noteLoadFailure("native history mismatch")
+assert(not P.saveSession(dest,h,journal,true) and files[dm])
+begin(newH,newG)
+assert(not P.saveSession(dest,h,nil,false) and files[dm])
+-- Marker write failure is reported and not treated as protection.
+begin(oldH,newG)
+local oldCreate=XMLFile.create
+XMLFile.create=function(name,path,root)
+    if path==dm then return nil end
+    return oldCreate(name,path,root)
+end
+local fail,reason=P.saveSession(dest,h,journal,true)
+assert(not fail and reason:find("STAGED_REFUSAL_MARKER_FAILED",1,true))
+XMLFile.create=oldCreate
+P.resetSaveSession()
+assert(not P.saveSession(dest,h,journal,true))
+g_currentMission={missionInfo=info}
 -- Clients never write authoritative history or geometry journal.
 g_server=nil
 local clientOk=RealismExtensionsTerrainPersistence.save(g_currentMission.missionInfo,h)
