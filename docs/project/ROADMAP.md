@@ -2,6 +2,8 @@
 
 The roadmap is intentionally capability-driven, not version-date driven.
 
+Current terrain execution priorities and evidence are maintained in [TERRAIN_RESUME.md](TERRAIN_RESUME.md) and [CURRENT_HANDOFF.md](CURRENT_HANDOFF.md). As of 2026-12-03, automatic private agricultural recovery is CI-approved, awaiting live validation; no production writer enabled. Do not treat the original progression below as a list of completed milestones.
+
 ## 0.0.x — Foundation and research
 
 - establish repository/CI/contracts;

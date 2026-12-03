@@ -1,6 +1,10 @@
 # Project status
 
-Updated: 2026-10-09
+Updated: 2026-12-03
+
+## Current experimental terrain branch (2026-12-03)
+
+For current development, see [TERRAIN_RESUME.md](TERRAIN_RESUME.md) and [CURRENT_HANDOFF.md](CURRENT_HANDOFF.md). CI #1929 passes on the private automatic agricultural cycle; live acceptance is pending for workedAuto and fineAuto. MAIN single/adjacent edits, exact agricultural closure, staged persistence and independent ray convergence were validated live in earlier builds. Production MAIN writer stays disabled; fine access and live credit/ownership remain release blockers. Sections below describe historical main/PTO checkpoint, not the current experimental branch defaults.
 
 ## Native PTO consolidation checkpoint (2026-10-09)
 

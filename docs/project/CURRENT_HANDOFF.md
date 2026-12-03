@@ -1,4 +1,10 @@
-# Current development handoff — experimental terrain, 2026-11-13
+# Current development handoff — experimental terrain
+
+**Resume entry point:** [TERRAIN_RESUME.md](TERRAIN_RESUME.md). The sections below are dated evidence/history, not independently current task instructions.
+
+## 03-Dec-2026 — continuity checkpoint
+
+CI #1929 PASS (run47216257013, head88ea55d; all harnesses, ZIP/upload). Updated project status/roadmap and README navigation; see TERRAIN_RESUME for branch identities, evidence matrix, ownership, no-repeat tests, next acceptance and continuation policy. No gameplay writer enabled. RC PR59 head observed 670f8a4; last live RC differs, no RC changes here.
 
 ## 03-Dec-2026 — automatic private agricultural admission
 

@@ -25,11 +25,12 @@ Version `0.0.1.0` is an active development line.
 `TerrainDeformation` has a validated wheel-based baseline in `main`, but the module is intentionally still open while low-speed invariance, dual/twin behavior, crawler support and AI/implement parity are completed.
 
 Start here:
-1. `docs/project/CURRENT_HANDOFF.md` — exact active development handoff.
-2. `docs/project/PROJECT_STATUS.md` — current state and completion blockers.
-3. `docs/project/OWNERSHIP.md` — normative phenomenon ownership.
-4. `docs/project/ARCHITECTURE.md` — boundaries and module rules.
-5. `docs/project/ROADMAP.md` — capability roadmap.
+1. `docs/project/TERRAIN_RESUME.md` — concise terrain checkpoint, evidence, and next steps.
+2. `docs/project/CURRENT_HANDOFF.md` — exact active development handoff.
+3. `docs/project/PROJECT_STATUS.md` — current state and completion blockers.
+4. `docs/project/OWNERSHIP.md` — normative phenomenon ownership.
+5. `docs/project/ARCHITECTURE.md` — boundaries and module rules.
+6. `docs/project/ROADMAP.md` — capability roadmap.
 
 ## Relationship with RealismCompatibility
 
@@ -72,7 +73,7 @@ The RE terrain history is **per save**, not in `modSettings`. With the terrain m
 - `realismExtensionsTerrain.xml` — mechanical terrain history.
 - `realismExtensionsGeometryJournal.xml` — MAIN geometry provenance and recovery fences (when enabled).
 
-Exit the game, ZIP the **whole** savegame folder and keep it intact. To restore, replace the entire folder rather than merging XMLs from different dates. A complete older backup is valid. An older backup made before RE recorded any terrain state may contain neither XML; RE cannot distinguish that from a first installation. It starts new observation without reconstructing earlier ruts. The game terrain is not rewritten by loading RE history. Mixed paired files are refused; restore both from the same backup. Do not manually delete one to bypass the warning. Built-in GIANTS backup inclusion of extra mod files has not yet been verified. Experimental witness XML, if present, is research evidence, not normal terrain ownership.
+Exit the game, ZIP the **whole** savegame folder and keep it intact. To restore, replace the entire folder rather than merging XMLs from different dates. A complete older backup is valid. An older backup made before RE recorded any terrain state may contain neither XML; RE cannot distinguish that from a first installation. It starts new observation without reconstructing earlier ruts. The game terrain is not rewritten by loading RE history. Mixed paired files are refused; restore both from the same backup. Do not manually delete one to bypass the warning. Built-in GIANTS backup inclusion of extra mod files has not yet been verified. Experimental witness XML, if present, is research evidence, not normal terrain ownership. If `realismExtensionsTerrainSaveRefused.xml` exists, the previous staged save was refused; restore an intact whole-folder backup. The marker is a diagnostic, not a backup of lost XMLs.
 
 **PT-BR:** saia do jogo, compacte a pasta `savegameN` inteira e, ao restaurar, substitua a pasta completa. Os dois XMLs do terreno do RE ficam dentro do save, não em `modSettings`. Um backup feito antes de o RE gravar esses arquivos não terá o histórico anterior. O RE avisa e inicia novo acompanhamento, sem tentar adivinhar ou reparar os sulcos antigos. Se os arquivos forem de gravações diferentes, restaure ambos do mesmo backup. O log registra o diagnóstico; no perfil experimental, `reTerrainTrial saveState` mostra a situação no carregamento e no disco. A notificação local não bloqueia a partida. O comportamento do backup automático da GIANTS ainda precisa ser confirmado.
 
