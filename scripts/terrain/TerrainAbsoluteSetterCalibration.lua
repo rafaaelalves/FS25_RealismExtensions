@@ -7,7 +7,7 @@ RealismExtensionsTerrainAbsoluteSetterCalibration =
 local Cal=RealismExtensionsTerrainAbsoluteSetterCalibration
 Cal.REQUEST_M=0.0015
 Cal.used=Cal.used==true
-Cal.VERSION=6
+Cal.VERSION=7
 Cal.pendingWitness=nil
 Cal.persistRequested=false
 Cal.witnessSaveAttempted=false
@@ -848,6 +848,7 @@ local function workFail(s,why)
     return false
 end
 function Cal.resetWorkedTrial()
+    if Cal.abortWorkedSettled then Cal.abortWorkedSettled("MISSION_UNLOAD") end
     worked=nil
 end
 local function workGuard(s,clearContacts)
@@ -1062,24 +1063,7 @@ function Cal.workedStatus()
     report(s.observer.summary())
     return s.state=="OBSERVING" and ready==true
 end
-function Cal.applyWorkedTrial(confirmation)
-    local s=worked
-    if confirmation~="COPY" or not s or s.state~="OBSERVING" then
-        return false,report("WORKED APPLY OBSERVING_COPY_REQUIRED")
-    end
-    local ok,clear=pcall(workGuard,s,false)
-    if not ok or not clear then return workFail(s,"APPLY_CONTEXT_CHANGED") end
-    local p,ready,terminal=workedReadiness(s)
-    if not ready then
-        return false,report("WORKED APPLY NO_COMPLETED_PASS_QUANTUM_OR_FRESH_PASS")
-    end
-    if s.calls~=2+s.completedUps or s.completedUps>=(s.full and 2 or 1) then
-        return workFail(s,"APPLY_CALL_LIMIT_CHANGED")
-    end
-    local beforeCalls=s.calls
-    local final=s.full and s.completedUps==1
-    ok,clear=pcall(workGuard,s,true)
-    if not ok or not clear then return false,report("WORKED APPLY WAIT_CLEAR_CONTACTS") end
+local function executeWorkedUp(s,beforeCalls,final)
     s.state="APPLYING" -- consume before calling the executor
     local E=RealismExtensionsTerrainWorkedRecoveryExecutor
     local up=E.new({journal=s.j,budget=s.b,observer=s.observer,preDamage=s.preDamage,
@@ -1119,7 +1103,9 @@ function Cal.applyWorkedTrial(confirmation)
         if s.calls>=3 then s.ctx.journal:quarantine("DISPOSABLE_WORKED_UP_UNVERIFIED") end
         return workFail(s,ran and out and out.reason or out)
     end
-    local receipt=out.receipts[1]
+    return true,out.receipts[1]
+end
+local function finishWorkedUp(s,receipt,final,terminal)
     s.completedUps=s.completedUps+1
     if s.full then
         if not final then
@@ -1167,6 +1153,163 @@ function Cal.applyWorkedTrial(confirmation)
     report(string.format("WORKED RESULT matched=true calls=3 down=2 up=1 key=%s actualRaiseM=%.12f remainingDepthM=%.12f remainingCreditM=%.12f MAIN_ONLY PRIVATE NO_WITNESS QUIT_COPY_WITHOUT_SAVE",
         s.key,receipt.actualRaiseM,s.originalY-receipt.afterY,receipt.remainingCreditM))
     return true,"WORKED_IMMEDIATE_PRIVATE_ONLY"
+end
+
+-- Optional asynchronous UP admission for the existing full private
+-- experiment. DOWN preparation remains the already validated immediate
+-- two-step path. No new work credit while a pending UP settles.
+local function settledWorkedFail(s,reason)
+    if s.settling then s.settling.sequence:stop(reason) end
+    s.settling=nil
+    s.ctx.journal:quarantine("DISPOSABLE_WORKED_SETTLEMENT_UNVERIFIED")
+    return workFail(s,reason)
+end
+local function settledWorkedReference(s,a)
+    if not workGuard(s,true) or s.mission.terrainRootNode~=s.terrain
+        or setTerrainHeightAtWorldPos~=a.setter
+        or RealismExtensionsTerrainWheelCollisionProbe~=a.ray
+        or a.ray.scanMainRay~=a.scan
+        or RealismExtensionsTerrainNativeQueueProbe~=a.qp
+        or RealismExtensionsTerrainNativeSpatialProbe~=a.sp
+        or s.j~=a.j or s.b~=a.b or s.observer~=a.observer
+        or s.j.pendingCount~=0 or s.j.reservedObservationSlots~=0
+        or s.j.recoveryProofs[s.key]~=nil then return false end
+    -- The outer full 7x7 expected envelope is exact in this opt-in
+    -- path, not just the sequence's central 3x3 or WORK_EPS.
+    for _,v in ipairs(s.points) do
+        if s.ctx.journal:getHeight(v.x,v.z)~=v.y
+            or s.j.pendingByVertex[v.key]~=nil then return false end
+        if v.key~=s.key and (s.j.observations[v.key]~=nil
+            or s.j.recoveryFences[v.key]~=nil or s.b.entries[v.key]~=nil) then return false end
+    end
+    local item=s.b.entries[s.key]
+    local owner=s.j.observations[s.key]
+    local f=s.j.recoveryFences[s.key]
+    if item~=a.item or not item or item.mode~="TARGET" or item.pending
+        or item.epochTicket or item.committedM~=s.originalY-s.center.y then return false end
+    if not a.receipt then
+        local p,ready,terminal=workedReadiness(s)
+        return s.calls==a.beforeCalls and s.center.y==a.beforeY
+            and owner==a.owner and f==a.fence
+            and owner and owner.owned==true and owner.preREHeightM==s.originalY
+            and owner.observedHeightM==a.beforeY
+            and ready and terminal==a.terminal and p
+            and p.beforeY==a.beforeY and p.creditM==a.credit and p.passes==a.passes
+            and s.observer.credits[s.key]==a.creditRow
+    end
+    local v=a.receipt
+    local anchor=item.recoveryAnchor
+    if s.calls~=a.beforeCalls+1 or s.center.y~=v.afterY
+        or f~=a.postFence or anchor~=a.postAnchor or not f or not anchor
+        or f.trusted~=true or f.accounted~=true or f.pendingProof
+        or f.completed~=v.completed or f.originalY~=s.originalY
+        or f.observedHeightM~=v.afterY or f.x~=s.ctx.x or f.z~=s.ctx.z
+        or item.recoveryEpochPending~=true or item.debtM~=0
+        or item.demandTargetM~=item.committedM or item.authorizedTargetM~=nil
+        or anchor.journal~=s.j or anchor.key~=s.key
+        or anchor.originalY~=s.originalY or anchor.afterY~=v.afterY
+        or anchor.recoveredDepthM~=item.committedM or anchor.completed~=v.completed
+        or anchor.x~=f.x or anchor.z~=f.z then return false end
+    if a.final then
+        return owner==nil and item.committedM==0 and s.observer.creditCount==0
+            and s.observer.credits[s.key]==nil
+    end
+    local p=s.observer.previewCredit(s.j,s.key,s.q)
+    return owner==a.owner and s.observer.partialReference(s.j,s.key,s.b)
+        and p and p.beforeY==v.afterY and p.creditM==v.remainingCreditM
+        and p.passes==a.passes and s.observer.creditCount==1
+end
+local function armWorkedSettled(s,p,terminal,final)
+    local S=RealismExtensionsTerrainMainSettledSequence
+    local ray=RealismExtensionsTerrainWheelCollisionProbe
+    if not s.full or not S or not ray or type(ray.scanMainRay)~="function"
+        or s.mission.terrainRootNode~=s.terrain or not finite(s.measuredDownM) then
+        return false,report("WORKED SETTLED FULL_CONTEXT_REQUIRED")
+    end
+    local after=final and s.originalY or s.originalY-s.measuredDownM
+    if after-s.center.y~=s.measuredDownM or p.creditM<s.measuredDownM then
+        return false,report("WORKED SETTLED EXACT_MEASURED_STEP_REQUIRED")
+    end
+    local a={beforeCalls=s.calls,beforeY=s.center.y,afterY=after,
+        final=final,terminal=terminal,credit=p.creditM,passes=p.passes,
+        item=s.b.entries[s.key],owner=s.j.observations[s.key],fence=s.j.recoveryFences[s.key],
+        creditRow=s.observer.credits[s.key],j=s.j,b=s.b,observer=s.observer,
+        ray=ray,scan=ray.scanMainRay,setter=setTerrainHeightAtWorldPos,
+        qp=RealismExtensionsTerrainNativeQueueProbe,sp=RealismExtensionsTerrainNativeSpatialProbe}
+    local function guard()return settledWorkedReference(s,a)==true end
+    local seq,why=S.new({unitM=s.unit,quantumM=s.q,
+        steps={{x=s.ctx.x,z=s.ctx.z,beforeY=a.beforeY,afterY=after,direction="UP"}},
+        explicitResearchPermission=true,disposableSaveConfirmed=true,privateLedgerConfirmed=true,
+        readHeight=function(x,z)return s.ctx.journal:getHeight(x,z) end,
+        verifyExclusive=guard,
+        scanRay=function(x,z,u)return a.scan(s.mission,x,z,u) end,
+        applyVerifiedStep=function(step)
+            if not guard() or step.beforeY~=a.beforeY or step.afterY~=a.afterY then
+                return nil,"WORKED_SETTLED_PRECONDITION_CHANGED"
+            end
+            local ok,v=executeWorkedUp(s,a.beforeCalls,a.final)
+            if not ok then return nil,"WORKED_SETTLED_EXECUTOR_FAILED" end
+            if not v or v.beforeY~=a.beforeY or v.afterY~=a.afterY
+                or v.actualRaiseM~=s.measuredDownM or v.completed~=a.final then
+                return nil,"WORKED_SETTLED_EXACT_RECEIPT_MISMATCH"
+            end
+            a.receipt=v;a.postFence=s.j.recoveryFences[s.key];a.postAnchor=a.item.recoveryAnchor
+            s.state="SETTLING"
+            if not guard() then return nil,"WORKED_SETTLED_POST_REFERENCE_CHANGED" end
+            return {verified=true,beforeY=v.beforeY,afterY=v.afterY}
+        end})
+    if not seq then return false,report("WORKED SETTLED REFUSED "..tostring(why)) end
+    a.sequence=seq;s.settling=a;s.state="SETTLING"
+    -- Do not accept another pass or manual UP until collision settlement.
+    s.settledMode=true
+    return true,report("WORKED SETTLED ARMED; one funded UP on next update, then read-only collision verification; keep area clear")
+end
+function Cal.applyWorkedTrial(confirmation,settled)
+    local s=worked
+    if confirmation~="COPY" or not s or s.state~="OBSERVING" then
+        return false,report("WORKED APPLY OBSERVING_COPY_REQUIRED")
+    end
+    local ok,clear=pcall(workGuard,s,false)
+    if not ok or not clear then return workFail(s,"APPLY_CONTEXT_CHANGED") end
+    local p,ready,terminal=workedReadiness(s)
+    if not ready then return false,report("WORKED APPLY NO_COMPLETED_PASS_QUANTUM_OR_FRESH_PASS") end
+    if s.calls~=2+s.completedUps or s.completedUps>=(s.full and 2 or 1) then
+        return workFail(s,"APPLY_CALL_LIMIT_CHANGED")
+    end
+    local beforeCalls=s.calls
+    local final=s.full and s.completedUps==1
+    ok,clear=pcall(workGuard,s,true)
+    if not ok or not clear then return false,report("WORKED APPLY WAIT_CLEAR_CONTACTS") end
+    if settled or s.settledMode then
+        -- Once selected, never fall back to unsynchronized UP.
+        return armWorkedSettled(s,p,terminal,final)
+    end
+    local ran,receipt=executeWorkedUp(s,beforeCalls,final)
+    if not ran then return false end
+    return finishWorkedUp(s,receipt,final,terminal)
+end
+function Cal.updateWorkedSettled()
+    local s=worked
+    local a=s and s.settling
+    if not a then return end
+    local ok,advanced,why=pcall(a.sequence.update,a.sequence,s.mission.time)
+    if not ok or not advanced then return settledWorkedFail(s,ok and why or advanced) end
+    if a.sequence.state=="COMPLETE" then
+        local checked,valid=pcall(settledWorkedReference,s,a)
+        if not checked or not valid or not a.receipt or a.sequence.settled~=1 then
+            return settledWorkedFail(s,"WORKED_SETTLED_FINAL_REFERENCE_CHANGED")
+        end
+        s.settling=nil
+        report(string.format("WORKED SETTLED CONFIRMED key=%s actualRaiseM=%.12f confirmedMs=%.3f creditRemainingM=%.12f MAIN_RAY_ONLY",
+            s.key,a.receipt.actualRaiseM,a.sequence.receipts[1].confirmedMs,a.receipt.remainingCreditM))
+        -- The fresh-pass boundary now follows collision confirmation,
+        -- rather than the earlier geometry receipt.
+        return finishWorkedUp(s,a.receipt,a.final,a.terminal)
+    end
+end
+function Cal.abortWorkedSettled(reason)
+    local s=worked
+    if s and s.settling then return settledWorkedFail(s,reason or "CANCELLED") end
 end
 
 -- Explicit second confirmation AFTER the destructive calibration. Merely

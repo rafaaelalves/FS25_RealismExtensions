@@ -519,4 +519,51 @@ workPass()
 assert(C.applyWorkedTrial("COPY") and calls==3)
 g_currentMission.time=610001
 assert(not C.workedStatus() and not C.applyWorkedTrial("COPY") and calls==3)
+-- Opt-in asynchronous agricultural UP. Same real pass tracker, real
+-- paid ledger and credit transfer; simulated stale collider.
+local function setupWorkedSettled()
+    setupSettled();C.resetWorkedTrial();T.reset();W.reset()
+    op.toolProfile={id="DISC",surfaceRegrade01=0.65}
+    assert(C.startWorkedTrial(fq,"COPY",true) and calls==2)
+    for id,y in pairs(h) do rayHeights[id]=y end
+    workPass()
+    assert(C.workedStatus())
+end
+local function workTick(ms)
+    g_currentMission.time=ms;C.updateWorkedSettled()
+end
+local function syncWorkedRay()for id,y in pairs(h) do rayHeights[id]=y end end
+setupWorkedSettled()
+assert(C.applyWorkedTrial("COPY",true) and calls==2)
+assert(not C.applyWorkedTrial("COPY") and calls==2)
+workTick(11016);assert(calls==3 and h["10:20"]==140-pq)
+workTick(11032);assert(calls==3 and not C.workedStatus())
+-- Pass while collider is stale: it must not count toward the next UP.
+workPass(12000)
+assert(not C.workedStatus() and not C.applyWorkedTrial("COPY") and calls==3)
+syncWorkedRay()
+for _,ms in ipairs({13016,13066,13116,13132}) do workTick(ms) end
+assert(not C.workedStatus() and calls==3)
+workPass(14000);assert(not C.workedStatus())
+workPass(16000);assert(C.workedStatus())
+-- Even the legacy command retains settled mode once selected.
+assert(C.applyWorkedTrial("COPY") and calls==3)
+workTick(17016);assert(calls==4 and h["10:20"]==140)
+syncWorkedRay()
+for _,ms in ipairs({17032,17082,17132,17148}) do workTick(ms) end
+assert(not C.workedStatus() and calls==4 and not rt.geometryJournal.quarantined)
+assert(not C.applyWorkedTrial("COPY") and not C.armPersistence("COPY"))
+for _,mode in ipairs({"queue","contact","timeout","save","halo"}) do
+    setupWorkedSettled()
+    assert(C.applyWorkedTrial("COPY",true))
+    workTick(11016);assert(calls==3)
+    if mode=="queue" then RealismExtensionsTerrainNativeQueueProbe.stats.submissions=1
+    elseif mode=="contact" then blocked=true
+    elseif mode=="save" then C.abortWorkedSettled("SAVE")
+    elseif mode=="halo" then h["7:17"]=140-pq
+    else workTick(71017) end
+    workTick(mode=="timeout" and 71033 or 11032)
+    assert(rt.geometryJournal.quarantined and calls==3 and not C.applyWorkedTrial("COPY"))
+end
+C.resetWorkedTrial()
 print("terrain_absolute_setter_calibration_harness: OK")

@@ -231,6 +231,7 @@ end
 function RealismExtensionsCore:update(dt)
     local cal=RealismExtensionsTerrainAbsoluteSetterCalibration
     if cal and cal.updateSettledPatch then cal.updateSettledPatch() end
+    if cal and cal.updateWorkedSettled then cal.updateWorkedSettled() end
     local ray=RealismExtensionsTerrainWheelCollisionProbe
     if ray and ray.updateLag then ray.updateLag() end
     if ray and ray.updateFine then ray.updateFine() end
@@ -1194,6 +1195,7 @@ end
 function RealismExtensionsCore:deleteMap()
     local cal=RealismExtensionsTerrainAbsoluteSetterCalibration
     if cal and cal.resetSettledPatch then cal.resetSettledPatch() end
+    if cal and cal.resetWorkedTrial then cal.resetWorkedTrial() end
     local ray=RealismExtensionsTerrainWheelCollisionProbe
     if ray and ray.resetLag then ray.resetLag() end
     if ray and ray.resetFine then ray.resetFine() end
@@ -1264,6 +1266,7 @@ addModEventListener(RealismExtensionsCore)
 function RealismExtensionsCore.saveToXMLFile(missionInfo)
     local researchCal=RealismExtensionsTerrainAbsoluteSetterCalibration
     if researchCal and researchCal.abortSettledPatch then researchCal.abortSettledPatch("SAVE_CALLBACK_INTERRUPTED_RESEARCH") end
+    if researchCal and researchCal.abortWorkedSettled then researchCal.abortWorkedSettled("SAVE_CALLBACK_INTERRUPTED_WORKED_SETTLEMENT") end
     if RealismExtensionsConfig == nil
         or RealismExtensionsConfig.modules == nil
         or RealismExtensionsConfig.modules.TerrainDeformation ~= true
