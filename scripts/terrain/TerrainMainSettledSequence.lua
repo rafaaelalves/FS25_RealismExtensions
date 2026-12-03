@@ -5,7 +5,7 @@
 RealismExtensionsTerrainMainSettledSequence =
     RealismExtensionsTerrainMainSettledSequence or {}
 local S=RealismExtensionsTerrainMainSettledSequence
-S.VERSION=1
+S.VERSION=2
 local EPS=0.0001
 local MAX_STEPS=8
 local MAX_POINTS=81
@@ -67,6 +67,22 @@ function S.new(o)
         if simulated[k]~=p.beforeY then return nil,"STEP_CHAIN_REFERENCE_MISMATCH" end
         simulated[k]=p.afterY
         self.steps[#self.steps+1]={x=p.x,z=p.z,key=k,beforeY=p.beforeY,afterY=p.afterY,direction=p.direction}
+    end
+    -- Opt-in only for a distinct-vertex DOWN prefix followed by its
+    -- exact reverse UP. Allow a measured DOWN to refine its paired UP
+    -- reference, never allow arbitrary future targets to be rebased.
+    if o.measuredReverse==true then
+        local n=#self.steps
+        if n%2~=0 then return nil,"MEASURED_REVERSE_REQUIRES_PAIRS" end
+        local seen={}
+        for i=1,n/2 do
+            local a,b=self.steps[i],self.steps[n+1-i]
+            if a.direction~="DOWN" or b.direction~="UP" or a.key~=b.key
+                or a.beforeY~=b.afterY or a.afterY~=b.beforeY or seen[a.key] then
+                return nil,"MEASURED_REVERSE_CHAIN_INVALID"
+            end
+            seen[a.key]=true;a.reverseIndex=n+1-i
+        end
     end
     if call(self.verify)~=true then return nil,"EXCLUSIVITY_UNVERIFIED" end
     return self
@@ -144,6 +160,7 @@ function S:update(now)
         return true,self.state
     end
     if self.state=="RECHECK_SETTLED" then
+        if now-self.started>DEADLINE then return self:stop("COLLISION_TIMEOUT") end
         local aligned,detail=self:scan(step,self.baseline)
         if aligned~=true then return self:stop(aligned==nil and detail or "COLLISION_AGREEMENT_LOST") end
         safe,why=self:guard()
@@ -171,8 +188,19 @@ function S:update(now)
     self.attempts=self.attempts+1
     local receipt,reason=call(self.apply,requested)
     if type(receipt)~="table" or receipt.verified~=true
-        or receipt.beforeY~=step.beforeY or receipt.afterY~=step.afterY then
+        or receipt.beforeY~=step.beforeY or not finite(receipt.afterY) then
         return self:stop(reason or "VERIFIED_RECEIPT_MISMATCH")
+    end
+    if step.reverseIndex then
+        local measured=step.beforeY-receipt.afterY
+        if measured<=0 or math.abs(measured-self.q)>0.000001
+            or measured>self.q+0.000000001 then
+            return self:stop("MEASURED_DOWN_OUTSIDE_RECOVERABLE_QUANTUM")
+        end
+        step.afterY=receipt.afterY
+        self.steps[step.reverseIndex].beforeY=receipt.afterY
+    elseif receipt.afterY~=step.afterY then
+        return self:stop("VERIFIED_RECEIPT_MISMATCH")
     end
     self.envelope[step.key].y=step.afterY
     safe,why=self:guard()
