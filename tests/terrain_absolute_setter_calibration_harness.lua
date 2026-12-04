@@ -837,3 +837,37 @@ searchSetup();assert(RS.arm(rq,"COPY"))
 searchTick(610001);assert(not RS.isSearching() and calls==0 and not C.used)
 RS.reset();C.resetWorkedTrial()
 print("regional session selector: OK")
+
+-- Full integrated lifecycle with only the runtime swept-contact pathway.
+-- No 2m synthetic footprint or previous legacy broad demand can fund it.
+searchSetup()
+rt.absoluteShadow=assert(RealismExtensionsTerrainAbsoluteHeightPlanner.new({unitM=1}))
+assert(RS.arm(rq,"COPY"))
+local shortWide={available=true,supportWidthM=0.85,footprintLengthM=0.30,
+    dirX=1,dirZ=0,pathContinuity=true,sweptContacts=true}
+for i=-2,2 do
+    assert(rt.absoluteShadow:observe("runtime:"..i,10+i*0.2,20,0.03,0,nil,shortWide))
+end
+local raster=assert(rt.absoluteShadow:projectMain(10,20))
+assert(raster.sweptCoverage01>=0.75 and raster.researchTargetM>=2*rq)
+assert(rt.absoluteShadow.stats.maxMainCellCoverage01<0.30)
+assert(rt.absoluteShadow.stats.sweepSamples==5)
+searchTick(10016);searchTick(10516)
+assert(RS.current.state=="SELECTED" and C.used and calls==0)
+searchTick(10532);searchTick(10548);assert(calls==1);syncWorkedRay()
+for _,ms in ipairs({10564,10614,10664,10680}) do searchTick(ms) end
+searchTick(10696);assert(calls==1)
+searchTick(10712);assert(calls==2);syncWorkedRay()
+for _,ms in ipairs({10728,10778,10828,10844}) do searchTick(ms) end
+assert(h["10:20"]==140-2*measured)
+workPass(11000);assert(C.workedStatus())
+searchTick(12016);searchTick(12516);assert(calls==2)
+searchTick(12532);assert(calls==3);syncWorkedRay()
+for _,ms in ipairs({12548,12598,12648,12664}) do searchTick(ms) end
+workPass(13000);searchTick(14016);assert(calls==3)
+workPass(15000);searchTick(16016);searchTick(16516);assert(calls==3)
+searchTick(16532);assert(calls==4);syncWorkedRay()
+for _,ms in ipairs({16548,16598,16648,16664}) do searchTick(ms) end
+assert(h["10:20"]==140 and calls==4 and not rt.geometryJournal.quarantined)
+RS.reset();C.resetWorkedTrial()
+print("runtime swept demand -> settled DOWN -> real work -> exact UP: OK")

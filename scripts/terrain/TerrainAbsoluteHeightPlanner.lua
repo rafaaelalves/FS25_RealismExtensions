@@ -602,7 +602,7 @@ function Planner:projectMain(ix,iz)
     end
     local eligible=broadCoverage+1e-9>=self.minMainCellCoverage01
     if sweepArea>0 and count==0 then count=1 end
-    return {x=x,z=z,cellCount=count,inspectedMembers=inspected,
+    return {x=x,z=z,cellCount=count,inspectedMembers=inspected,inspectedSweepTiles=tileInspected,
         modeledCoverage01=coverage,broadModeledCoverage01=broadCoverage,
         sweptCoverage01=sweepCoverage,sweptProjectedDepthM=sweepProjected,sweptTiles=sweepArea,
         projectedNewDepthM=projected,maxSourceDepthM=maxDepth,
@@ -645,7 +645,7 @@ function Planner:planMainPatch(ix,iz,radius,quantumM,maxGradient)
     local diagonal=whole(maxGradient*u*math.sqrt(2))
     local grid,points={},{}
     local function key(x,z) return tostring(x)..":"..tostring(z) end
-    local inspected=0
+    local inspected,sweepInspected=0,0
     local rawSum,quantizedSum=0,0
     for x=ix-radius,ix+radius do
         for z=iz-radius,iz+radius do
@@ -653,6 +653,8 @@ function Planner:planMainPatch(ix,iz,radius,quantumM,maxGradient)
             if p==nil then return nil,why end
             inspected=inspected+(p.inspectedMembers or 0)
             if inspected>32768 then return nil,"PATCH_MEMBER_LIMIT" end
+            sweepInspected=sweepInspected+(p.inspectedSweepTiles or 0)
+            if sweepInspected>262144 then return nil,"PATCH_SWEEP_LIMIT" end
             local cap=p.researchTargetM or 0
             if not finite(cap) or cap<0 or cap>0.10 then
                 return nil,"PATCH_INVALID_PROJECTED_CAP"
@@ -723,7 +725,7 @@ function Planner:planMainPatch(ix,iz,radius,quantumM,maxGradient)
     end
     return {points=points,center=grid[key(ix,iz)],radius=radius,
         quantumM=q,gradientLimit=maxGradient,axialSteps=axial,
-        diagonalSteps=diagonal,sweeps=sweeps,inspectedMembers=inspected,
+        diagonalSteps=diagonal,sweeps=sweeps,inspectedMembers=inspected,inspectedSweepTiles=sweepInspected,
         candidateVertices=count,wholeSteps=stepCount,peakDepthM=peak,
         -- These sums are comparison metrics, not physical soil volumes.
         rawDepthSumM=rawSum,quantizedDepthSumM=quantizedSum,

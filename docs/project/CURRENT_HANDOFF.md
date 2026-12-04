@@ -2,7 +2,11 @@
 
 **Resume entry point:** [TERRAIN_RESUME.md](TERRAIN_RESUME.md). The sections below are dated evidence/history, not independently current task instructions.
 
-## 04-Dec-2026 — continuous modeled contact raster (CI pending)
+## 04-Dec-2026 — swept contact through the integrated research lifecycle (CI pending)
+
+Previous raster head 2d3f934a5b100dafa4795e73f128bc395d141b33 CI #1961/#1962 PASS. New integration harness removes legacy synthetic 2m footprint entirely, arms regional session on empty planner, feeds five runtime-style short wide tire contacts (0.85 x 0.30m) with continuous travel and positive growth, then verifies regional admission, two collision-settled DOWN, fresh agricultural work and two exact UP to original height. Fake engine/ray, not live proof. Aggregate patch sweep inspection limit 262144 in addition to 32768 per projection, no native authority change. No new gameplay requested yet.
+
+## 04-Dec-2026 — continuous modeled contact raster (CI PASS)
 
 CI #1959 initially failed only the new seam fixture: .49/.51 are different .20m logical cells, not one. Corrected fixture to .25m logical grid; no relaxation of source identity. Optimized regional notification to distinct coarse supports of the current stamp rather than all historical tiles, retained original work bbox admission limit, and invalidate only supported tiles possibly intersecting work bbox (full logical source recovery still invalidates all of its evidence).
 
