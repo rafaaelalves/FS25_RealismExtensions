@@ -112,7 +112,7 @@ end
 -- broad contact. MAX across sources at projection, never sum aliases.
 -- A narrow/unknown prior sample cannot be promoted by a later wide one.
 function Planner:creditSweep(source,tiles,delta)
-    local n=0
+    local n,regions=0,{}
     source.sweepTiles=source.sweepTiles or {}
     source.sweepCount=source.sweepCount or 0
     for _,tile in ipairs(tiles) do
@@ -126,6 +126,14 @@ function Planner:creditSweep(source,tiles,delta)
             self.sweepTileCount=self.sweepTileCount+1;n=n+1
         else
             self.stats.sweepTileCapacity=self.stats.sweepTileCapacity+1
+        end
+        if source.sweepTiles[tile.key] then
+            local ix,iz=math.floor(tile.ix/10),math.floor(tile.iz/10)
+            local k=tostring(ix)..":"..tostring(iz)
+            if not regions[k] then
+                regions[k]=true
+                self:noteRegion(ix,iz,true)
+            end
         end
     end
     return n
@@ -293,13 +301,6 @@ function Planner:observe(sourceKey,x,z,cumulativeTargetM,existingDepthM,nextHist
         end
     end
     self:noteRegion(ix,iz,swept or (not canonical and geometryScreen.state=="MAIN_RESEARCH_CANDIDATE"))
-    if swept then
-        -- A footprint may cross the regional boundary. Queue adjacent
-        -- coarse supports actually containing credited tiles.
-        for _,tile in pairs(source.sweepTiles) do
-            self:noteRegion(math.floor(tile.ix/10),math.floor(tile.iz/10),true)
-        end
-    end
     st.sourceIncreases=st.sourceIncreases+1
     st.accumulatedM=st.accumulatedM+delta
     local q=self.verifiedQuantumM
@@ -419,12 +420,15 @@ function Planner:onWorkedArea(geometry)
         minZ=math.min(minZ,p[2]);maxZ=math.max(maxZ,p[2])
     end
     local u=self.unitM
-    local x0,x1=math.floor(minX/u)-3,math.ceil(maxX/u)+3
-    local z0,z1=math.floor(minZ/u)-3,math.ceil(maxZ/u)+3
+    local x0,x1=math.floor(minX/u)-1,math.ceil(maxX/u)+1
+    local z0,z1=math.floor(minZ/u)-1,math.ceil(maxZ/u)+1
     if (x1-x0+1)*(z1-z0+1)>self.maxWorkedVertices then
         st.workAreaRejects=st.workAreaRejects+1
         return nil,"WORK_BBOX_TOO_LARGE"
     end
+    -- Keep the original logical work admission bound. Two additional
+    -- cells of halo cover the maximum 2u rotated contact rectangle.
+    x0,x1,z0,z1=x0-2,x1+2,z0-2,z1+2
     local marginU=margin*lenV/math.abs(det)
     local marginV=margin*lenU/math.abs(det)
     local toClear={}
@@ -435,13 +439,23 @@ function Planner:onWorkedArea(geometry)
                 for key in pairs(vertex.members) do
                     local source=self.sources[key]
                     if source~=nil then
-                        -- Any possible contact with the work bbox revokes
-                        -- only that source's sweep evidence. Intentionally
-                        -- conservative; no unworked area is raised.
+                        -- Invalidate actual supported tiles intersecting
+                        -- the work bbox, even when their source center is
+                        -- outside the worked polygon. Keep unrelated tiles.
+                        -- Bbox is conservative for rotated implements.
                         if source.sweepTiles and source.x>=minX-2*u and source.x<=maxX+2*u
                             and source.z>=minZ-2*u and source.z<=maxZ+2*u then
-                            self:clearSweep(source)
-                            st.sweepInvalidated=st.sweepInvalidated+1
+                            local size=u/10
+                            for k,tile in pairs(source.sweepTiles) do
+                                local tx,tz=tile.ix*size-u*0.5,tile.iz*size-u*0.5
+                                if tx<=maxX and tx+size>=minX and tz<=maxZ and tz+size>=minZ then
+                                    source.sweepTiles[k]=nil
+                                    source.sweepCount=source.sweepCount-1
+                                    self.sweepTileCount=self.sweepTileCount-1
+                                    st.sweepInvalidated=st.sweepInvalidated+1
+                                end
+                            end
+                            if source.sweepCount==0 then source.sweepTiles=nil end
                         end
                         local dx,dz=source.x-g.xs,source.z-g.zs
                         local alpha=(dx*g.vz-dz*g.vx)/det

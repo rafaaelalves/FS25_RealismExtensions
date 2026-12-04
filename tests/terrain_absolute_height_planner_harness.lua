@@ -286,7 +286,9 @@ do
     wide.pathContinuity=true
     assert(p:onWorkedArea({xs=-1,zs=-1,ux=2,uz=0,vx=0,vz=2})==6)
     assert(p.sweepTileCount==0 and not p:projectMain(0,0).researchTargetM)
-    local seam=assert(P.new({unitM=1,logicalCellSizeM=0.2}))
+    -- At 0.25m the logical center .5 straddles the native seam.
+    -- At .20m, .49 and .51 belong to DIFFERENT logical history cells.
+    local seam=assert(P.new({unitM=1,logicalCellSizeM=0.25}))
     assert(seam:observe("same",0.49,0,0.01,0,nil,wide))
     assert(seam:observe("same",0.51,0,0.02,0,nil,wide))
     assert(seam:onHistoryRecovered("same",0.01,0.01))
