@@ -64,6 +64,25 @@ function P.new(o)
     local v=self.grid[best.key]
     if not v then return nil,"PILOT_VERTEX_OUTSIDE_HALO" end
     self.vertex=v
+    -- The agricultural executor uses a 7x7 halo CENTERED ON THE
+    -- selected vertex, not on the original 3x3 region. Capture the
+    -- union before any setter; never infer missing original heights
+    -- after DOWN. A selected corner adds at most 15 vertices (64 total).
+    for ix=best.ix-3,best.ix+3 do for iz=best.iz-3,best.iz+3 do
+        local k=key(ix,iz)
+        if not self.grid[k] then
+            if live.observations[k]~=nil or live.recoveryFences[k]~=nil
+                or live.pendingByVertex[k]~=nil or live.recoveryProofs[k]~=nil then
+                return nil,"PILOT_SELECTED_HALO_NOT_FRESH:"..k
+            end
+            local x,z=ix*u,iz*u
+            local y=live:getHeight(x,z)
+            if not finite(y) then return nil,"PILOT_SELECTED_HALO_HEIGHT_UNAVAILABLE:"..k end
+            local point={key=k,x=x,z=z,original=y,y=y}
+            self.points[#self.points+1]=point;self.grid[k]=point
+        end
+    end end
+    if #self.points>64 then return nil,"PILOT_UNION_HALO_LIMIT" end
     self.limit=math.min(2,best.steps)
     if o.requireTwoSteps==true and self.limit~=2 then return nil,"PILOT_TWO_FUNDED_STEPS_REQUIRED" end
     -- Keep the original 2% added gradient and 12cm concavity gate,
@@ -95,6 +114,7 @@ function P.new(o)
             or c.trialIdle~=true or c.workIdle~=true
             or not yes(c.observersIntact) or not yes(c.contactClear,
                 region.regionIx*u,region.regionIz*u,4.5*u,c.nowMs)
+            or not yes(c.contactClear,v.x,v.z,4.5*u,c.nowMs)
             or not yes(o.verifyExclusive)
             or live.quarantined~=false or live.pendingCount~=0
             or live.reservedObservationSlots~=0 or live.unitM~=u
