@@ -1,4 +1,4 @@
-# Terrain research — restart checkpoint (2026-12-03)
+# Terrain research — restart checkpoint (2026-12-04)
 
 This is a navigation and decision checkpoint, not a replacement for the chronological evidence in [CURRENT_HANDOFF.md](CURRENT_HANDOFF.md). Read both before changing terrain code. Recheck live GitHub head, CI and PR status; historical build IDs below are not promises that they remain latest.
 
@@ -36,7 +36,11 @@ Save pairs REPAIR2 canonical decimal17 exact contents and same ID; V3 research w
 
 Cal V10 adds optional localized HUD milestones for workedAuto, samples contact clearance on every distinct update while its 500ms window is active, requires exact waiting-phase halo and rejects hidden pass starts during preparation. CI #1932 PASS, ZIP artifact ID15780710166. Check latest head and CI, use only approved ZIP. No new live evidence yet; notices are optional, logs remain authoritative.
 
-## Current next live acceptance — no repeat of earlier passed experiments
+## Latest live evidence (2026-12-04; supersedes initial two-stage runbook)
+
+[Full analysis](../research/2026-12-04-fine-contact-and-worked-admission.md): correct #1932, fineAuto selection and completion live PASS, actual3 same-wheel contacts16.56–20.07mm below ray, all81 unchanged, frozen RE classification air -2.94C. Limited negative result; not proof against fine access. workedAuto refused at outer halo vertex377:390 before writes; no automatic cycle exercised. Next test ONLY workedAuto, same approved functional ZIP, fresh disposable site (suggest previous center313:390, confirm actual admission), preferably unfrozen, no AI/CP working, no save. Exact FRESH_HALO_REQUIRED refusal before arm does not consume one-shot; may relocate once without restarting, no deletion of journal. Future fine comparison when unfrozen/deformable, not repeat now. Older instructions below document original test plan, not current next test.
+
+## Original live acceptance — no repeat of earlier passed experiments
 
 Use green CI artifact, same modlist, fresh disposable copy, no save/restart. Detailed current [live acceptance runbook](../research/2026-12-03-live-acceptance-runbook.md) supersedes older command sequences. Roadmap T0–T7 in ROADMAP.md. Test `fineAuto` FIRST in a separate place, then `workedAuto 0.0038910505836576 COPY` after fine RESULT/abort. See [runbook](../research/2026-12-03-worked-settled-recovery.md) and [fine observation](../research/2026-12-03-fine-wheel-observation.md). Fine: arm on foot near tractor, straight <=7km/h within12m, no implement, keep moving clear; actual same-wheel contact required. Worked: on foot at field point, all vehicles clear, wait WORKED START READY, implement performs actual tillage over mark, lift and move entire combination clear (> guard radius and contact footprint), wait automatic UP confirmation before next pass (HUD partial/complete notices if available; logs authoritative). Subsequent real passes until final WORKED FULL RESULT matched=true / WORKED AUTO GATE COMPLETE. No manual UP, no repeated persistence/lag/old agricultural trials. If refusal/timeout, preserve log; do not keep trying same copy. Fine may remain inconclusive; no need to repeat blindly. Full runbook details evolve with code; recheck current head first.
 

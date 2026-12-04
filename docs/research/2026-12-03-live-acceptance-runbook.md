@@ -1,5 +1,9 @@
 # Consolidated live acceptance — fineAuto + workedAuto (03-Dec-2026)
 
+## 04-Dec update
+
+The first stage was completed in live #1932, with 3 accepted contacts and no sampled ray/MAIN change in frozen conditions. Do not repeat A now. B refused before any write due to FRESH_HALO_REQUIRED at377:390; see [evidence and next procedure](2026-12-04-fine-contact-and-worked-admission.md). Only B remains, same approved build. A pre-write exact fresh-halo refusal does not consume one-shot; choose another site once, no bypass. Earlier runbook below retained as historical procedure.
+
 ## Purpose / scope
 One disposable singleplayer session, two independent experiments. A: obtain actual same-wheel native contact and fine-scale differential ray evidence. B: verify real completed tillage passes automatically fund and trigger the full collision-settled private cycle. No repeat of prior standalone persistence, immediate roundtrip, MAIN lag or private immediate recovery. No saving, no multiplayer, no production activation. Fine is observational, worked is a single destructive/reversible research patch. Do fine first, since worked consumes the one-shot and holds native damage quarantine. No proof of career autonomy even if both pass.
 

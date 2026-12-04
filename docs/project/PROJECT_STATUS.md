@@ -1,10 +1,10 @@
 # Project status
 
-Updated: 2026-12-03
+Updated: 2026-12-04
 
 ## Current experimental terrain branch (2026-12-03)
 
-For current development, see [TERRAIN_RESUME.md](TERRAIN_RESUME.md) and [CURRENT_HANDOFF.md](CURRENT_HANDOFF.md). CI #1932 passes on the private automatic agricultural cycle including EN/PT-BR notifications and tightened admission; live acceptance is pending for workedAuto and fineAuto. MAIN single/adjacent edits, exact agricultural closure, staged persistence and independent ray convergence were validated live in earlier builds. Production MAIN writer stays disabled; fine access and live credit/ownership remain release blockers. Sections below describe historical main/PTO checkpoint, not the current experimental branch defaults. Main Config.lua separately verified TerrainDeformation=false and PTOControl=true. See ROADMAP revised T0–T7 stages and the [next live runbook](../research/2026-12-03-live-acceptance-runbook.md).
+For current development, see [TERRAIN_RESUME.md](TERRAIN_RESUME.md) and [CURRENT_HANDOFF.md](CURRENT_HANDOFF.md). CI #1932 passes on the private automatic agricultural cycle including EN/PT-BR notifications and tightened admission; live workedAuto was refused before any write by fresh halo guard; fineAuto targeting and completion now live verified, with no sampled change under frozen classification. See [live evidence](../research/2026-12-04-fine-contact-and-worked-admission.md). MAIN single/adjacent edits, exact agricultural closure, staged persistence and independent ray convergence were validated live in earlier builds. Production MAIN writer stays disabled; fine access and live credit/ownership remain release blockers. Sections below describe historical main/PTO checkpoint, not the current experimental branch defaults. Main Config.lua separately verified TerrainDeformation=false and PTOControl=true. See ROADMAP revised T0–T7 stages and the [next live runbook](../research/2026-12-03-live-acceptance-runbook.md).
 
 ## Native PTO consolidation checkpoint (2026-10-09)
 

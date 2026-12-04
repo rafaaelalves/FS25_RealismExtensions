@@ -2,6 +2,10 @@
 
 **Resume entry point:** [TERRAIN_RESUME.md](TERRAIN_RESUME.md). The sections below are dated evidence/history, not independently current task instructions.
 
+## 04-Dec-2026 — live #1932 fine targeting PASS, frozen negative observation; workedAuto precondition refused
+
+See [live evidence](../research/2026-12-04-fine-contact-and-worked-admission.md). PID15984 correct build/RC, journal938 restored without revocations, same 194 distinct loaded packages. fineAuto acquired same-wheel contacts3 and auto completed all81 unchanged (NO_SUB_MAIN_RAY_CHANGE_DETECTED); contact below ray16.56–20.07mm, inferred world frame, not proof of fine geometry/sink. RE frozen=true air -2.94C and 15733 frozen contexts; no eligible MAIN samples. Do not repeat frozen fine test. workedAuto mark374.535:391.607 refused FRESH_HALO_REQUIRED 377:390 before any native write/one-shot consumption; exact failed predicate not logged (nonfinite/observation/fence/pending). History 1.5m empty insufficient. T2 live still pending, T3 auto targeting accepted with limited negative observation. Next same build #1932 only workedAuto on fresh suitable site, preferably thawed, other workers off; suggested earlier verified center313:390, not guaranteed. No prior tests repeated or guards bypassed. RC unchanged.
+
 ## 03-Dec-2026 — continuity checkpoint
 
 CI #1929 PASS (run47216257013, head88ea55d; all harnesses, ZIP/upload). Updated project status/roadmap and README navigation; see TERRAIN_RESUME for branch identities, evidence matrix, ownership, no-repeat tests, next acceptance and continuation policy. No gameplay writer enabled. RC PR59 head observed 670f8a4; last live RC differs, no RC changes here.
