@@ -5,7 +5,7 @@ local function newXml(path)
     local values = {}
     local xml = {}
     function xml:setInt(k,v) values[k]=v end
-    function xml:setFloat(k,v) values[k]=v end
+    function xml:setFloat(k,v) values[k]=tonumber(string.format("%.6f",v)) end
     function xml:setString(k,v) values[k]=v end
     function xml:setBool(k,v) values[k]=v end
     function xml:getBool(k,d) local v=values[k]; if v==nil then return d end; return v end
@@ -217,6 +217,317 @@ local newSaveOk,newSaveWhy=
 assert(not newSaveOk and newSaveWhy=="no persisted geometry journal")
 assert(freshJournal.quarantined==false)
 
+-- Coherent backup rollback and mixed sidecars, with identical native
+-- height at the owned vertex in both generations. A map/height match
+-- alone is insufficient to detect a mixed mechanical history.
+local P=RealismExtensionsTerrainPersistence
+local info=g_currentMission.missionInfo
+local historyPath=P.getPath(info)
+assert(P.savePair(info,h,journal))
+local oldH,oldG=files[historyPath],files[geometryPath]
+local status,oldId=P.inspectSavePair(info)
+assert(status=="MATCHED")
+h:commit(1.0,2.0,{passCount=8,rutDepthM=0.031})
+assert(P.savePair(info,h,journal))
+local newH,newG=files[historyPath],files[geometryPath]
+local newStatus,newId=P.inspectSavePair(info)
+assert(newStatus=="MATCHED" and oldId~=newId)
+local function assertConflict()
+    assert(P.inspectSavePair(info)=="CONFLICT")
+    local hist=RealismExtensionsSpatialHistory.new({cellSizeM=0.2,maxCells=100})
+    local j=geoApi.new(42,{unitM=1})
+    local ok,why,expected=P.load(info,hist)
+    assert(not ok and expected and hist.count==0)
+    assert(not P.loadGeometryJournal(info,j,expected) and j.quarantined)
+    local beforeH,beforeG=files[historyPath],files[geometryPath]
+    assert(not P.savePair(info,h,journal))
+    assert(not P.save(info,h) and not P.saveGeometryJournal(info,journal))
+    assert(files[historyPath]==beforeH and files[geometryPath]==beforeG)
+end
+files[historyPath]=oldH;files[geometryPath]=newG;assertConflict()
+files[historyPath]=newH;files[geometryPath]=oldG;assertConflict()
+files[historyPath]=newH;files[geometryPath]=nil;assertConflict()
+files[historyPath]=nil;files[geometryPath]=newG;assertConflict()
+-- Whole older backup is accepted; no global monotonic generation rule.
+files[historyPath]=oldH;files[geometryPath]=oldG
+assert(P.inspectSavePair(info)=="MATCHED")
+local rollback=RealismExtensionsSpatialHistory.new({cellSizeM=0.2,maxCells=100})
+local rj=geoApi.new(42,{unitM=1})
+assert(P.load(info,rollback) and P.loadGeometryJournal(info,rj,true))
+assert(rollback:get(1.0,2.0).passCount==7 and rj.observations["5:5"].owned)
+-- Both RE files can match while the native heightmap is different.
+terrainHeights["5:5"]=99.2
+local drift=geoApi.new(42,{unitM=1})
+assert(P.loadGeometryJournal(info,drift,true))
+assert(not drift.observations["5:5"].owned)
+terrainHeights["5:5"]=99.94
+-- Pending journal cannot overwrite only the history member.
+local pending=assert(journal:begin("pending",7,7,0.3))
+assert(not P.savePair(info,h,journal))
+assert(files[historyPath]==oldH and files[geometryPath]==oldG)
+journal:complete(pending,false)
+-- Simulate second XML failing after first has been published.
+local create=XMLFile.create
+XMLFile.create=function(name,path,root)
+    local xml=create(name,path,root)
+    if path==geometryPath then xml.save=function()return false end end
+    return xml
+end
+assert(not P.savePair(info,h,journal))
+XMLFile.create=create
+assertConflict()
+files[historyPath]=newH;files[geometryPath]=newG
+assert(P.inspectSavePair(info)=="MATCHED")
+
+-- An absent pair is ambiguous, not corrupt and not proof of a new
+-- career. Begin fresh observation without resurrecting another slot.
+files[historyPath]=nil;files[geometryPath]=nil
+local a=P.assessSaveState(info)
+assert(a.state=="NO_PREVIOUS_STATE" and a.restrictAutomatic)
+assert(not a.historyPresent and not a.geometryPresent and a.noticeKey=="re_terrainSaveAbsent")
+local empty=RealismExtensionsSpatialHistory.new({cellSizeM=0.2,maxCells=100})
+local emptyJ=geoApi.new(42,{unitM=1})
+assert(not P.load(info,empty) and empty.count==0)
+assert(not P.loadGeometryJournal(info,emptyJ,false) and not emptyJ.quarantined)
+assert(emptyJ.observationCount==0 and terrainHeights["5:5"]==99.94)
+assert(P.savePair(info,empty,emptyJ))
+assert(P.assessSaveState(info).state=="PAIRED")
+files[historyPath]=oldH;files[geometryPath]=nil
+assert(P.assessSaveState(info).state=="CONFLICT")
+-- Legacy incomplete files and paired files are distinguished.
+files[historyPath]=oldH;files[geometryPath]=oldG
+local oldTagH=oldH[P.ROOT_KEY.."#savePairId"]
+local oldTagG=oldG[P.GEOMETRY_ROOT.."#savePairId"]
+local oldEncH=oldH[P.ROOT_KEY.."#numberEncoding"]
+local oldEncG=oldG[P.GEOMETRY_ROOT.."#numberEncoding"]
+oldH[P.ROOT_KEY.."#numberEncoding"]=nil
+oldG[P.GEOMETRY_ROOT.."#numberEncoding"]=nil
+oldH[P.ROOT_KEY.."#savePairId"]=nil
+oldG[P.GEOMETRY_ROOT.."#savePairId"]=nil
+assert(P.assessSaveState(info).state=="LEGACY_UNBOUND")
+files[geometryPath]=nil
+assert(P.assessSaveState(info).state=="LEGACY_INCOMPLETE")
+oldH[P.ROOT_KEY.."#savePairId"]=oldTagH
+oldG[P.GEOMETRY_ROOT.."#savePairId"]=oldTagG
+oldH[P.ROOT_KEY.."#numberEncoding"]=oldEncH
+oldG[P.GEOMETRY_ROOT.."#numberEncoding"]=oldEncG
+files[geometryPath]=oldG
+assert(P.assessSaveState(info).state=="PAIRED")
+assert(P.assessSaveState({savegameDirectory=""}).state=="CONFLICT")
+-- Notices wait for a HUD and are emitted at most once per load.
+FSBaseMission={INGAME_NOTIFICATION_INFO=3}
+local notifications=0
+local mission={addIngameNotification=function(_,kind,msg)
+    assert(kind==3 and msg=="localized");notifications=notifications+1
+end}
+local i18n={getText=function(_,k)
+    assert(k=="re_terrainSaveAbsent");return "localized"
+end}
+assert(not P.presentLoadNotice(a,mission,i18n) and notifications==0)
+mission.hud={}
+assert(P.presentLoadNotice(a,mission,i18n) and notifications==1)
+assert(not P.presentLoadNotice(a,mission,i18n) and notifications==1)
+assert(not P.presentLoadNotice(P.assessSaveState(info),mission,i18n))
+
+-- Exact pair payload verification: change values while preserving BOTH
+-- IDs and coordinate manifests. This used to look MATCHED.
+files[historyPath]=newH;files[geometryPath]=newG
+assert(P.inspectSavePair(info)=="MATCHED")
+local row=P.GEOMETRY_ROOT..".cells.cell(0)#preREHeightM"
+local savedOriginal=newG[row]
+assert(type(savedOriginal)=="string")
+newG[row]=string.format("%.17g",tonumber(savedOriginal)+0.00000006)
+assertConflict()
+newG[row]=savedOriginal
+local debt=P.ROOT_KEY..".cells.cell(1)#rutDepthM"
+local savedDebt=newH[debt]
+assert(type(savedDebt)=="string")
+newH[debt]=string.format("%.17g",tonumber(savedDebt)+0.00000006)
+assertConflict()
+newH[debt]=savedDebt
+local field=P.GEOMETRY_ROOT..".cells.cell(0)#owned"
+local owned=newG[field];newG[field]=nil;assertConflict();newG[field]=owned
+local sample=P.ROOT_KEY..".cells.cell(0)#surfaceHeightM"
+local sv=newH[sample];newH[sample]="nan";assertConflict();newH[sample]=sv
+assert(P.inspectSavePair(info)=="MATCHED")
+-- Exact measured heights survive simulated lossy XML float formatting.
+local pj=geoApi.new(42,{unitM=1})
+local t=assert(pj:begin("exact",9,9,0.3))
+local native=152.5525360107421875
+terrainHeights["9:9"]=100
+-- Start from a real fresh baseline with a known native binary step.
+pj:complete(t,false)
+terrainHeights["9:9"]=native
+t=assert(pj:begin("exact2",9,9,0.3))
+terrainHeights["9:9"]=native-0.0038909912109375
+assert(pj:complete(t,true).loweredVertices==1)
+assert(P.savePair(info,h,pj))
+local exact=geoApi.new(42,{unitM=1})
+assert(P.loadGeometryJournal(info,exact,true))
+assert(exact.observations["9:9"].preREHeightM==native)
+assert(exact.observations["9:9"].observedHeightM==terrainHeights["9:9"])
+assert(exact.observations["9:9"].owned)
+-- A write which claims success but loses a required field is not PASS.
+local createExact=XMLFile.create
+XMLFile.create=function(name,path,root)
+    local xml=createExact(name,path,root)
+    if path==geometryPath then
+        local save=xml.save
+        xml.save=function(self)
+            save(self);files[path][root..".cells.cell(0)#preREHeightM"]=nil
+        end
+    end
+    return xml
+end
+assert(not P.savePair(info,h,pj))
+XMLFile.create=createExact
+assertConflict()
+files[historyPath]=newH;files[geometryPath]=newG
+assert(P.inspectSavePair(info)=="MATCHED")
+
+-- Real FS25 callback uses a temporary sibling directory. An empty
+-- destination must not hide a conflict in the loaded source slot.
+local src="/profile/savegame2"
+local dst="/profile/tempsavegame"
+local owner={mapId=info.mapId,savegameDirectory=src,isValid=true}
+g_currentMission={missionInfo=owner}
+local dest={mapId=owner.mapId,savegameDirectory=dst,isValid=true}
+local sh,sg=P.getPath(owner),P.getGeometryPath(owner)
+local dh,dg=P.getPath(dest),P.getGeometryPath(dest)
+local sm,dm=P.refusalPath(owner),P.refusalPath(dest)
+local function cleanStage()
+    files[dh]=nil;files[dg]=nil;files[dm]=nil
+end
+local function begin(ha,ga)
+    cleanStage();files[sh]=ha;files[sg]=ga;files[sm]=nil
+    owner.savegameDirectory=src
+    assert(P.beginSaveSession(owner))
+    owner.savegameDirectory=dst
+end
+local function promote()
+    files[sh]=files[dh];files[sg]=files[dg];files[sm]=files[dm]
+    cleanStage();owner.savegameDirectory=src
+end
+begin(oldH,newG)
+local ok,why=P.saveSession(dest,h,journal,true)
+assert(not ok and why:find("STAGED_REFUSAL_MARKER_WRITTEN",1,true))
+assert(files[sh]==oldH and files[sg]==newG)
+assert(files[dh]==nil and files[dg]==nil and files[dm])
+promote()
+assert(P.assessSaveState(owner).state=="CONFLICT")
+local rejected=geoApi.new(42,{unitM=1})
+assert(not P.loadGeometryJournal(owner,rejected,false) and rejected.quarantined)
+local noHistory=RealismExtensionsSpatialHistory.new({cellSizeM=0.2,maxCells=100})
+assert(not P.load(owner,noHistory) and noHistory.count==0)
+-- Marker propagates even when both old sidecars were lost.
+assert(P.beginSaveSession(owner))
+owner.savegameDirectory=dst
+assert(not P.saveSession(dest,h,journal,true) and files[dm])
+-- Coherent older backup is still allowed, then promotion must be
+-- observed before a subsequent save. No global counter.
+begin(oldH,oldG)
+local yes,_,_,_,id,mode=P.saveSession(dest,h,journal,true)
+assert(yes and mode=="GIANTS_STAGING" and id)
+assert(files[sh]==oldH and files[sg]==oldG and not files[dm])
+promote()
+assert(P.inspectSavePair(owner)=="MATCHED")
+owner.savegameDirectory=dst
+assert(P.saveSession(dest,h,journal,true))
+promote()
+-- Same session cannot silently accept an externally rolled-back pair.
+files[sh]=oldH;files[sg]=oldG
+owner.savegameDirectory=dst
+assert(not P.saveSession(dest,h,journal,true) and files[dm])
+-- Refuse a different slot before touching anything there.
+begin(newH,newG)
+owner.savegameDirectory="/profile/savegame3"
+local foreignDest={mapId=owner.mapId,isValid=true,savegameDirectory=owner.savegameDirectory}
+assert(not P.saveSession(foreignDest,h,journal,true))
+assert(not files[P.refusalPath(foreignDest)] and not files[P.getPath(foreignDest)])
+-- Ordinary absent-state fresh installation still succeeds.
+begin(nil,nil)
+assert(P.saveSession(dest,empty,emptyJ,true))
+promote()
+assert(P.inspectSavePair(owner)=="MATCHED")
+-- No false fresh state after a failed journal export / interrupted save.
+begin(newH,newG)
+assert(not P.saveSession(dest,h,nil,true) and files[dm])
+begin(newH,newG)
+P.noteLoadFailure("native history mismatch")
+assert(not P.saveSession(dest,h,journal,true) and files[dm])
+begin(newH,newG)
+assert(not P.saveSession(dest,h,nil,false) and files[dm])
+-- Marker write failure is reported and not treated as protection.
+begin(oldH,newG)
+local oldCreate=XMLFile.create
+XMLFile.create=function(name,path,root)
+    if path==dm then return nil end
+    return oldCreate(name,path,root)
+end
+local fail,reason=P.saveSession(dest,h,journal,true)
+assert(not fail and reason:find("STAGED_REFUSAL_MARKER_FAILED",1,true))
+XMLFile.create=oldCreate
+-- Explicit recovery of the observed marker-only loss. Preserve source,
+-- stage a new empty, fingerprint-bound pair; old runtime stays quarantined.
+begin(nil,nil)
+owner.savegameDirectory=src
+files[sm]={["realismExtensionsTerrainSaveRefused#version"]=1,
+    ["realismExtensionsTerrainSaveRefused#mapId"]=owner.mapId,
+    ["realismExtensionsTerrainSaveRefused#reason"]="SAVE_INTERRUPTED"}
+assert(P.beginSaveSession(owner))
+local lostH=RealismExtensionsSpatialHistory.new({cellSizeM=0.2,maxCells=100})
+local lostJ=geoApi.new(42,{unitM=1})
+assert(not P.loadGeometryJournal(owner,lostJ,false) and lostJ.quarantined)
+assert(not P.armRebaseline(owner,lostH,lostJ,"NO"))
+assert(P.armRebaseline(owner,lostH,lostJ,"BACKUP"))
+assert(not P.armRebaseline(owner,lostH,lostJ,"BACKUP"))
+local savedMarker=files[sm]
+owner.savegameDirectory=dst
+local recovered,hc,gc,_,rebaseId,rebaseMode=P.saveSession(dest,lostH,lostJ,true)
+assert(recovered and hc==0 and gc==0 and rebaseMode=="GIANTS_STAGING_REBASELINE")
+assert(files[sm]==savedMarker and not files[sh] and not files[sg] and not files[dm])
+assert(lostJ.quarantined and lostH.count==0)
+assert(P.assessSaveState(dest).originPolicy=="UNKNOWN_PREEXISTING_GEOMETRY_V1")
+promote()
+assert(not files[sm] and P.assessSaveState(owner).reason==rebaseId)
+owner.savegameDirectory=dst
+assert(P.saveSession(dest,lostH,lostJ,true))
+promote()
+assert(P.beginSaveSession(owner))
+local newHistory=RealismExtensionsSpatialHistory.new({cellSizeM=0.2,maxCells=100})
+local newJournal=geoApi.new(42,{unitM=1})
+assert(P.load(owner,newHistory) and newHistory.count==0)
+assert(P.loadGeometryJournal(owner,newJournal,true) and not newJournal.quarantined)
+assert(newJournal.observationCount==0 and newJournal.recoveryFenceCount==0)
+assert(not P.armRebaseline(owner,newHistory,newJournal,"BACKUP"))
+owner.savegameDirectory=dst
+assert(P.saveSession(dest,newHistory,newJournal,true))
+promote()
+assert(P.assessSaveState(owner).originPolicy=="UNKNOWN_PREEXISTING_GEOMETRY_V1")
+-- Tampering with the provenance flag is detected by the pair fingerprint.
+local policyKey="realismExtensionsTerrain#originPolicy"
+files[sh][policyKey]=nil
+assert(P.inspectSavePair(owner)=="CONFLICT")
+-- Surviving sidecars must not be discarded by marker-only recovery.
+files[sm]=savedMarker
+assert(P.beginSaveSession(owner))
+assert(not P.armRebaseline(owner,lostH,lostJ,"BACKUP"))
+-- Interrupted rebaseline leaves the source marker intact and a staging
+-- refusal, rather than silently presenting the partial pair as fresh.
+begin(nil,nil);owner.savegameDirectory=src;files[sm]=savedMarker
+assert(P.beginSaveSession(owner))
+assert(P.armRebaseline(owner,lostH,lostJ,"BACKUP"))
+owner.savegameDirectory=dst
+XMLFile.create=function(name,path,root)
+    if path==dg then return nil end
+    return oldCreate(name,path,root)
+end
+assert(not P.saveSession(dest,lostH,lostJ,true))
+XMLFile.create=oldCreate
+assert(files[sm]==savedMarker and files[dm] and P.inspectSavePair(dest)=="CONFLICT")
+P.resetSaveSession()
+assert(not P.saveSession(dest,h,journal,true))
+g_currentMission={missionInfo=info}
 -- Clients never write authoritative history or geometry journal.
 g_server=nil
 local clientOk=RealismExtensionsTerrainPersistence.save(g_currentMission.missionInfo,h)

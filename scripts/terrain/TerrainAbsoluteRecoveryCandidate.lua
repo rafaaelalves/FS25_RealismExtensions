@@ -5,7 +5,7 @@
 RealismExtensionsTerrainAbsoluteRecoveryCandidate =
     RealismExtensionsTerrainAbsoluteRecoveryCandidate or {}
 local Candidate=RealismExtensionsTerrainAbsoluteRecoveryCandidate
-Candidate.VERSION=1
+Candidate.VERSION=2
 
 local function finite(v)
     return type(v)=="number" and v==v
@@ -32,15 +32,24 @@ function Candidate.new(options)
     end
     if options.budget~=nil
         and (type(options.budget)~="table"
-            or type(options.budget.syncVerifiedRecovery)~="function") then
+            or type(options.budget.syncVerifiedRecovery)~="function"
+            or type(options.budget.preflightRecovery)~="function") then
         return nil,"RECOVERY_BUDGET_SYNC_UNAVAILABLE"
     end
     if options.explicitResearchPermission~=true
         or options.disposableSaveConfirmed~=true then
         return nil,"EXPLICIT_DISPOSABLE_RESEARCH_REQUIRED"
     end
+    if options.terminalOriginalY~=nil then
+        local rt=RealismExtensionsTerrainRuntime
+        if not finite(options.terminalOriginalY) or not options.budget
+            or (rt and (journal==rt.geometryJournal or options.budget==rt.absoluteHeightBudget)) then
+            return nil,"RECOVERY_TERMINAL_PRIVATE_LEDGER_REQUIRED"
+        end
+    end
     return setmetatable({
         journal=journal,quantumM=q,
+        terminalOriginalY=options.terminalOriginalY,
         budget=options.budget,
         toleranceM=math.min(q*0.02,0.00005,
             (finite(options.toleranceM) and
@@ -101,6 +110,32 @@ function Candidate:applyOnce(x,z)
         self.stats.refused=self.stats.refused+1
         return nil,"RECOVERY_FULL_QUANTUM_NOT_AVAILABLE"
     end
+    if self.terminalOriginalY~=nil then
+        local item=self.budget.entries and self.budget.entries[point.key]
+        local anchor=item and item.recoveryAnchor
+        local f=journal.recoveryFences[point.key]
+        if point.originalY~=self.terminalOriginalY
+            or point.deficitM>=q or q-point.deficitM>0.000001
+            or not f or f.trusted~=true or f.accounted~=true or f.completed~=false
+            or f.pendingProof or f.originalY~=point.originalY
+            or f.observedHeightM~=point.beforeY
+            or not item or item.recoveryEpochPending~=true
+            or item.committedM~=point.deficitM or item.epochTicket~=nil
+            or not anchor or anchor.journal~=journal or anchor.key~=point.key
+            or anchor.afterY~=point.beforeY or anchor.originalY~=point.originalY
+            or anchor.completed~=false or anchor.recoveredDepthM~=point.deficitM then
+            return nil,"RECOVERY_TERMINAL_REFERENCE_UNVERIFIED"
+        end
+    end
+    -- Validate paid depth BEFORE any native mutation, not only when
+    -- settling the receipt after a possibly irreversible setter.
+    if self.budget~=nil then
+        local paid,paidWhy=self.budget:preflightRecovery(point.key,point.deficitM,q)
+        if not paid then
+            self.stats.refused=self.stats.refused+1
+            return nil,paidWhy
+        end
+    end
     local token,why=journal:beginRecovery(
         point,unit*0.70,self.budget~=nil)
     if token==nil then
@@ -127,6 +162,15 @@ function Candidate:applyOnce(x,z)
     if not isExclusive(self) then
         return abort("RECOVERY_EXCLUSIVITY_CHANGED")
     end
+    -- The exclusivity callback must not silently rebase the footprint.
+    for _,p in ipairs(token.points) do
+        local y=journal:getHeight(p.x,p.z)
+        if not finite(y) or math.abs(y-p.beforeY)>0.00001 then
+            self.quarantined=true
+            journal:validateBeforeSubmit(token,0.00001)
+            return abort("QUEUED_GEOMETRY_DRIFT")
+        end
+    end
     local before=journal:getHeight(x,z)
     if not finite(before)
         or math.abs(before-point.beforeY)>0.00001 then
@@ -137,6 +181,14 @@ function Candidate:applyOnce(x,z)
     -- +1.25q lies INSIDE the next higher cell for FLOOR and NEAREST
     -- when native before is on a trusted q-lattice. The strict readback
     -- must still confirm precisely ONE q and no neighboring movement.
+    if self.budget~=nil then
+        local paid,paidWhy=self.budget:preflightRecovery(
+            point.key,point.originalY-before,q)
+        if not paid then return abort(paidWhy) end
+    end
+    if self.terminalOriginalY~=nil and before~=point.beforeY then
+        return abort("RECOVERY_TERMINAL_HEIGHT_CHANGED")
+    end
     local target=before+q*1.25
     self.consumed=true -- never repeat a possibly destructive setter
     self.stats.nativeCalls=self.stats.nativeCalls+1
@@ -144,7 +196,7 @@ function Candidate:applyOnce(x,z)
     if ok and writeResult==false then ok=false end
     -- Always read the actual post-state even after an adapter exception;
     -- a native call might have changed geometry before returning false.
-    local result,finishWhy=journal:finishRecovery(token,true)
+    local result,finishWhy=journal:finishRecovery(token,true,0.000001)
     local after=journal:getHeight(x,z)
     local raised=finite(after) and after-before or nil
     local tinyRoundoff=0.000000001
@@ -156,6 +208,9 @@ function Candidate:applyOnce(x,z)
         and raised<=q+tinyRoundoff
         and after<=point.originalY+tinyRoundoff
         and math.abs(result.afterY-after)<=tinyRoundoff
+        and (self.terminalOriginalY==nil or
+            (after==self.terminalOriginalY and result.completed==true
+                and raised==point.deficitM))
     if not safe then
         self.quarantined=true
         self.stats.unsafe=self.stats.unsafe+1
@@ -175,6 +230,7 @@ function Candidate:applyOnce(x,z)
         if not synced then
             self.quarantined=true
             self.stats.unsafe=self.stats.unsafe+1
+            self.budget.quarantined=true
             untrust(journal,token,point)
             return {verified=false,beforeY=before,afterY=after,
                 actualRaiseM=raised,footprint=result},

@@ -60,9 +60,17 @@ function RealismExtensionsCore:loadMap()
     self.tireTrackProbeElapsedMs = self.tireTrackProbeRetryMs
     self.terrainDiagElapsedMs = 0
     self.terrainHealthElapsedMs = 0
+    self.terrainHealthSnapshot=nil
+    self.terrainHealthLast=nil
+    self.terrainHealthFull=false
     self.terrainDiagPrevious = nil
     self.nativeSpatialProbeElapsedMs = 1000
     self.geometryJournalExpectedFromHistory=false
+    self.terrainSaveLoadState=nil
+    self.terrainSaveNoticeElapsedMs=0
+    if RealismExtensionsTerrainPersistence then
+        RealismExtensionsTerrainPersistence.resetSaveSession()
+    end
 
     if RealismExtensionsTerrainRecovery ~= nil
         and type(RealismExtensionsTerrainRecovery.resetRuntimeState) == "function" then
@@ -125,6 +133,24 @@ function RealismExtensionsCore:loadMap()
         and RealismExtensionsTerrainPersistence ~= nil
         and RealismExtensionsTerrainRuntime ~= nil
         and RealismExtensionsTerrainRuntime.history ~= nil then
+        local info=g_currentMission and g_currentMission.missionInfo
+        local a=RealismExtensionsTerrainPersistence.assessSaveState(info)
+        self.terrainSaveLoadState=a
+        local bound,bindReason=RealismExtensionsTerrainPersistence.beginSaveSession(info,a)
+        if not bound then RealismExtensionsDiagnostics.warn("TerrainSaveSource | "..tostring(bindReason)) end
+        local message="TerrainSaveLoad | "..a.state.." reason="..tostring(a.reason)
+            .." history="..tostring(a.historyPresent).." geometry="..tostring(a.geometryPresent)
+            .."; "..a.message
+        if a.restrictAutomatic then
+            RealismExtensionsDiagnostics.warn(message)
+            -- Current research SHADOW profile is already non-writing.
+            -- Preserve its explicit disposable experiments. In other
+            -- profiles inhibit the normal native writer for this mission;
+            -- do not invent old ownership or force a terrain reset.
+            if RealismExtensionsConfig.modules.TerrainPermanentActuator~="SHADOW" then
+                RealismExtensionsTerrainRuntime.nativeDamageQuarantined=true
+            end
+        else RealismExtensionsDiagnostics.info(message) end
         local ok,detail,geometryExpected=RealismExtensionsTerrainPersistence.load(
             g_currentMission ~= nil and g_currentMission.missionInfo or nil,
             RealismExtensionsTerrainRuntime.history
@@ -135,6 +161,7 @@ function RealismExtensionsCore:loadMap()
                 "restored terrain history cells=" .. tostring(detail)
             )
         elseif detail ~= "no persisted terrain history" then
+            RealismExtensionsTerrainPersistence.noteLoadFailure(detail)
             RealismExtensionsDiagnostics.verbose(
                 "terrain history not restored: " .. tostring(detail)
             )
@@ -160,12 +187,14 @@ function RealismExtensionsCore:loadMap()
                 RealismExtensionsTerrainRuntime.geometryJournal.stats.reloadOwnershipDriftDowngraded or 0
             ))
         elseif RealismExtensionsTerrainRuntime.geometryJournal.quarantined then
+            RealismExtensionsTerrainPersistence.noteLoadFailure(restored)
             RealismExtensionsDiagnostics.warn(
                 "Terrain MAIN journal QUARANTINED on load: "
                 ..tostring(restored)
                 .."; native recovery and new RE MAIN writes denied"
             )
         elseif restored ~= "no persisted geometry journal" then
+            RealismExtensionsTerrainPersistence.noteLoadFailure(restored)
             RealismExtensionsDiagnostics.verbose(
                 "geometry journal not restored: "..tostring(restored)
             )
@@ -203,6 +232,22 @@ function RealismExtensionsCore:loadMap()
 end
 
 function RealismExtensionsCore:update(dt)
+    local cal=RealismExtensionsTerrainAbsoluteSetterCalibration
+    if cal and cal.updateSettledPatch then cal.updateSettledPatch() end
+    local regional=RealismExtensionsTerrainRegionalSession
+    if regional then regional.update() end
+    if cal and cal.updateWorkedSettled then cal.updateWorkedSettled() end
+    local ray=RealismExtensionsTerrainWheelCollisionProbe
+    if ray and ray.updateLag then ray.updateLag() end
+    if ray and ray.updateFine then ray.updateFine() end
+    local a=self.terrainSaveLoadState
+    if a and a.noticeKey and not a.noticeAttempted and g_client~=nil then
+        self.terrainSaveNoticeElapsedMs=(self.terrainSaveNoticeElapsedMs or 0)
+            +math.max(0,tonumber(dt) or 0)
+        if self.terrainSaveNoticeElapsedMs>=3000 then
+            RealismExtensionsTerrainPersistence.presentLoadNotice(a,g_currentMission,g_i18n)
+        end
+    end
     -- Some saves create the server/console after loadMap. Install once when
     -- actually available, otherwise the protected trial would be unusable.
     if RealismExtensionsTerrainControlledWriteTrial~=nil
@@ -321,12 +366,14 @@ function RealismExtensionsCore:update(dt)
                         RealismExtensionsTerrainRuntime.geometryJournal.stats.reloadOwnershipDriftDowngraded or 0
                     ))
                 elseif RealismExtensionsTerrainRuntime.geometryJournal.quarantined then
+                    jp.noteLoadFailure(restored)
                     RealismExtensionsDiagnostics.warn(
                         "Terrain MAIN journal QUARANTINED after deferred load: "
                         ..tostring(restored)
                         .."; native recovery and new RE MAIN writes denied"
                     )
                 else
+                    if restored~="no persisted geometry journal" then jp.noteLoadFailure(restored) end
                     RealismExtensionsDiagnostics.info(
                         "native journal ready; no trusted sidecar: "..tostring(restored)
                     )
@@ -349,12 +396,14 @@ function RealismExtensionsCore:update(dt)
 
         local brushes, jobs = RealismExtensionsTerrainRuntime.flush()
 
-        -- One compact actionable snapshot per minute independently of
-        -- the optional high-volume research telemetry.
+        -- Capture detailed diagnostic lines but emit only a changed compact
+        -- summary by default. Full snapshot available via terrain trial health.
         self.terrainHealthElapsedMs=(self.terrainHealthElapsedMs or 0)
             +math.max(0,tonumber(dt) or 0)
         if self.terrainHealthElapsedMs>=60000 then
             self.terrainHealthElapsedMs=0
+            local lines={}
+            local function capture(message) lines[#lines+1]=message end
             local runtime=RealismExtensionsTerrainRuntime
             local journal=runtime.geometryJournal
             local d=runtime.stats or {}
@@ -363,7 +412,7 @@ function RealismExtensionsCore:update(dt)
                 and RealismExtensionsTerrainCausalRecovery.getDiagnostics ~= nil
                 and RealismExtensionsTerrainCausalRecovery.getDiagnostics() or {}
             local ws=runtime.writer~=nil and runtime.writer.stats or {}
-            RealismExtensionsDiagnostics.info(string.format(
+            capture(string.format(
                 "TerrainHealth | causal=%s journalReady=%s unit=%s pending=%d journalJobs=%d lowered=%d noEffect=%d wheelAccepted=%d wheelDeferred=%d wheelConfirmed=%d nativeActualMaxSum=%.4fm nativeRequestedSum=%.4fm nativeAmplified=%d nativeOwnershipRejected=%d trustedVerticesRevoked=%d frozenContexts=%d nativeGuard=%d cap=%d oldHollow=%d untrusted=%d recoveryCandidates=%d queued=%d callback=%d improved=%d closed=%d gained=%.4fm maxGain=%.4fm maxDeficit=%.4fm missingBaselineVisits=%d untrustedVisits=%d byTool=%d/%d/%d/%d unchanged=%d unsafe=%d collateral=%d failed=%d nativeTargetBrushes=%d nativeFailure=%d isolatedNativePending=%s nativeJobs=%d/%d isolatedPendingSkips=%d",
                 tostring(RealismExtensionsConfig.modules.TerrainCausalRecovery==true),
                 tostring(journal~=nil and journal.unitM~=nil),
@@ -396,13 +445,46 @@ function RealismExtensionsCore:update(dt)
             ))
             if runtime.absoluteShadow~=nil
                 and type(runtime.absoluteShadow.summary)=="function" then
-                RealismExtensionsDiagnostics.info(
+                capture(
                     runtime.absoluteShadow:summary())
+                if RealismExtensionsConfig.modules.TerrainPermanentActuator=="SHADOW"
+                    and type(runtime.absoluteShadow.regionalSummary)=="function" then
+                    local tracker=RealismExtensionsTerrainPassTracker
+                    local passes=tracker and type(tracker.getDiagnostics)=="function"
+                        and tracker.getDiagnostics() or nil
+                    -- The explicitly armed selector owns queue consumption while
+                    -- searching; health telemetry must not steal its samples.
+                    if not (regional and regional.isSearching()) then
+                    local region=runtime.absoluteShadow:regionalReport(journal,passes)
+                    capture(
+                        runtime.absoluteShadow:regionalSummary(journal,passes,region))
+                    local preflight=RealismExtensionsTerrainRegionalPreflight
+                    if preflight and type(preflight.inspectRuntime)=="function" then
+                        local ok,result=pcall(preflight.inspectRuntime,
+                            runtime.absoluteShadow,region,runtime,passes)
+                        if ok then
+                            capture(preflight.summary(result))
+                        else
+                            RealismExtensionsDiagnostics.warn(
+                                "TerrainRegionalPreflight | NO_WRITE INSPECTION_ERROR "
+                                ..tostring(result))
+                        end
+                    end
+                    end
+                    if tracker and type(tracker.admissionSummary)=="function" then
+                        capture(tracker.admissionSummary())
+                    end
+                end
+            end
+            if RealismExtensionsConfig.modules.TerrainPermanentActuator=="SHADOW"
+                and RealismExtensionsTerrainWorkedPatchShadow~=nil then
+                capture(
+                    RealismExtensionsTerrainWorkedPatchShadow.summary())
             end
             if RealismExtensionsTerrainControlledWriteTrial~=nil
                 and RealismExtensionsTerrainControlledWriteTrial.enabled() then
                 local t=RealismExtensionsTerrainControlledWriteTrial
-                RealismExtensionsDiagnostics.info(string.format(
+                capture(string.format(
                     "TerrainTrialHealth | mode=%s pending=%s approved=%d rejected=%d completed=%d readOnlyWheelSkips=%d",
                     t.armed and "ARMED" or "OBSERVE",
                     tostring(t.pending),
@@ -414,11 +496,11 @@ function RealismExtensionsCore:update(dt)
             end
             if RealismExtensionsConfig.modules.TerrainQueueSubmissionProbe == true
                 and RealismExtensionsTerrainNativeQueueProbe ~= nil then
-                RealismExtensionsDiagnostics.info(
+                capture(
                     RealismExtensionsTerrainNativeQueueProbe.formatSnapshot()
                 )
                 if RealismExtensionsTerrainNativeSpatialProbe~=nil then
-                    RealismExtensionsDiagnostics.info(
+                    capture(
                         RealismExtensionsTerrainNativeSpatialProbe.formatSnapshot()
                     )
                 end
@@ -426,7 +508,7 @@ function RealismExtensionsCore:update(dt)
             if RealismExtensionsConfig.modules.NativeWheelDisplacementObservation==true
                 and RealismExtensionsTerrainNativeWheelBridge~=nil then
                 local n=RealismExtensionsTerrainNativeWheelBridge.stats or {}
-                RealismExtensionsDiagnostics.info(string.format(
+                capture(string.format(
                     "TerrainNativeWheel | passive=true samples=%d distinct=%d ready=%d baseline=%d nonDefault=%d zero=%d changes=%d scaleMin=%s scaleMax=%s foreignMin=%s foreignMax=%s shapeMissing=%d setterMissing=%d noNode=%d unsupported=%d disallowed=%d clients=%d (nativeWheelDisplacementNotMainHeightmap=true)",
                     n.samples or 0,n.distinctWheels or 0,n.ready or 0,
                     n.baseScale or 0,n.nonDefaultScale or 0,n.zeroScale or 0,
@@ -443,7 +525,7 @@ function RealismExtensionsCore:update(dt)
             if RealismExtensionsTerrainCausalMaintenance~=nil
                 and RealismExtensionsConfig.modules.TerrainCausalMaintenance==true then
                 local m=RealismExtensionsTerrainCausalMaintenance.getDiagnostics()
-                RealismExtensionsDiagnostics.info(string.format(
+                capture(string.format(
                     "TerrainWorldMaintenance | periods=%d scanned=%d neighborEligible=%d municipalEligible=%d neighborQueued=%d municipalQueued=%d boundaryRejected=%d surfaceRejected=%d noTrustedNative=%d queueRejected=%d",
                     m.periods or 0,m.scanned or 0,
                     m.eligibleNeighbor or 0,m.eligibleMunicipal or 0,
@@ -452,6 +534,26 @@ function RealismExtensionsCore:update(dt)
                     m.notTrusted or 0,m.queueRejected or 0
                 ))
             end
+            self.terrainHealthSnapshot=lines
+            local cfg=RealismExtensionsConfig.diagnostics or {}
+            local shadow=runtime.absoluteShadow and runtime.absoluteShadow.stats or {}
+            local tracker=RealismExtensionsTerrainPassTracker
+            local passes=tracker and tracker.getDiagnostics and tracker.getDiagnostics() or {}
+            local summary=string.format("TerrainStatus | journal=%s frozenSamples=%d modelGrowth=%d fine=%d unknown=%d broadSamples=%d instantCoverage=%.3f sweptCoverage=%.3f sweepTiles=%d work=%d passes=%d/%d nativeLowered=%d nativeRecovered=%d",
+                journal and (journal.quarantined and "QUARANTINED" or "READY") or "UNAVAILABLE",
+                d.freezeContextSamples or 0,shadow.sourceIncreases or 0,
+                shadow.mainFineOnly or 0,shadow.mainGeometryUnknown or 0,
+                shadow.mainResearchCandidates or 0,shadow.maxMainCellCoverage01 or 0,
+                shadow.maxSweptCoverage01 or 0,runtime.absoluteShadow and runtime.absoluteShadow.sweepTileCount or 0,
+                shadow.workedAreas or 0,passes.passCompleted or 0,passes.passStarted or 0,
+                js.loweredVertices or 0,cs.improved or 0)
+            if cfg.verbose==true or cfg.profile=="development" or self.terrainHealthFull==true then
+                for _,line in ipairs(lines) do RealismExtensionsDiagnostics.info(line) end
+            elseif cfg.profile~="minimal" and summary~=self.terrainHealthLast then
+                RealismExtensionsDiagnostics.info(summary)
+            end
+            self.terrainHealthLast=summary
+
         end
 
         if RealismExtensionsConfig.diagnostics ~= nil
@@ -1146,6 +1248,14 @@ function RealismExtensionsCore:update(dt)
 end
 
 function RealismExtensionsCore:deleteMap()
+    local cal=RealismExtensionsTerrainAbsoluteSetterCalibration
+    if cal and cal.resetSettledPatch then cal.resetSettledPatch() end
+    if cal and cal.resetWorkedTrial then cal.resetWorkedTrial() end
+    local regional=RealismExtensionsTerrainRegionalSession
+    if regional then regional.reset() end
+    local ray=RealismExtensionsTerrainWheelCollisionProbe
+    if ray and ray.resetLag then ray.resetLag() end
+    if ray and ray.resetFine then ray.resetFine() end
     if RealismExtensionsTerrainControlledWriteTrial~=nil then
         RealismExtensionsTerrainControlledWriteTrial.uninstallCommands()
     end
@@ -1178,6 +1288,11 @@ function RealismExtensionsCore:deleteMap()
     self._terrainDiagNextSnapshot = nil
     self.geometryJournalLoadAttempted = false
     self.geometryJournalExpectedFromHistory=false
+    self.terrainSaveLoadState=nil
+    self.terrainSaveNoticeElapsedMs=0
+    if RealismExtensionsTerrainPersistence then
+        RealismExtensionsTerrainPersistence.resetSaveSession()
+    end
 
     if RealismExtensionsTerrainRecovery ~= nil
         and type(RealismExtensionsTerrainRecovery.resetRuntimeState) == "function" then
@@ -1206,6 +1321,9 @@ addModEventListener(RealismExtensionsCore)
 
 
 function RealismExtensionsCore.saveToXMLFile(missionInfo)
+    local researchCal=RealismExtensionsTerrainAbsoluteSetterCalibration
+    if researchCal and researchCal.abortSettledPatch then researchCal.abortSettledPatch("SAVE_CALLBACK_INTERRUPTED_RESEARCH") end
+    if researchCal and researchCal.abortWorkedSettled then researchCal.abortWorkedSettled("SAVE_CALLBACK_INTERRUPTED_WORKED_SETTLEMENT") end
     if RealismExtensionsConfig == nil
         or RealismExtensionsConfig.modules == nil
         or RealismExtensionsConfig.modules.TerrainDeformation ~= true
@@ -1218,48 +1336,31 @@ function RealismExtensionsCore.saveToXMLFile(missionInfo)
     local requiresGeometry=getModules().TerrainGeometryJournal==true
         or RealismExtensionsTerrainRuntime.geometryJournal~=nil
         or RealismExtensionsCore.geometryJournalExpectedFromHistory==true
-    local ok, detail = RealismExtensionsTerrainPersistence.save(
-        missionInfo,
-        RealismExtensionsTerrainRuntime.history,
-        {expectGeometryJournal=requiresGeometry}
-    )
-    if ok then
-        RealismExtensionsDiagnostics.verbose(
-            "saved terrain history cells=" .. tostring(detail)
-        )
-    else
-        RealismExtensionsDiagnostics.verbose(
-            "terrain history not saved: " .. tostring(detail)
-        )
-    end
-
-    if RealismExtensionsTerrainRuntime.geometryJournal ~= nil then
-        local geoOk, geoCount, unknown =
-            RealismExtensionsTerrainPersistence.saveGeometryJournal(
-                missionInfo,
-                RealismExtensionsTerrainRuntime.geometryJournal
-            )
-        if geoOk then
+    local persistence=RealismExtensionsTerrainPersistence
+    local rt=RealismExtensionsTerrainRuntime
+    local pairSaved=false
+    if requiresGeometry then
+        -- Check the loaded source as well as the actual callback path.
+        -- GIANTS save remains independent. Refused staging is marked so
+        -- promotion cannot silently turn known loss into a fresh state.
+        local ok,detail,geoCount,unknown,id,mode=persistence.saveSession(
+            missionInfo,rt.history,rt.geometryJournal,true)
+        if ok then
+            pairSaved=true
             RealismExtensionsDiagnostics.info(string.format(
-                "saved native geometry journal cells=%d unknown=%d observedQuota=%d/%d reserved=%d fences=%d/%d preSaveOwnershipRevoked=%d runtimeOwnershipRevoked=%d",
-                geoCount or 0,unknown or 0,
-                RealismExtensionsTerrainRuntime.geometryJournal.observationCount or 0,
-                RealismExtensionsTerrainRuntime.geometryJournal.maxObservations or 0,
-                RealismExtensionsTerrainRuntime.geometryJournal.reservedObservationSlots or 0,
-                RealismExtensionsTerrainRuntime.geometryJournal.recoveryFenceCount or 0,
-                RealismExtensionsTerrainRuntime.geometryJournal.maxRecoveryFences or 0,
-                RealismExtensionsTerrainRuntime.geometryJournal.stats.preSaveOwnershipDriftDowngraded or 0,
-                RealismExtensionsTerrainRuntime.geometryJournal.stats.runtimeOwnershipDriftDowngraded or 0
-            ))
-        elseif RealismExtensionsTerrainRuntime.geometryJournal.quarantined then
-            RealismExtensionsDiagnostics.warn(
-                "Terrain MAIN journal QUARANTINED; refusing to overwrite "
-                .."persisted recovery provenance: "..tostring(geoCount)
-            )
+                "TerrainSavePair | MATCHED id=%s history=%d geometry=%d unknown=%d pathMode=%s",
+                tostring(id),detail or 0,geoCount or 0,unknown or 0,tostring(mode)))
         else
-            RealismExtensionsDiagnostics.info(
-                "geometry journal not saved: "..tostring(geoCount)
-            )
+            RealismExtensionsDiagnostics.warn(
+                "TerrainSavePair | RE sidecar save refused or incomplete: "
+                ..tostring(detail).."; GIANTS save unaffected; do not assume coherent RE backup")
+        end
+    else
+        local ok,detail=persistence.saveSession(missionInfo,rt.history,nil,false)
+        if ok then
+            RealismExtensionsDiagnostics.verbose("saved terrain history cells="..tostring(detail))
+        else
+            RealismExtensionsDiagnostics.warn("terrain history not saved: "..tostring(detail))
         end
     end
     -- Experimental-only persistence witness. Nothing is written unless a
@@ -1272,6 +1373,13 @@ function RealismExtensionsCore.saveToXMLFile(missionInfo)
         RealismExtensionsDiagnostics.info(
             "absolute height witness save "..(saved and "PASS" or
                 "REFUSED: "..tostring(reason)))
+        if pairSaved and saved then
+            RealismExtensionsDiagnostics.info("PERSIST SEQUENCE SAVE_OK; RE pair and witness verified in save callback directory; wait for Game saved successfully; native restart still required")
+        else
+            RealismExtensionsDiagnostics.warn("PERSIST SEQUENCE SAVE_INCOMPLETE pair="
+                ..tostring(pairSaved).." witness="..tostring(saved)
+                .."; do not proceed to UP; preserve log and copied save")
+        end
     end
 end
 

@@ -169,4 +169,133 @@ assert(math.abs(v.demandM-0.006708)<1e-9)
 assert(math.abs(fiat.stats.accumulatedM-0.019836)<1e-9)
 assert(v.lastMainGeometryScreen.authorizesMainWrite==false)
 
+-- Area projection: 25 unique 20cm cells at 20mm must remain 20mm
+-- across a full 1m support, not 500mm. No gate from narrow tracks.
+local spatial=assert(P.new({unitM=1,logicalCellSizeM=0.2}))
+local broad={available=true,supportWidthM=2,footprintLengthM=2,
+    dirX=1,dirZ=0,pathContinuity=true}
+local thin={available=true,supportWidthM=0.35,footprintLengthM=1.2,
+    dirX=1,dirZ=0,pathContinuity=true}
+for i=-2,2 do
+    for k=-2,2 do
+        assert(spatial:observe(i..":"..k,i*0.2,k*0.2,0.02,0,nil,broad))
+    end
+end
+local p=assert(spatial:projectMain(0,0))
+assert(p.cellCount==25 and math.abs(p.modeledCoverage01-1)<1e-8)
+assert(math.abs(p.projectedNewDepthM-0.02)<1e-8)
+assert(math.abs(p.researchTargetM-0.02)<1e-8 and not p.authorizesMainWrite)
+-- Aliases of a logical cell must not add area or amplify depth.
+assert(spatial:observe("alias",0.02,0.02,0.01,0,nil,broad))
+p=assert(spatial:projectMain(0,0))
+assert(p.cellCount==25 and math.abs(p.projectedNewDepthM-0.02)<1e-8)
+-- A single thin track is not a broad MAIN candidate regardless of depth.
+local strip=assert(P.new({unitM=1,logicalCellSizeM=0.2}))
+for i=-2,2 do assert(strip:observe("strip"..i,i*0.2,0,0.08,0,nil,thin)) end
+p=assert(strip:projectMain(0,0))
+assert(math.abs(p.modeledCoverage01-0.2)<1e-8)
+assert(math.abs(p.projectedNewDepthM-0.016)<1e-8)
+assert(p.researchTargetM==nil and p.broadModeledCoverage01==0)
+-- Wide new observation qualifies only incremental growth.
+assert(strip:observe("strip0",0,0,0.09,0,nil,broad))
+p=assert(strip:projectMain(0,0))
+assert(math.abs(p.broadProjectedDepthM-0.0004)<1e-8)
+assert(strip:onHistoryRecovered("strip0",0.08,0.01))
+assert(strip:projectMain(0,0).broadProjectedDepthM<1e-8)
+-- Nonaligned 0.2m cells can straddle MAIN boundaries. A centered cell
+-- at x=.5 uses half its area on either side, without depth creation.
+local seam=assert(P.new({unitM=1,logicalCellSizeM=0.2}))
+-- Logical center .6 spans [.5,.7]; choose 0.25m grid for exact seam.
+seam=assert(P.new({unitM=1,logicalCellSizeM=0.25}))
+assert(seam:observe("seam",0.5,0,0.04,0,nil,broad))
+local left,right=seam:projectMain(0,0),seam:projectMain(1,0)
+assert(math.abs(left.projectedNewDepthM-0.00125)<1e-8)
+assert(math.abs(right.projectedNewDepthM-0.00125)<1e-8)
+-- Actual worked polygon clears virtual cell and projected support too.
+assert(seam:onWorkedArea({xs=-1,zs=-1,ux=3,uz=0,vx=0,vz=2})==1)
+assert(seam:projectMain(0,0).cellCount==0 and seam:projectMain(1,0).cellCount==0)
+assert(seam:projectMain(0/0,0)==nil)
 print("terrain_absolute_height_planner_harness: OK")
+
+
+-- Regional sampling consumes only its bounded volatile report queue,
+-- not the wheel demand or journal. Broad eligibility is reprojected,
+-- not inferred from a single wide sample or stale queue entry.
+do
+    local p=assert(P.new({unitM=1,logicalCellSizeM=0.2}))
+    local wide={available=true,supportWidthM=2,footprintLengthM=2,
+        dirX=1,dirZ=0,pathContinuity=true}
+    for ix=-2,2 do for iz=-2,2 do
+        assert(p:observe("r"..ix..":"..iz,ix*0.2,iz*0.2,0.02,0,nil,wide))
+    end end
+    local journal={unitM=1,observations={["0:0"]={owned=true}},
+        pendingByVertex={},recoveryFences={["1:1"]={}},
+        recoveryProofs={},pendingCount=0,quarantined=true}
+    local before=p.sourceCount
+    local r=p:regionalReport(journal,{passStarted=2,passCompleted=1,passActive=1})
+    assert(r.checked==9 and r.broad==1 and r.quantumUnknown==1)
+    assert(r.quantumReady==0 and r.authorizesMainWrite==false)
+    assert(r.haloObserved==1 and r.haloFenced==1 and r.journalState=="QUARANTINED")
+    assert(r.passCompleted==1 and r.passActive==1 and p.sourceCount==before)
+    assert(p:regionalReport(journal).state=="NO_NEW_REGION_SAMPLE")
+    assert(p:projectMain(0,0).researchTargetM>0.019)
+    -- A queued region may be cleared by real work before the report.
+    assert(p:observe("extra",0,0,0.025,0,nil,wide))
+    assert(p:onWorkedArea({xs=-2,zs=-2,ux=4,uz=0,vx=0,vz=4})==26)
+    r=p:regionalReport(journal)
+    assert(r.empty==9 and r.broad==0 and r.workedAreas==1)
+    -- Capacity is explicit, and fine-only growth cannot evict all broad.
+    local b=assert(P.new({unitM=1}))
+    for i=1,12 do b:noteRegion(i*3,0,true) end
+    b:noteRegion(100,0,false)
+    assert(#b.regionalQueue==12 and b.regionalDropped==1)
+    assert(b:regionalReport(nil).region=="4:1")
+    assert(b:regionalSummary(nil):find("authority=false",1,true))
+end
+
+-- Runtime continuous footprint: a short 0.30m contact of a 0.85m
+-- wide tire sweeps the 1m cell. Full subtiles only, MAX across sources.
+do
+    local p=assert(P.new({unitM=1,logicalCellSizeM=0.2}))
+    local wide={available=true,supportWidthM=0.85,footprintLengthM=0.30,
+        dirX=1,dirZ=0,pathContinuity=true,sweptContacts=true}
+    local narrow={available=true,supportWidthM=0.35,footprintLengthM=0.30,
+        dirX=1,dirZ=0,pathContinuity=true,sweptContacts=true}
+    for i=-2,2 do
+        local x=i*0.2
+        assert(p:observe("s"..i,x,0,0.02,0,nil,wide))
+    end
+    local a=assert(p:projectMain(0,0))
+    assert(a.sweptCoverage01>=0.75 and a.sweptCoverage01<=0.85)
+    assert(a.researchTargetM>=0.015 and a.researchTargetM<=0.02)
+    assert(a.authorizesMainWrite==false and p.stats.maxMainCellCoverage01<0.3)
+    local n=p.sweepTileCount
+    assert(p:observe("s0",0,0,0.02,0,nil,wide).addedM==0 and p.sweepTileCount==n)
+    assert(p:observe("alias",0,0,0.02,0,nil,wide))
+    assert(math.abs(p:projectMain(0,0).researchTargetM-a.researchTargetM)<1e-9)
+    local thin=assert(P.new({unitM=1}))
+    for i=-2,2 do
+        assert(thin:observe("n"..i,i*0.2,0,0.08,0,nil,narrow))
+        assert(thin:observe("n"..i,i*0.2,0,0.081,0,nil,wide))
+    end
+    assert(thin:projectMain(0,0).researchTargetM<0.001)
+    local unknown=assert(P.new({unitM=1}))
+    wide.pathContinuity=false
+    assert(unknown:observe("jump",0,0,0.08,0,nil,wide))
+    assert(unknown.sweepTileCount==0 and not unknown:projectMain(0,0).researchTargetM)
+    wide.pathContinuity=true
+    assert(p:onWorkedArea({xs=-1,zs=-1,ux=2,uz=0,vx=0,vz=2})==6)
+    assert(p.sweepTileCount==0 and not p:projectMain(0,0).researchTargetM)
+    -- At 0.25m the logical center .5 straddles the native seam.
+    -- At .20m, .49 and .51 belong to DIFFERENT logical history cells.
+    local seam=assert(P.new({unitM=1,logicalCellSizeM=0.25}))
+    assert(seam:observe("same",0.49,0,0.01,0,nil,wide))
+    assert(seam:observe("same",0.51,0,0.02,0,nil,wide))
+    assert(seam:onHistoryRecovered("same",0.01,0.01))
+    assert(seam.sweepTileCount==0)
+    local cap=assert(P.new({unitM=1,maxSweepTiles=2}))
+    assert(cap:observe("cap",0,0,0.02,0,nil,wide))
+    assert(cap.sweepTileCount==2 and cap.stats.sweepTileCapacity>0)
+    assert(not cap:projectMain(0,0).researchTargetM)
+end
+print("runtime swept contact coverage: OK")

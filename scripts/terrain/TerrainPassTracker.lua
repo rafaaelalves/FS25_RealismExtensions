@@ -4,7 +4,7 @@
 RealismExtensionsTerrainPassTracker = RealismExtensionsTerrainPassTracker or {}
 local Tracker = RealismExtensionsTerrainPassTracker
 
-Tracker.VERSION = 1
+Tracker.VERSION = 3
 Tracker.DEFAULTS = {
     idleGapMs = 1500,
     scanIntervalMs = 250,
@@ -52,6 +52,8 @@ function Tracker.reset()
     Tracker.started = 0
     Tracker.lastSummary = nil
     Tracker.lastSweepMs = nil
+    Tracker.shadowCloseErrors=0
+    Tracker.admission={}
 end
 
 if Tracker.active == nil then Tracker.reset() end
@@ -77,6 +79,8 @@ local function close(vehicle, operationKind, reason)
         operationKind = pass.operationKind,
         toolProfileId = pass.toolProfileId,
         reason = reason,
+        startedMs=pass.startedMs,lastActiveMs=pass.lastActiveMs,
+        discontinuous=pass.discontinuous==true,
         durationMs = math.max(0, pass.lastActiveMs - pass.startedMs),
         distanceM = pass.distanceM,
         meanSpeedKph = pass.speedTimeMs > 0
@@ -93,6 +97,21 @@ local function close(vehicle, operationKind, reason)
         cellsCapped = pass.cellsCapped
     }
     Tracker.lastSummary = summary
+    local shadow=RealismExtensionsTerrainWorkedPatchShadow
+    if shadow and type(shadow.closePass)=="function" then
+        local ok=pcall(shadow.closePass,vehicle,operationKind,summary)
+        if not ok then
+            Tracker.shadowCloseErrors=(Tracker.shadowCloseErrors or 0)+1
+        end
+    end
+    local cal=RealismExtensionsTerrainAbsoluteSetterCalibration
+    if cal and cal.closeWorkedTrial then
+        local ok=pcall(cal.closeWorkedTrial,vehicle,operationKind,summary)
+        if not ok then
+            Tracker.shadowCloseErrors=(Tracker.shadowCloseErrors or 0)+1
+            cal.resetWorkedTrial()
+        end
+    end
     return summary
 end
 
@@ -141,6 +160,30 @@ function Tracker.observe(operation)
         and (tonumber(operation.speedKph) or 0)
             > Tracker.DEFAULTS.minWorkingSpeedKph
         and (tonumber(operation.processedArea) or 0) > 0
+    -- Fixed-cardinality callback evidence, not unique passes or coverage.
+    -- Record the original admission predicates without changing them.
+    local label=kind=="PLOW" and "PLOW" or kind=="CULTIVATOR" and "CULTIVATOR" or "OTHER"
+    Tracker.admission=Tracker.admission or {}
+    local a=Tracker.admission[label]
+    if not a then
+        a={callbacks=0,accepted=0,notWorking=0,slow=0,noArea=0,
+            positiveAreaNotWorking=0,missingGeometry=0}
+        Tracker.admission[label]=a
+    end
+    a.callbacks=a.callbacks+1
+    if operation.physicallyWorking~=true then
+        a.notWorking=a.notWorking+1
+        if (tonumber(operation.processedArea) or 0)>0 then
+            a.positiveAreaNotWorking=a.positiveAreaNotWorking+1
+        end
+    elseif (tonumber(operation.speedKph) or 0)<=Tracker.DEFAULTS.minWorkingSpeedKph then
+        a.slow=a.slow+1
+    elseif (tonumber(operation.processedArea) or 0)<=0 then
+        a.noArea=a.noArea+1
+    elseif working then
+        a.accepted=a.accepted+1
+        if type(operation.geometry)~="table" then a.missingGeometry=a.missingGeometry+1 end
+    end
     if not working then
         -- A zero-area callback can be a duplicate workArea in an otherwise
         -- active tick. Explicit lift/stop closes; ordinary zero-area waits
@@ -155,7 +198,7 @@ function Tracker.observe(operation)
 
     if pass ~= nil and (nowMs < pass.lastActiveMs
         or nowMs - pass.lastActiveMs > Tracker.DEFAULTS.idleGapMs) then
-        close(vehicle, kind, "GAP")
+        close(vehicle, kind, nowMs<pass.lastActiveMs and "CLOCK_RESET" or "GAP")
         pass = nil
     end
     if pass == nil then pass = start(vehicle, operation, nowMs) end
@@ -188,6 +231,8 @@ function Tracker.observe(operation)
             local step = math.sqrt(dx * dx + dz * dz)
             if step <= Tracker.DEFAULTS.maxStepM then
                 pass.distanceM = pass.distanceM + step
+            else
+                pass.discontinuous=true
             end
         end
         if x ~= nil then
@@ -242,7 +287,8 @@ function Tracker.expire(nowMs)
         end
     end
     for _, item in ipairs(due) do
-        close(item[1], item[2], "IDLE")
+        local pass=Tracker.active[item[1]] and Tracker.active[item[1]][item[2]]
+        close(item[1], item[2], pass and nowMs<pass.lastActiveMs and "CLOCK_RESET" or "IDLE")
     end
 end
 
@@ -255,8 +301,22 @@ function Tracker.getDiagnostics()
         passStarted = Tracker.started,
         passCompleted = Tracker.completed,
         passActive = count,
-        passLast = Tracker.lastSummary
+        passLast = Tracker.lastSummary,
+        shadowCloseErrors=Tracker.shadowCloseErrors or 0
     }
+end
+
+function Tracker.admissionSummary()
+    local parts={"TerrainWorkAdmission | CALLBACKS_ONLY"}
+    for _,kind in ipairs({"PLOW","CULTIVATOR","OTHER"}) do
+        local a=Tracker.admission and Tracker.admission[kind] or {}
+        parts[#parts+1]=string.format(
+            "%s=%d/%d notWorking=%d slow=%d zeroArea=%d positiveAreaNotWorking=%d acceptedMissingGeometry=%d",
+            kind,a.accepted or 0,a.callbacks or 0,a.notWorking or 0,
+            a.slow or 0,a.noArea or 0,a.positiveAreaNotWorking or 0,
+            a.missingGeometry or 0)
+    end
+    return table.concat(parts," ")
 end
 
 return Tracker
