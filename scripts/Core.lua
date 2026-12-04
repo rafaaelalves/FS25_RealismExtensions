@@ -60,6 +60,9 @@ function RealismExtensionsCore:loadMap()
     self.tireTrackProbeElapsedMs = self.tireTrackProbeRetryMs
     self.terrainDiagElapsedMs = 0
     self.terrainHealthElapsedMs = 0
+    self.terrainHealthSnapshot=nil
+    self.terrainHealthLast=nil
+    self.terrainHealthFull=false
     self.terrainDiagPrevious = nil
     self.nativeSpatialProbeElapsedMs = 1000
     self.geometryJournalExpectedFromHistory=false
@@ -393,12 +396,14 @@ function RealismExtensionsCore:update(dt)
 
         local brushes, jobs = RealismExtensionsTerrainRuntime.flush()
 
-        -- One compact actionable snapshot per minute independently of
-        -- the optional high-volume research telemetry.
+        -- Capture detailed diagnostic lines but emit only a changed compact
+        -- summary by default. Full snapshot available via terrain trial health.
         self.terrainHealthElapsedMs=(self.terrainHealthElapsedMs or 0)
             +math.max(0,tonumber(dt) or 0)
         if self.terrainHealthElapsedMs>=60000 then
             self.terrainHealthElapsedMs=0
+            local lines={}
+            local function capture(message) lines[#lines+1]=message end
             local runtime=RealismExtensionsTerrainRuntime
             local journal=runtime.geometryJournal
             local d=runtime.stats or {}
@@ -407,7 +412,7 @@ function RealismExtensionsCore:update(dt)
                 and RealismExtensionsTerrainCausalRecovery.getDiagnostics ~= nil
                 and RealismExtensionsTerrainCausalRecovery.getDiagnostics() or {}
             local ws=runtime.writer~=nil and runtime.writer.stats or {}
-            RealismExtensionsDiagnostics.info(string.format(
+            capture(string.format(
                 "TerrainHealth | causal=%s journalReady=%s unit=%s pending=%d journalJobs=%d lowered=%d noEffect=%d wheelAccepted=%d wheelDeferred=%d wheelConfirmed=%d nativeActualMaxSum=%.4fm nativeRequestedSum=%.4fm nativeAmplified=%d nativeOwnershipRejected=%d trustedVerticesRevoked=%d frozenContexts=%d nativeGuard=%d cap=%d oldHollow=%d untrusted=%d recoveryCandidates=%d queued=%d callback=%d improved=%d closed=%d gained=%.4fm maxGain=%.4fm maxDeficit=%.4fm missingBaselineVisits=%d untrustedVisits=%d byTool=%d/%d/%d/%d unchanged=%d unsafe=%d collateral=%d failed=%d nativeTargetBrushes=%d nativeFailure=%d isolatedNativePending=%s nativeJobs=%d/%d isolatedPendingSkips=%d",
                 tostring(RealismExtensionsConfig.modules.TerrainCausalRecovery==true),
                 tostring(journal~=nil and journal.unitM~=nil),
@@ -440,7 +445,7 @@ function RealismExtensionsCore:update(dt)
             ))
             if runtime.absoluteShadow~=nil
                 and type(runtime.absoluteShadow.summary)=="function" then
-                RealismExtensionsDiagnostics.info(
+                capture(
                     runtime.absoluteShadow:summary())
                 if RealismExtensionsConfig.modules.TerrainPermanentActuator=="SHADOW"
                     and type(runtime.absoluteShadow.regionalSummary)=="function" then
@@ -451,14 +456,14 @@ function RealismExtensionsCore:update(dt)
                     -- searching; health telemetry must not steal its samples.
                     if not (regional and regional.isSearching()) then
                     local region=runtime.absoluteShadow:regionalReport(journal,passes)
-                    RealismExtensionsDiagnostics.info(
+                    capture(
                         runtime.absoluteShadow:regionalSummary(journal,passes,region))
                     local preflight=RealismExtensionsTerrainRegionalPreflight
                     if preflight and type(preflight.inspectRuntime)=="function" then
                         local ok,result=pcall(preflight.inspectRuntime,
                             runtime.absoluteShadow,region,runtime,passes)
                         if ok then
-                            RealismExtensionsDiagnostics.info(preflight.summary(result))
+                            capture(preflight.summary(result))
                         else
                             RealismExtensionsDiagnostics.warn(
                                 "TerrainRegionalPreflight | NO_WRITE INSPECTION_ERROR "
@@ -467,19 +472,19 @@ function RealismExtensionsCore:update(dt)
                     end
                     end
                     if tracker and type(tracker.admissionSummary)=="function" then
-                        RealismExtensionsDiagnostics.info(tracker.admissionSummary())
+                        capture(tracker.admissionSummary())
                     end
                 end
             end
             if RealismExtensionsConfig.modules.TerrainPermanentActuator=="SHADOW"
                 and RealismExtensionsTerrainWorkedPatchShadow~=nil then
-                RealismExtensionsDiagnostics.info(
+                capture(
                     RealismExtensionsTerrainWorkedPatchShadow.summary())
             end
             if RealismExtensionsTerrainControlledWriteTrial~=nil
                 and RealismExtensionsTerrainControlledWriteTrial.enabled() then
                 local t=RealismExtensionsTerrainControlledWriteTrial
-                RealismExtensionsDiagnostics.info(string.format(
+                capture(string.format(
                     "TerrainTrialHealth | mode=%s pending=%s approved=%d rejected=%d completed=%d readOnlyWheelSkips=%d",
                     t.armed and "ARMED" or "OBSERVE",
                     tostring(t.pending),
@@ -491,11 +496,11 @@ function RealismExtensionsCore:update(dt)
             end
             if RealismExtensionsConfig.modules.TerrainQueueSubmissionProbe == true
                 and RealismExtensionsTerrainNativeQueueProbe ~= nil then
-                RealismExtensionsDiagnostics.info(
+                capture(
                     RealismExtensionsTerrainNativeQueueProbe.formatSnapshot()
                 )
                 if RealismExtensionsTerrainNativeSpatialProbe~=nil then
-                    RealismExtensionsDiagnostics.info(
+                    capture(
                         RealismExtensionsTerrainNativeSpatialProbe.formatSnapshot()
                     )
                 end
@@ -503,7 +508,7 @@ function RealismExtensionsCore:update(dt)
             if RealismExtensionsConfig.modules.NativeWheelDisplacementObservation==true
                 and RealismExtensionsTerrainNativeWheelBridge~=nil then
                 local n=RealismExtensionsTerrainNativeWheelBridge.stats or {}
-                RealismExtensionsDiagnostics.info(string.format(
+                capture(string.format(
                     "TerrainNativeWheel | passive=true samples=%d distinct=%d ready=%d baseline=%d nonDefault=%d zero=%d changes=%d scaleMin=%s scaleMax=%s foreignMin=%s foreignMax=%s shapeMissing=%d setterMissing=%d noNode=%d unsupported=%d disallowed=%d clients=%d (nativeWheelDisplacementNotMainHeightmap=true)",
                     n.samples or 0,n.distinctWheels or 0,n.ready or 0,
                     n.baseScale or 0,n.nonDefaultScale or 0,n.zeroScale or 0,
@@ -520,7 +525,7 @@ function RealismExtensionsCore:update(dt)
             if RealismExtensionsTerrainCausalMaintenance~=nil
                 and RealismExtensionsConfig.modules.TerrainCausalMaintenance==true then
                 local m=RealismExtensionsTerrainCausalMaintenance.getDiagnostics()
-                RealismExtensionsDiagnostics.info(string.format(
+                capture(string.format(
                     "TerrainWorldMaintenance | periods=%d scanned=%d neighborEligible=%d municipalEligible=%d neighborQueued=%d municipalQueued=%d boundaryRejected=%d surfaceRejected=%d noTrustedNative=%d queueRejected=%d",
                     m.periods or 0,m.scanned or 0,
                     m.eligibleNeighbor or 0,m.eligibleMunicipal or 0,
@@ -529,6 +534,25 @@ function RealismExtensionsCore:update(dt)
                     m.notTrusted or 0,m.queueRejected or 0
                 ))
             end
+            self.terrainHealthSnapshot=lines
+            local cfg=RealismExtensionsConfig.diagnostics or {}
+            local shadow=runtime.absoluteShadow and runtime.absoluteShadow.stats or {}
+            local tracker=RealismExtensionsTerrainPassTracker
+            local passes=tracker and tracker.getDiagnostics and tracker.getDiagnostics() or {}
+            local summary=string.format("TerrainStatus | journal=%s frozenSamples=%d modelGrowth=%d fine=%d unknown=%d broad=%d coverage=%.3f work=%d passes=%d/%d nativeLowered=%d nativeRecovered=%d",
+                journal and (journal.quarantined and "QUARANTINED" or "READY") or "UNAVAILABLE",
+                d.freezeContextSamples or 0,shadow.sourceIncreases or 0,
+                shadow.mainFineOnly or 0,shadow.mainGeometryUnknown or 0,
+                shadow.mainResearchCandidates or 0,shadow.maxMainCellCoverage01 or 0,
+                shadow.workedAreas or 0,passes.passCompleted or 0,passes.passStarted or 0,
+                js.loweredVertices or 0,cs.improved or 0)
+            if cfg.verbose==true or cfg.profile=="development" or self.terrainHealthFull==true then
+                for _,line in ipairs(lines) do RealismExtensionsDiagnostics.info(line) end
+            elseif cfg.profile~="minimal" and summary~=self.terrainHealthLast then
+                RealismExtensionsDiagnostics.info(summary)
+            end
+            self.terrainHealthLast=summary
+
         end
 
         if RealismExtensionsConfig.diagnostics ~= nil

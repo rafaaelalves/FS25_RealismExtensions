@@ -108,8 +108,24 @@ function S.arm(quantum,confirmation)
         started=m.time,lastClock=m.time,lastPoll=m.time-S.POLL_MS,
         checked=0,refused=0,calibration={mapId=info.mapId,terrain=j.terrain,unitM=j.unitM,
             quantumM=q,evidenceId="EXPLICIT_USER_MAP_RESEARCH_Q"}}
+    -- Name the real precondition instead of a single opaque refusal.
+    if j.quarantined then return false,log("SEARCH_HISTORY_QUARANTINED:"..tostring(j.quarantineReason)
+        .."; use saveState and recovery guidance; do not repeat trial") end
+    if rt.nativeDamageQuarantined then return false,log("SEARCH_NATIVE_DAMAGE_QUARANTINED") end
+    if cal.used then return false,log("SEARCH_ONE_SHOT_CONSUMED") end
+    if not tr.isSinglePlayer() or tr.armed or tr.pending or tr.reserved then
+        return false,log("SEARCH_TRIAL_NOT_IDLE_OR_MULTIPLAYER")
+    end
+    if cfg.TerrainPermanentActuator~="SHADOW" or cfg.TerrainControlledWriteTrial~=true
+        or cfg.TerrainDeformation~=true or cfg.TerrainRecovery~=true or cfg.TerrainCausalRecovery~=true then
+        return false,log("SEARCH_PROFILE_UNAVAILABLE")
+    end
+    if not qp.pollIntegrity() or not sp.checkIntegrity() then
+        return false,log("SEARCH_NATIVE_OBSERVERS_UNVERIFIED")
+    end
+    if tracker.shadowCloseErrors~=0 then return false,log("SEARCH_WORK_TRACKER_ERRORS") end
     local ok,valid=pcall(context,s)
-    if not ok or not valid then return false,log("SEARCH_CONTEXT_UNVERIFIED") end
+    if not ok or not valid then return false,log("SEARCH_CONTEXT_UNVERIFIED:"..(ok and "identity_or_clock" or tostring(valid))) end
     -- Discard only old queue notifications. Model history is unchanged;
     -- the next eligible notification must come from new positive growth
     -- in this session. Previously observed same-mission demand may contribute.

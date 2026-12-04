@@ -263,7 +263,7 @@ function Trial:consoleCommand(action,confirmation,extraConfirmation)
     action=tostring(action or "status"):lower()
     local regional=RealismExtensionsTerrainRegionalSession
     if regional and regional.isSearching() and action~="regionalstatus"
-        and action~="status" and action~="workedstatus"
+        and action~="status" and action~="workedstatus" and action~="health"
         and action~="cancel" and action~="observe" then
         return speak("REGIONAL SEARCH ACTIVE; status or cancel only")
     end
@@ -329,6 +329,20 @@ function Trial:consoleCommand(action,confirmation,extraConfirmation)
         local ok,why=probe.consoleMainRay(confirmation)
         if not ok then return speak("MAIN_RAY_INCOMPLETE "..tostring(why)) end
         return speak("MAIN_RAY_OBSERVED; compare fixed-coordinate snapshots; no write")
+    elseif action=="health" then
+        local core=RealismExtensionsCore
+        if not core then return speak("HEALTH_UNAVAILABLE") end
+        if confirmation=="FULL" then
+            core.terrainHealthFull=true
+            return speak("HEALTH full periodic telemetry enabled for this session")
+        elseif confirmation=="QUIET" then
+            core.terrainHealthFull=false
+            return speak("HEALTH compact periodic telemetry requested")
+        end
+        local snapshot=core.terrainHealthSnapshot
+        if not snapshot then return speak("HEALTH no periodic snapshot yet") end
+        for _,line in ipairs(snapshot) do speak(line) end
+        return speak("HEALTH latest periodic snapshot; not a live measurement")
     elseif action=="rebaseline" then
         local p=RealismExtensionsTerrainPersistence
         local rt=RealismExtensionsTerrainRuntime
@@ -664,7 +678,7 @@ function Trial:consoleCommand(action,confirmation,extraConfirmation)
             "ONE-SHOT ARMED ONLY near x=%.3f z=%.3f (wheel center within %.2fm). One <=3mm, <=0.60m-radius LOWER, then auto-disarm. COPIED SAVE ONLY.",
             mark.x,mark.z,Trial.MAX_MARK_OFFSET_M))
     end
-    return speak("Usage: reTerrainTrial [status|saveState|rebaseline BACKUP|persistDown <q_m> COPY|persistUp COPY|persistCheck|collisionMain [label]|collisionLag <q_m> COPY|collisionLagStatus|fineAuto|fineBegin|fineEnd|probe|arm|calibrate|absoluteCheck|absoluteStep <quantum_m> COPY|absoluteRoundTrip <quantum_m> COPY|absoluteStageDown <quantum_m> COPY|absoluteStageUp <quantum_m> COPY|projection|patchPlan <candidate_q_m> <max_added_gradient>|patchReconcile <candidate_q_m> <max_added_gradient>|workedCredit <candidate_q_m>|workedPlan <candidate_q_m> <max_gradient>|workedStart <quantum_m> COPY|workedStartFull <quantum_m> COPY|workedStartSettled <quantum_m> COPY|workedAuto <quantum_m> COPY|regionalAuto <map_quantum_m> COPY|regionalStatus|workedStatus|workedApply COPY|workedApplySettled COPY|patchRoundTrip <candidate_q_m> COPY|settledPatch <candidate_q_m> COPY|settledPatchStatus|absolutePersist COPY|absoluteVerify|contact|lattice [heightScale]|cancel]")
+    return speak("Usage: reTerrainTrial [status|saveState|health [FULL|QUIET]|rebaseline BACKUP|persistDown <q_m> COPY|persistUp COPY|persistCheck|collisionMain [label]|collisionLag <q_m> COPY|collisionLagStatus|fineAuto|fineBegin|fineEnd|probe|arm|calibrate|absoluteCheck|absoluteStep <quantum_m> COPY|absoluteRoundTrip <quantum_m> COPY|absoluteStageDown <quantum_m> COPY|absoluteStageUp <quantum_m> COPY|projection|patchPlan <candidate_q_m> <max_added_gradient>|patchReconcile <candidate_q_m> <max_added_gradient>|workedCredit <candidate_q_m>|workedPlan <candidate_q_m> <max_gradient>|workedStart <quantum_m> COPY|workedStartFull <quantum_m> COPY|workedStartSettled <quantum_m> COPY|workedAuto <quantum_m> COPY|regionalAuto <map_quantum_m> COPY|regionalStatus|workedStatus|workedApply COPY|workedApplySettled COPY|patchRoundTrip <candidate_q_m> COPY|settledPatch <candidate_q_m> COPY|settledPatchStatus|absolutePersist COPY|absoluteVerify|contact|lattice [heightScale]|cancel]")
 end
 
 function Trial.installCommands()
@@ -674,7 +688,7 @@ function Trial.installCommands()
     end
     addConsoleCommand("reTerrainTrial",
         "Protected RE terrain A/B test: observe, additive or isolated absolute diagnostic",
-        "consoleCommand",Trial,"[status|saveState|rebaseline BACKUP|persistDown <q_m> COPY|persistUp COPY|persistCheck|collisionMain [label]|collisionLag <q_m> COPY|collisionLagStatus|fineAuto|fineBegin|fineEnd|probe|arm|calibrate|absoluteCheck|absoluteStep <quantum_m> COPY|absoluteRoundTrip <quantum_m> COPY|absoluteStageDown <quantum_m> COPY|absoluteStageUp <quantum_m> COPY|projection|patchPlan <candidate_q_m> <max_added_gradient>|patchReconcile <candidate_q_m> <max_added_gradient>|workedCredit <candidate_q_m>|workedPlan <candidate_q_m> <max_gradient>|workedStart <quantum_m> COPY|workedStartFull <quantum_m> COPY|workedStartSettled <quantum_m> COPY|workedAuto <quantum_m> COPY|regionalAuto <map_quantum_m> COPY|regionalStatus|workedStatus|workedApply COPY|workedApplySettled COPY|patchRoundTrip <candidate_q_m> COPY|settledPatch <candidate_q_m> COPY|settledPatchStatus|absolutePersist COPY|absoluteVerify|contact|lattice [heightScale]|cancel]")
+        "consoleCommand",Trial,"[status|saveState|health [FULL|QUIET]|rebaseline BACKUP|persistDown <q_m> COPY|persistUp COPY|persistCheck|collisionMain [label]|collisionLag <q_m> COPY|collisionLagStatus|fineAuto|fineBegin|fineEnd|probe|arm|calibrate|absoluteCheck|absoluteStep <quantum_m> COPY|absoluteRoundTrip <quantum_m> COPY|absoluteStageDown <quantum_m> COPY|absoluteStageUp <quantum_m> COPY|projection|patchPlan <candidate_q_m> <max_added_gradient>|patchReconcile <candidate_q_m> <max_added_gradient>|workedCredit <candidate_q_m>|workedPlan <candidate_q_m> <max_gradient>|workedStart <quantum_m> COPY|workedStartFull <quantum_m> COPY|workedStartSettled <quantum_m> COPY|workedAuto <quantum_m> COPY|regionalAuto <map_quantum_m> COPY|regionalStatus|workedStatus|workedApply COPY|workedApplySettled COPY|patchRoundTrip <candidate_q_m> COPY|settledPatch <candidate_q_m> COPY|settledPatchStatus|absolutePersist COPY|absoluteVerify|contact|lattice [heightScale]|cancel]")
     Trial.commandsInstalled=true
     return true
 end
