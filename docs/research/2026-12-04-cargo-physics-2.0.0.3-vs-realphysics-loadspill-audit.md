@@ -46,7 +46,7 @@ Main scripts: `CargoMotion.lua` (dimensionless damped sliding material model), `
 
 Loaded **unchanged user ZIP** modules `CargoMotion.lua`, `CargoPhysics.lua` in `texlua` with limited GIANTS-shaped test globals:
 
-1. 8×80ms at normalized 1.2m/s² inertial load and 65% intensity: representative **canola mobility 1.40 `x=-0.5245`** vs stone **0.42 `x=-0.1573`**. Both are dimensionless internal offsets, consistent with source material response. At 100%+ strong impact and long duration both may reach range clamp; no absolute real grain speed measured.
+1. 8×80ms at normalized 1.2m/s² inertial load and the in-game-selectable 75% intensity: representative **canola mobility 1.40 `x=-0.6610`** vs stone **0.42 `x=-0.1983`**. Both are dimensionless internal offsets, consistent with source material response. At 100%+ strong impact and long duration both may reach range clamp; no absolute real grain speed measured.
 2. At 150% and 0.2s under stronger acceleration, simulated shift `x=-0.7407`. Changing to setting **0% resets x/z to zero**.
 3. Mock bulk cargo: **20,000 L at massPerLiter 0.00075 t/L = 15 t**, capacity 25,000 L, dynamic component mass 18 t, 0.8/0.6 normalized x/z. `C.mass` with identity mock geometry/transform writes **+0.0853m x, +0.1213m z**. `C.restore` returns offsets to exactly zero, two calls; this is a positive owner-restoration control-flow test, not proof of real truck balance or unit assumptions for every mod.
 4. No static source calls to native fill unit decrement or terrain pile creation: Cargo does not simulate spills. The fillPlaneAdd numerical transfer's plus/minus bookkeeping sums zero; an **actual filled trailer game test** is needed to ensure no native tessellation/clipping/liter variation.
