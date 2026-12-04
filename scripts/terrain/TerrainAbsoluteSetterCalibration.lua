@@ -7,7 +7,7 @@ RealismExtensionsTerrainAbsoluteSetterCalibration =
 local Cal=RealismExtensionsTerrainAbsoluteSetterCalibration
 Cal.REQUEST_M=0.0015
 Cal.used=Cal.used==true
-Cal.VERSION=10
+Cal.VERSION=11
 Cal.pendingWitness=nil
 Cal.persistRequested=false
 Cal.witnessSaveAttempted=false
@@ -923,7 +923,7 @@ local function workGuard(s,clearContacts)
         local y=j:getHeight(v.x,v.z)
         if not finite(y) or math.abs(y-v.y)>WORK_EPS or (s.auto and y~=v.y)
             or j.observations[v.key]~=nil or j.recoveryFences[v.key]~=nil
-            or j.pendingByVertex[v.key]~=nil then return false end
+            or j.pendingByVertex[v.key]~=nil or j.recoveryProofs[v.key]~=nil then return false end
     end
     return true
 end
@@ -1175,6 +1175,120 @@ function Cal.startWorkedTrial(quantumInput,confirmation,full,settledPreparation,
     end
     return workedPrepared(s)
 end
+-- Internal entry point for a future explicit regional session selector.
+-- No console entry point yet. Uses the existing one-shot COPY permission,
+-- guard identities, automatic agricultural state machine and save abort.
+-- A single measured DOWN may fall just below nominal q and has no valid
+-- first-UP credit path; require two genuinely funded steps in this scope.
+function Cal.startRegionalWorkedTrial(region,calibration,confirmation)
+    if confirmation~="COPY" or Cal.used then return false,report("REGIONAL WORKED COPY_AND_UNUSED_REQUIRED") end
+    local mission=g_currentMission
+    local info=mission and mission.missionInfo
+    local rt=RealismExtensionsTerrainRuntime
+    local live=rt and rt.geometryJournal
+    local writer=rt and rt.writer
+    local planner=rt and rt.absoluteShadow
+    local cfg=RealismExtensionsConfig and RealismExtensionsConfig.modules
+    local tr=RealismExtensionsTerrainControlledWriteTrial
+    local qp=RealismExtensionsTerrainNativeQueueProbe
+    local sp=RealismExtensionsTerrainNativeSpatialProbe
+    local tracker=RealismExtensionsTerrainPassTracker
+    local contacts=RealismExtensionsLoadedContactRegistry
+    local ray=RealismExtensionsTerrainWheelCollisionProbe
+    local P=RealismExtensionsTerrainRegionalPilot
+    local W=RealismExtensionsTerrainWorkedPatchShadow
+    local map=info and (info.mapId or info.mapTitle)
+    if g_server==nil or not info or info.isValid~=true
+        or type(info.savegameDirectory)~="string" or info.savegameDirectory==""
+        or type(map)~="string" or map=="" or not finite(mission.time)
+        or not live or mission.terrainRootNode~=live.terrain or not writer or not planner
+        or rt.nativeDamageQuarantined==true or rt.absoluteHeightBudget~=nil
+        or not cfg or cfg.TerrainPermanentActuator~="SHADOW"
+        or cfg.TerrainControlledWriteTrial~=true or cfg.TerrainDeformation~=true
+        or cfg.TerrainRecovery~=true or cfg.TerrainCausalRecovery~=true
+        or not tr or type(tr.isSinglePlayer)~="function" or not tr.isSinglePlayer()
+        or tr.armed or tr.pending or tr.reserved
+        or not qp or not sp or not qp.owner or not sp.owner
+        or type(qp.pollIntegrity)~="function" or type(sp.checkIntegrity)~="function"
+        or not qp.stats or not sp.stats or not finite(qp.stats.submissions)
+        or not finite(sp.stats.directSubmissions) or not finite(sp.stats.queueSubmissions)
+        or not tracker or type(tracker.active)~="table" or next(tracker.active)~=nil
+        or not finite(tracker.started) or not finite(tracker.shadowCloseErrors)
+        or not contacts or type(contacts.overlapsCircle)~="function"
+        or not ray or type(ray.scanMainRay)~="function"
+        or type(setTerrainHeightAtWorldPos)~="function" or not P or not W then
+        return false,report("REGIONAL WORKED CONTEXT_UNAVAILABLE")
+    end
+    local directory,terrain,started=info.savegameDirectory,live.terrain,mission.time
+    local queueOwner,spatialOwner,queueStats,spatialStats=qp.owner,sp.owner,qp.stats,sp.stats
+    local queueCount,directCount,spatialCount=queueStats.submissions,spatialStats.directSubmissions,spatialStats.queueSubmissions
+    local active,starts,errors=tracker.active,tracker.started,tracker.shadowCloseErrors
+    local setter,scan,overlap=setTerrainHeightAtWorldPos,ray.scanMainRay,contacts.overlapsCircle
+    local armed=false
+    local function identity()
+        return g_currentMission==mission and g_server~=nil and mission.missionInfo==info
+            and info.isValid==true and info.savegameDirectory==directory
+            and (info.mapId or info.mapTitle)==map and mission.terrainRootNode==terrain
+            and RealismExtensionsTerrainRuntime==rt and rt.geometryJournal==live
+            and rt.absoluteShadow==planner and rt.writer==writer and rt.absoluteHeightBudget==nil
+            and (rt.nativeDamageQuarantined==true)==armed
+            and RealismExtensionsConfig.modules==cfg and cfg.TerrainPermanentActuator=="SHADOW"
+            and cfg.TerrainControlledWriteTrial==true and cfg.TerrainDeformation==true
+            and cfg.TerrainRecovery==true and cfg.TerrainCausalRecovery==true
+            and RealismExtensionsTerrainControlledWriteTrial==tr and tr.isSinglePlayer()
+            and not tr.armed and not tr.pending and not tr.reserved
+            and RealismExtensionsTerrainNativeQueueProbe==qp and qp.owner==queueOwner
+            and qp.stats==queueStats and queueStats.submissions==queueCount
+            and RealismExtensionsTerrainNativeSpatialProbe==sp and sp.owner==spatialOwner
+            and sp.stats==spatialStats and spatialStats.directSubmissions==directCount
+            and spatialStats.queueSubmissions==spatialCount
+            and RealismExtensionsTerrainPassTracker==tracker and tracker.active==active
+            and tracker.started==starts and tracker.shadowCloseErrors==errors and next(active)==nil
+            and RealismExtensionsLoadedContactRegistry==contacts and contacts.overlapsCircle==overlap
+            and RealismExtensionsTerrainWheelCollisionProbe==ray and ray.scanMainRay==scan
+            and setTerrainHeightAtWorldPos==setter
+    end
+    local function getContext()
+        return {mapId=map,terrain=terrain,nowMs=mission.time,server=g_server~=nil,
+            shadow=cfg.TerrainPermanentActuator=="SHADOW",
+            writerIdle=rt.absoluteHeightBudget==nil and not writer.nativeCausalPending
+                and writer:getQueueSize()==0,
+            trialIdle=tr.isSinglePlayer() and not tr.armed and not tr.pending and not tr.reserved,
+            workIdle=tracker.started==starts and next(active)==nil and tracker.shadowCloseErrors==errors,
+            observersIntact=function()return qp.pollIntegrity() and sp.checkIntegrity() end,
+            contactClear=function(x,z,r,ms)return overlap(x,z,r,ms)==false end}
+    end
+    -- Copy selector coordinates; later scheduler updates cannot move the target.
+    local selected=type(region)=="table" and {region=region.region,
+        regionIx=region.regionIx,regionIz=region.regionIz,state=region.state,broad=region.broad} or nil
+    local ok,p,why=pcall(P.new,{planner=planner,liveJournal=live,region=selected,
+        calibration=calibration,explicitResearchPermission=true,disposableSaveConfirmed=true,
+        requireTwoSteps=true,verifyExclusive=identity,getContext=getContext,
+        writeHeight=function(x,z,target)return setter(terrain,x,0,z,target) end,
+        scanRay=function(x,z,u)return scan(mission,x,z,u) end})
+    if not ok or not p then return false,report("REGIONAL WORKED REFUSED "..tostring(ok and why or p)) end
+    local v,u=p.vertex,p.unit
+    local s={state="REGIONAL_PREPARING",ctx={rt=rt,journal=live,writer=writer,x=v.x,z=v.z,unitM=u},
+        mission=mission,info=info,directory=directory,map=map,terrain=terrain,unit=u,
+        started=started,maxDurationMs=600000,q=p.q,full=true,settledMode=true,
+        completedUps=0,passesAtLastUp=0,ix=math.floor(v.x/u+0.5),iz=math.floor(v.z/u+0.5),
+        key=v.key,points=p.points,preDamage={},center=v,originalY=v.original,
+        j=p.j,b=p.b,calls=0,regionalPilot=p,
+        queueOwner=queueOwner,spatialOwner=spatialOwner,queueStats=queueStats,spatialStats=spatialStats,
+        queueCount=queueCount,directCount=directCount,spatialCount=spatialCount,
+        observer=W.newObserver({privateContinuation=true}),
+        auto={tracker=tracker,active=active,errors=errors,contacts=contacts,overlap=overlap,
+            setter=setter,ray=ray,scan=scan,lastClock=mission.time,prepStarted=starts,
+            lastStarted=starts,notices={}}}
+    for _,point in ipairs(s.points) do s.preDamage[point.key]=point.original end
+    Cal.used=true;Cal.pendingWitness=nil;Cal.persistRequested=false
+    Cal.witnessSaveAttempted=false;Cal.witnessOriginMission=nil
+    Cal.witnessOriginInfo=nil;Cal.witnessOriginDirectory=nil
+    worked=s;rt.nativeDamageQuarantined=true;armed=true
+    report(string.format("REGIONAL WORKED ARMED key=%s modelFundedSteps=%d NO_SAVE",s.key,p.limit))
+    return true,"REGIONAL_WORKED_ARMED"
+end
+
 -- Invoked only from real tillage post callback; private observer receives
 -- the same operation, never replaces the live observer or tracker.
 function Cal.observeWorkedTrial(operation,passId)
@@ -1333,6 +1447,7 @@ end
 local function settledWorkedFail(s,reason)
     if s.settling then s.settling.sequence:stop(reason) end
     if s.preparing and s.preparing.sequence then s.preparing.sequence:stop(reason) end
+    if s.regionalPilot then s.regionalPilot:abort(reason);s.regionalPilot=nil end
     s.settling=nil;s.preparing=nil
     s.ctx.journal:quarantine("DISPOSABLE_WORKED_SETTLEMENT_UNVERIFIED")
     return workFail(s,reason)
@@ -1547,9 +1662,9 @@ function Cal.updateWorkedSettled()
         local ran,valid=pcall(autoContext,s)
         if not ran or not valid then return settledWorkedFail(s,"AUTO_CONTEXT_CHANGED") end
         a.lastStarted=a.tracker.started
-        if s.preparing or s.settling then
+        if s.regionalPilot or s.preparing or s.settling then
             if next(a.active)~=nil
-                or (s.preparing and a.tracker.started~=a.prepStarted)
+                or ((s.regionalPilot or s.preparing) and a.tracker.started~=a.prepStarted)
                 or (s.settling and a.tracker.started~=a.armedStarted) then
                 return settledWorkedFail(s,"AUTO_CONCURRENT_TILLAGE")
             end
@@ -1558,6 +1673,26 @@ function Cal.updateWorkedSettled()
             if not ok then return settledWorkedFail(s,"AUTO_ADMISSION_EXCEPTION:"..tostring(err)) end
             return -- never execute setter in admission update
         end
+    end
+    local regional=s and s.regionalPilot
+    if regional then
+        local ran,advanced,why=pcall(regional.update,regional,s.mission.time)
+        s.calls=regional.calls
+        if not ran or not advanced then return settledWorkedFail(s,ran and why or advanced) end
+        if regional.state=="READY_FOR_WORK" then
+            local checked,valid=pcall(regional.idle)
+            if not checked or not valid or regional.calls~=2 or regional.settled~=2
+                or regional.j~=s.j or regional.b~=s.b or regional.vertex~=s.center
+                or not finite(regional.measured) or s.originalY-s.center.y~=2*regional.measured
+                or not workGuard(s,true) then
+                return settledWorkedFail(s,"REGIONAL_WORKED_HANDOFF_UNVERIFIED")
+            end
+            s.measuredDownM=regional.measured
+            s.regionalPilot=nil
+            report("REGIONAL WORKED HANDOFF realDemand=true down=2 settled=2 SAME_PRIVATE_LEDGER")
+            return workedPrepared(s)
+        end
+        return
     end
     local prep=s and s.preparing
     if prep then
@@ -1608,7 +1743,7 @@ function Cal.updateWorkedSettled()
 end
 function Cal.abortWorkedSettled(reason)
     local s=worked
-    if s and (s.settling or s.preparing
+    if s and (s.regionalPilot or s.settling or s.preparing
         or (s.auto and s.state=="OBSERVING")) then
         return settledWorkedFail(s,reason or "CANCELLED")
     end

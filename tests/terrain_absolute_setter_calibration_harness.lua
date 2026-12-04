@@ -708,3 +708,75 @@ for _,mode in ipairs({"save","queue","clock","active","tracker"}) do
 end
 C.resetWorkedTrial()
 print("terrain_absolute_setter_calibration_harness: OK")
+
+-- Regional physical demand -> same private automatic agricultural lifecycle.
+dofile("scripts/terrain/TerrainMainFootprintGate.lua")
+dofile("scripts/terrain/TerrainMainHeightLatticeProbe.lua")
+dofile("scripts/terrain/TerrainRegionalPreflight.lua")
+dofile("scripts/terrain/TerrainRegionalPilot.lua")
+local rq=255/65535
+local measured=0.0038909912109375
+local function regionalSetup()
+    C.resetWorkedTrial();setupSettled();T.reset();W.reset()
+    op.toolProfile={id="DISC",surfaceRegrade01=0.65}
+    local function original(x,z)return 140+((x-10)+(z-20)*3)*rq end
+    local function terrainHeight(x,z)return h[key(x,z)] or original(x,z) end
+    rt.geometryJournal=J.new(999,{unitM=1,sample=terrainHeight})
+    rt.absoluteShadow=assert(RealismExtensionsTerrainAbsoluteHeightPlanner.new({unitM=1}))
+    local wide={available=true,supportWidthM=2,footprintLengthM=2,dirX=1,dirZ=0,pathContinuity=true}
+    for x=-2,2 do for z=-2,2 do
+        assert(rt.absoluteShadow:observe(x..":"..z,10+x*0.2,20+z*0.2,0.02,0,nil,wide))
+    end end
+    setTerrainHeightAtWorldPos=function(_,x,_,z,target)
+        calls=calls+1
+        h[key(x,z)]=original(x,z)+math.floor((target-original(x,z))/measured+0.5)*measured
+        return true
+    end
+    RealismExtensionsTerrainWheelCollisionProbe.scanMainRay=function(m,x,z,u)
+        assert(m==g_currentMission)
+        local r={x=x,z=z,unitM=u,valid=9,state="OBSERVED",points={}}
+        for dx=-1,1 do for dz=-1,1 do
+            local a,b=x+dx,z+dz
+            r.points[#r.points+1]={x=a,z=b,mainY=terrainHeight(a,b),
+                rayY=rayHeights[key(a,b)] or original(a,b),spanM=0}
+        end end
+        return r
+    end
+    local region=rt.absoluteShadow:regionalReport(rt.geometryJournal,{})
+    local calibration={mapId="SaoCarlos",terrain=999,unitM=1,quantumM=rq,evidenceId="mock-regional"}
+    return region,calibration
+end
+local region,calibration=regionalSetup()
+assert(not C.startRegionalWorkedTrial(region,calibration,"NO") and calls==0)
+local ok,reason=C.startRegionalWorkedTrial(region,calibration,"COPY")
+assert(ok,reason)
+assert(C.used and rt.nativeDamageQuarantined and calls==0)
+workTick(10016);assert(calls==0)
+workTick(10032);assert(calls==1);syncWorkedRay()
+for _,ms in ipairs({10048,10098,10148,10164}) do workTick(ms) end
+workTick(10180);assert(calls==1)
+workTick(10196);assert(calls==2);syncWorkedRay()
+for _,ms in ipairs({10212,10262,10312,10328}) do workTick(ms) end
+assert(calls==2 and h["10:20"]==140-2*measured)
+workPass(11000);assert(C.workedStatus())
+workTick(12016);workTick(12516);assert(calls==2)
+workTick(12532);assert(calls==3);syncWorkedRay()
+for _,ms in ipairs({12548,12598,12648,12664}) do workTick(ms) end
+workPass(13000);workTick(14016);assert(calls==3)
+workPass(15000);workTick(16016);workTick(16516);assert(calls==3)
+workTick(16532);assert(calls==4);syncWorkedRay()
+for _,ms in ipairs({16548,16598,16648,16664}) do workTick(ms) end
+assert(h["10:20"]==140 and not rt.geometryJournal.quarantined and calls==4)
+assert(not C.armPersistence("COPY") and not C.startRegionalWorkedTrial(region,calibration,"COPY"))
+region,calibration=regionalSetup()
+assert(C.startRegionalWorkedTrial(region,calibration,"COPY"))
+workTick(10016);workTick(10032);assert(calls==1)
+C.abortWorkedSettled("SAVE")
+workTick(10500);assert(calls==1 and rt.geometryJournal.quarantined)
+C.resetWorkedTrial()
+region,calibration=regionalSetup()
+assert(C.startRegionalWorkedTrial(region,calibration,"COPY"))
+workTick(10016);workPass(10020);workTick(11032)
+assert(calls==0 and rt.geometryJournal.quarantined)
+C.resetWorkedTrial()
+print("regional agricultural handoff: OK")

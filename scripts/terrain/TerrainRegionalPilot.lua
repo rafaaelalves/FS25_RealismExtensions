@@ -65,6 +65,7 @@ function P.new(o)
     if not v then return nil,"PILOT_VERTEX_OUTSIDE_HALO" end
     self.vertex=v
     self.limit=math.min(2,best.steps)
+    if o.requireTwoSteps==true and self.limit~=2 then return nil,"PILOT_TWO_FUNDED_STEPS_REQUIRED" end
     -- Keep the original 2% added gradient and 12cm concavity gate,
     -- including measured (rather than nominal) depth after each write.
     local function shape(y)
@@ -176,12 +177,13 @@ function P.new(o)
         return true
     end
     self.idle=idle
+    self.shape=shape
     if not idle() then return nil,"PILOT_FRESH_REFERENCE_CHANGED" end
     return self
 end
 
 function P:abort(why)
-    if self.state=="BLOCKED" or self.state=="READY_FOR_WORK" then return false,self.state end
+    if self.state=="BLOCKED" then return false,self.state end
     self.state="BLOCKED";self.reason=why
     if self.sequence then self.sequence:stop(why) end
     self.j:quarantine(why);self.b.quarantined=true
