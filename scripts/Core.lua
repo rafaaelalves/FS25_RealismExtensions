@@ -440,6 +440,14 @@ function RealismExtensionsCore:update(dt)
                 and type(runtime.absoluteShadow.summary)=="function" then
                 RealismExtensionsDiagnostics.info(
                     runtime.absoluteShadow:summary())
+                if RealismExtensionsConfig.modules.TerrainPermanentActuator=="SHADOW"
+                    and type(runtime.absoluteShadow.regionalSummary)=="function" then
+                    local tracker=RealismExtensionsTerrainPassTracker
+                    local passes=tracker and type(tracker.getDiagnostics)=="function"
+                        and tracker.getDiagnostics() or nil
+                    RealismExtensionsDiagnostics.info(
+                        runtime.absoluteShadow:regionalSummary(journal,passes))
+                end
             end
             if RealismExtensionsConfig.modules.TerrainPermanentActuator=="SHADOW"
                 and RealismExtensionsTerrainWorkedPatchShadow~=nil then

@@ -5,7 +5,7 @@
 RealismExtensionsTerrainAbsoluteHeightPlanner =
     RealismExtensionsTerrainAbsoluteHeightPlanner or {}
 local Planner=RealismExtensionsTerrainAbsoluteHeightPlanner
-Planner.VERSION=8
+Planner.VERSION=9
 local function finite(v)
     return type(v)=="number" and v==v
         and v~=math.huge and v~=-math.huge
@@ -39,6 +39,8 @@ function Planner.new(options)
         minMainCellCoverage01=math.max(0.5,
             math.min(1,tonumber(options.minMainCellCoverage01) or 0.75)),
         sources={},sourceCount=0,vertices={},
+        -- Volatile bounded telemetry queue; never authority or save state.
+        regionalQueue={},regionalSeen={},regionalDropped=0,
         stats={observations=0,sourceIncreases=0,duplicates=0,
             accumulatedM=0,vertexCrossings=0,rejected=0,
             capacityRefusals=0,unverifiedQuantumEvents=0,
@@ -236,6 +238,7 @@ function Planner:observe(sourceKey,x,z,cumulativeTargetM,existingDepthM,nextHist
             vertex.sourceCount=vertex.sourceCount+1
         end
     end
+    self:noteRegion(ix,iz,geometryScreen.state=="MAIN_RESEARCH_CANDIDATE")
     st.sourceIncreases=st.sourceIncreases+1
     st.accumulatedM=st.accumulatedM+delta
     local q=self.verifiedQuantumM
@@ -616,6 +619,125 @@ function Planner:planMainPatch(ix,iz,radius,quantumM,maxGradient)
         slopeWithheldM=quantizedSum-total,maxAddedGradient=maxEdge,
         state=count>0 and "PATCH_RESEARCH_ONLY" or "NO_WHOLE_SUPPORTED_PATCH",
         doesNotWrite=true,authorizesMainWrite=false}
+end
+
+-- Bounded recent-region sampling of actual wheel-demand growth. Regions
+-- are nonoverlapping 3x3 MAIN vertices. A queued observation is not a
+-- reservation; all projections are recomputed from current virtual demand
+-- at report time (work/recovery may already have removed it).
+function Planner:noteRegion(ix,iz,broad)
+    local cx,cz=math.floor(ix/3)*3+1,math.floor(iz/3)*3+1
+    local key=tostring(cx)..":"..tostring(cz)
+    local old=self.regionalSeen[key]
+    if old then
+        old.broad=old.broad or broad
+        return
+    end
+    local queue=self.regionalQueue
+    if #queue>=12 then
+        -- Preserve scarce broad samples ahead of fine-only samples.
+        local victim=nil
+        for i,r in ipairs(queue) do
+            if not r.broad then victim=i;break end
+        end
+        if not victim and not broad then
+            self.regionalDropped=self.regionalDropped+1
+            return
+        end
+        victim=victim or 1
+        local removed=table.remove(queue,victim)
+        self.regionalSeen[removed.key]=nil
+        self.regionalDropped=self.regionalDropped+1
+    end
+    local entry={ix=cx,iz=cz,key=key,broad=broad==true}
+    queue[#queue+1]=entry
+    self.regionalSeen[key]=entry
+end
+
+-- No native height or collision calls, no budget/ownership mutation and
+-- no authorization. One sampled region per health interval, at most 9
+-- projections (each already bounded at 4096 inspected members). Only
+-- the telemetry queue is consumed. Missing quantum must remain explicit.
+function Planner:regionalReport(journal,passes)
+    local queue=self.regionalQueue
+    local index=nil
+    for i,r in ipairs(queue) do if r.broad then index=i;break end end
+    index=index or (#queue>0 and 1 or nil)
+    local out={state="NO_NEW_REGION_SAMPLE",region="-",queued=#queue,
+        dropped=self.regionalDropped,checked=0,empty=0,fineOnly=0,
+        insufficientBroad=0,broad=0,quantumUnknown=0,subQuantum=0,
+        quantumReady=0,projectionErrors=0,firstError="-",peakBroadM=0,
+        haloObserved=0,haloPending=0,haloFenced=0,haloProofs=0,
+        journalState="UNAVAILABLE",passStarted=0,passCompleted=0,
+        passActive=0,passCloseErrors=0,workedAreas=self.stats.workedAreas,
+        doesNotWrite=true,authorizesMainWrite=false}
+    if type(passes)=="table" then
+        out.passStarted=passes.passStarted or 0
+        out.passCompleted=passes.passCompleted or 0
+        out.passActive=passes.passActive or 0
+        out.passCloseErrors=passes.shadowCloseErrors or 0
+    end
+    local journalReady=type(journal)=="table" and journal.unitM==self.unitM
+        and type(journal.observations)=="table"
+        and type(journal.pendingByVertex)=="table"
+        and type(journal.recoveryFences)=="table"
+        and type(journal.recoveryProofs)=="table"
+    if journalReady then
+        out.journalState=journal.quarantined and "QUARANTINED"
+            or (journal.pendingCount or 0)>0 and "PENDING"
+            or "AVAILABLE_NOT_VERIFIED"
+    end
+    if not index then return out end
+    local r=table.remove(queue,index)
+    self.regionalSeen[r.key]=nil
+    out.region=r.key;out.queued=#queue
+    out.state="SAMPLED_NOT_AUTHORIZED"
+    local q=self.verifiedQuantumM
+    for ix=r.ix-1,r.ix+1 do
+        for iz=r.iz-1,r.iz+1 do
+            out.checked=out.checked+1
+            local p,why=self:projectMain(ix,iz)
+            if not p then
+                out.projectionErrors=out.projectionErrors+1
+                if out.firstError=="-" then out.firstError=why or "UNKNOWN" end
+            elseif p.cellCount==0 then out.empty=out.empty+1
+            elseif p.broadModeledCoverage01<=0 then out.fineOnly=out.fineOnly+1
+            elseif not p.researchTargetM then
+                out.insufficientBroad=out.insufficientBroad+1
+            else
+                out.broad=out.broad+1
+                out.peakBroadM=math.max(out.peakBroadM,p.researchTargetM)
+                if not q then out.quantumUnknown=out.quantumUnknown+1
+                elseif p.researchTargetM<q then out.subQuantum=out.subQuantum+1
+                else out.quantumReady=out.quantumReady+1 end
+            end
+        end
+    end
+    -- A one-vertex halo is inspected for existing ledger records ONLY.
+    -- Absence is not a fresh/native-height/contact proof.
+    if journalReady then
+        for ix=r.ix-2,r.ix+2 do
+            for iz=r.iz-2,r.iz+2 do
+                local k=tostring(ix)..":"..tostring(iz)
+                if journal.observations[k] then out.haloObserved=out.haloObserved+1 end
+                if journal.pendingByVertex[k] then out.haloPending=out.haloPending+1 end
+                if journal.recoveryFences[k] then out.haloFenced=out.haloFenced+1 end
+                if journal.recoveryProofs[k] then out.haloProofs=out.haloProofs+1 end
+            end
+        end
+    end
+    return out
+end
+
+function Planner:regionalSummary(journal,passes)
+    local r=self:regionalReport(journal,passes)
+    return string.format(
+        "TerrainRegionalAdmission | NO_WRITE state=%s region=%s queued=%d dropped=%d checked=%d empty=%d noBroad=%d insufficientBroad=%d broad=%d quantumUnknown=%d subQuantum=%d quantumReadyResearch=%d projectionErrors=%d firstError=%s peakBroadM=%.6f journal=%s haloObserved=%d haloPending=%d haloFenced=%d haloProofs=%d passStarted=%d passCompleted=%d passActive=%d passCloseErrors=%d workedAreas=%d contact=NOT_CHECKED shape=NOT_CHECKED authority=false",
+        r.state,r.region,r.queued,r.dropped,r.checked,r.empty,r.fineOnly,
+        r.insufficientBroad,r.broad,r.quantumUnknown,r.subQuantum,
+        r.quantumReady,r.projectionErrors,r.firstError,r.peakBroadM,
+        r.journalState,r.haloObserved,r.haloPending,r.haloFenced,r.haloProofs,
+        r.passStarted,r.passCompleted,r.passActive,r.passCloseErrors,r.workedAreas)
 end
 
 function Planner:summary()

@@ -216,3 +216,39 @@ assert(seam:onWorkedArea({xs=-1,zs=-1,ux=3,uz=0,vx=0,vz=2})==1)
 assert(seam:projectMain(0,0).cellCount==0 and seam:projectMain(1,0).cellCount==0)
 assert(seam:projectMain(0/0,0)==nil)
 print("terrain_absolute_height_planner_harness: OK")
+
+
+-- Regional sampling consumes only its bounded volatile report queue,
+-- not the wheel demand or journal. Broad eligibility is reprojected,
+-- not inferred from a single wide sample or stale queue entry.
+do
+    local p=assert(P.new({unitM=1,logicalCellSizeM=0.2}))
+    local wide={available=true,supportWidthM=2,footprintLengthM=2,
+        dirX=1,dirZ=0,pathContinuity=true}
+    for ix=-2,2 do for iz=-2,2 do
+        assert(p:observe("r"..ix..":"..iz,ix*0.2,iz*0.2,0.02,0,nil,wide))
+    end end
+    local journal={unitM=1,observations={["0:0"]={owned=true}},
+        pendingByVertex={},recoveryFences={["1:1"]={}},
+        recoveryProofs={},pendingCount=0,quarantined=true}
+    local before=p.sourceCount
+    local r=p:regionalReport(journal,{passStarted=2,passCompleted=1,passActive=1})
+    assert(r.checked==9 and r.broad==1 and r.quantumUnknown==1)
+    assert(r.quantumReady==0 and r.authorizesMainWrite==false)
+    assert(r.haloObserved==1 and r.haloFenced==1 and r.journalState=="QUARANTINED")
+    assert(r.passCompleted==1 and r.passActive==1 and p.sourceCount==before)
+    assert(p:regionalReport(journal).state=="NO_NEW_REGION_SAMPLE")
+    assert(p:projectMain(0,0).researchTargetM>0.019)
+    -- A queued region may be cleared by real work before the report.
+    assert(p:observe("extra",0,0,0.025,0,nil,wide))
+    assert(p:onWorkedArea({xs=-2,zs=-2,ux=4,uz=0,vx=0,vz=4})==26)
+    r=p:regionalReport(journal)
+    assert(r.empty==9 and r.broad==0 and r.workedAreas==1)
+    -- Capacity is explicit, and fine-only growth cannot evict all broad.
+    local b=assert(P.new({unitM=1}))
+    for i=1,12 do b:noteRegion(i*3,0,true) end
+    b:noteRegion(100,0,false)
+    assert(#b.regionalQueue==12 and b.regionalDropped==1)
+    assert(b:regionalReport(nil).region=="4:1")
+    assert(b:regionalSummary(nil):find("authority=false",1,true))
+end
