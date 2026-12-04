@@ -5,7 +5,7 @@
 RealismExtensionsTerrainRegionalPilot =
     RealismExtensionsTerrainRegionalPilot or {}
 local P=RealismExtensionsTerrainRegionalPilot
-P.VERSION=1
+P.VERSION=2
 local function finite(n)return type(n)=="number" and n==n and math.abs(n)~=math.huge end
 local function key(x,z)return tostring(x)..":"..tostring(z) end
 local function yes(fn,...)
@@ -40,9 +40,16 @@ function P.new(o)
         return nil,"PILOT_MAP_CALIBRATION_MISMATCH" end
     -- Re-run preflight now, not a previously logged snapshot.
     local f=F.inspect(planner,region,live,ctx)
-    if f.state~="RESEARCH_PLAN_ONLY" or f.hypothesisQuantumM~=q then
+    if f.state~="RESEARCH_PLAN_ONLY" then
         return nil,"PILOT_PREFLIGHT_"..tostring(f.reason)
     end
+    -- Decimal console input may differ from 255/65535 by floating-point
+    -- serialization only. Do not widen the physical measurement contract.
+    if not finite(f.hypothesisQuantumM) or math.abs(f.hypothesisQuantumM-q)>1e-12 then
+        return nil,"PILOT_LOCAL_CALIBRATION_MISMATCH"
+    end
+    -- The planner and executor must use the same exact canonical q.
+    q=f.hypothesisQuantumM
     local self=setmetatable({state="READY",calls=0,settled=0,points={},grid={},
         q=q,unit=u,live=live,planner=planner,region=region,
         terrain=live.terrain,mapId=cal.mapId,started=ctx.nowMs,

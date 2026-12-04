@@ -7,7 +7,7 @@ RealismExtensionsTerrainAbsoluteSetterCalibration =
 local Cal=RealismExtensionsTerrainAbsoluteSetterCalibration
 Cal.REQUEST_M=0.0015
 Cal.used=Cal.used==true
-Cal.VERSION=11
+Cal.VERSION=12
 Cal.pendingWitness=nil
 Cal.persistRequested=false
 Cal.witnessSaveAttempted=false
@@ -26,6 +26,8 @@ local function report(s)
 end
 local function absoluteContext(requiredDepthM)
     if Cal.used then return nil,"SESSION_ONE_SHOT_ALREADY_CONSUMED" end
+    local selector=RealismExtensionsTerrainRegionalSession
+    if selector and selector.isSearching() then return nil,"REGIONAL_SEARCH_ACTIVE" end
     requiredDepthM=requiredDepthM or Cal.REQUEST_M
     if not finite(requiredDepthM) or requiredDepthM<=0
         or requiredDepthM>0.012 then
@@ -867,6 +869,9 @@ local function autoNotice(s,event)
         local ok,v=pcall(g_i18n.getText,g_i18n,key)
         if ok and type(v)=="string" and v~="" and v~=key then msg=v end
     end
+    if s.regional and event=="ready" then
+        msg=msg..string.format(" X %.1f / Z %.1f",s.ctx.x,s.ctx.z)
+    end
     pcall(mission.addIngameNotification,mission,FSBaseMission.INGAME_NOTIFICATION_INFO,msg)
 end
 local function workFail(s,why)
@@ -1182,6 +1187,8 @@ end
 -- first-UP credit path; require two genuinely funded steps in this scope.
 function Cal.startRegionalWorkedTrial(region,calibration,confirmation)
     if confirmation~="COPY" or Cal.used then return false,report("REGIONAL WORKED COPY_AND_UNUSED_REQUIRED") end
+    local selector=RealismExtensionsTerrainRegionalSession
+    if selector and selector.isSearching() then return false,report("REGIONAL SEARCH ACTIVE") end
     local mission=g_currentMission
     local info=mission and mission.missionInfo
     local rt=RealismExtensionsTerrainRuntime
@@ -1273,7 +1280,7 @@ function Cal.startRegionalWorkedTrial(region,calibration,confirmation)
         started=started,maxDurationMs=600000,q=p.q,full=true,settledMode=true,
         completedUps=0,passesAtLastUp=0,ix=math.floor(v.x/u+0.5),iz=math.floor(v.z/u+0.5),
         key=v.key,points=p.points,preDamage={},center=v,originalY=v.original,
-        j=p.j,b=p.b,calls=0,regionalPilot=p,
+        j=p.j,b=p.b,calls=0,regionalPilot=p,regional=true,
         queueOwner=queueOwner,spatialOwner=spatialOwner,queueStats=queueStats,spatialStats=spatialStats,
         queueCount=queueCount,directCount=directCount,spatialCount=spatialCount,
         observer=W.newObserver({privateContinuation=true}),
@@ -1742,6 +1749,8 @@ function Cal.updateWorkedSettled()
     end
 end
 function Cal.abortWorkedSettled(reason)
+    local selector=RealismExtensionsTerrainRegionalSession
+    if selector then selector.abort(reason or "CANCELLED") end
     local s=worked
     if s and (s.regionalPilot or s.settling or s.preparing
         or (s.auto and s.state=="OBSERVING")) then

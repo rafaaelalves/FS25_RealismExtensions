@@ -780,3 +780,55 @@ workTick(10016);workPass(10020);workTick(11032)
 assert(calls==0 and rt.geometryJournal.quarantined)
 C.resetWorkedTrial()
 print("regional agricultural handoff: OK")
+
+-- Explicit session selects only newly notified wheel growth, waits for
+-- uninterrupted clearance, then hands off to the real integrated pilot.
+dofile("scripts/terrain/TerrainRegionalSession.lua")
+local RS=RealismExtensionsTerrainRegionalSession
+local function searchSetup()
+    RS.reset()
+    local region,calibration=regionalSetup()
+    return region,calibration
+end
+local function growth()
+    local wide={available=true,supportWidthM=2,footprintLengthM=2,dirX=1,dirZ=0,pathContinuity=true}
+    for x=-2,2 do for z=-2,2 do
+        assert(rt.absoluteShadow:observe(x..":"..z,10+x*0.2,20+z*0.2,0.03,0,nil,wide))
+    end end
+end
+local function searchTick(ms)
+    g_currentMission.time=ms;RS.update();C.updateWorkedSettled()
+end
+searchSetup()
+assert(not RS.arm(rq,"NO"))
+assert(RS.arm("0.0038910505836576","COPY"))
+assert(RS.isSearching() and not C.used and calls==0)
+assert(not C.inspect())
+searchTick(10016);assert(calls==0 and RS.current.checked==0)
+growth();blocked=true
+searchTick(11016);searchTick(11516);assert(calls==0 and RS.current.gate=="WAIT_CLEAR_CONTACTS")
+blocked=false;searchTick(11616);searchTick(11916)
+blocked=true;searchTick(11932)
+blocked=false;searchTick(12016);searchTick(12499)
+assert(calls==0 and not C.used)
+searchTick(12516);assert(RS.current.state=="SELECTED" and C.used and calls==0)
+searchTick(12532);assert(calls==0)
+searchTick(12548);assert(calls==1)
+C.abortWorkedSettled("TEST_END")
+searchSetup();assert(RS.arm(rq,"COPY"));growth()
+C.abortWorkedSettled("SAVE")
+searchTick(12000);assert(not RS.isSearching() and calls==0 and not C.used and not rt.geometryJournal.quarantined)
+searchSetup();assert(RS.arm(rq,"COPY"));growth()
+searchTick(10016);searchTick(10116)
+RealismExtensionsTerrainNativeQueueProbe.stats.submissions=1
+searchTick(10300);searchTick(10799);assert(not C.used and calls==0)
+searchTick(10800);assert(C.used and calls==0)
+C.abortWorkedSettled("TEST_END")
+searchSetup();assert(RS.arm(rq,"COPY"))
+g_currentMission.missionInfo.mapId="other"
+searchTick(10016);assert(not RS.isSearching() and calls==0 and not C.used)
+g_currentMission.missionInfo.mapId="SaoCarlos"
+searchSetup();assert(RS.arm(rq,"COPY"))
+searchTick(610001);assert(not RS.isSearching() and calls==0 and not C.used)
+RS.reset();C.resetWorkedTrial()
+print("regional session selector: OK")

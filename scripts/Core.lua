@@ -231,6 +231,8 @@ end
 function RealismExtensionsCore:update(dt)
     local cal=RealismExtensionsTerrainAbsoluteSetterCalibration
     if cal and cal.updateSettledPatch then cal.updateSettledPatch() end
+    local regional=RealismExtensionsTerrainRegionalSession
+    if regional then regional.update() end
     if cal and cal.updateWorkedSettled then cal.updateWorkedSettled() end
     local ray=RealismExtensionsTerrainWheelCollisionProbe
     if ray and ray.updateLag then ray.updateLag() end
@@ -445,6 +447,9 @@ function RealismExtensionsCore:update(dt)
                     local tracker=RealismExtensionsTerrainPassTracker
                     local passes=tracker and type(tracker.getDiagnostics)=="function"
                         and tracker.getDiagnostics() or nil
+                    -- The explicitly armed selector owns queue consumption while
+                    -- searching; health telemetry must not steal its samples.
+                    if not (regional and regional.isSearching()) then
                     local region=runtime.absoluteShadow:regionalReport(journal,passes)
                     RealismExtensionsDiagnostics.info(
                         runtime.absoluteShadow:regionalSummary(journal,passes,region))
@@ -459,6 +464,7 @@ function RealismExtensionsCore:update(dt)
                                 "TerrainRegionalPreflight | NO_WRITE INSPECTION_ERROR "
                                 ..tostring(result))
                         end
+                    end
                     end
                     if tracker and type(tracker.admissionSummary)=="function" then
                         RealismExtensionsDiagnostics.info(tracker.admissionSummary())
@@ -1220,6 +1226,8 @@ function RealismExtensionsCore:deleteMap()
     local cal=RealismExtensionsTerrainAbsoluteSetterCalibration
     if cal and cal.resetSettledPatch then cal.resetSettledPatch() end
     if cal and cal.resetWorkedTrial then cal.resetWorkedTrial() end
+    local regional=RealismExtensionsTerrainRegionalSession
+    if regional then regional.reset() end
     local ray=RealismExtensionsTerrainWheelCollisionProbe
     if ray and ray.resetLag then ray.resetLag() end
     if ray and ray.resetFine then ray.resetFine() end
