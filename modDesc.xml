@@ -122,6 +122,7 @@
         <sourceFile filename="scripts/terrain/TerrainMainPatchExecutor.lua"/>
         <sourceFile filename="scripts/terrain/TerrainMainSettledSequence.lua"/>
         <sourceFile filename="scripts/terrain/TerrainMainSettledPatch.lua"/>
+        <sourceFile filename="scripts/terrain/TerrainRegionalPilot.lua"/>
         <sourceFile filename="scripts/terrain/TerrainFreshWheelSource.lua"/>
         <sourceFile filename="scripts/terrain/TerrainQuantizedHeightBudget.lua"/>
         <sourceFile filename="scripts/terrain/TerrainAbsoluteVertexCandidate.lua"/>
