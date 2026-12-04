@@ -445,8 +445,24 @@ function RealismExtensionsCore:update(dt)
                     local tracker=RealismExtensionsTerrainPassTracker
                     local passes=tracker and type(tracker.getDiagnostics)=="function"
                         and tracker.getDiagnostics() or nil
+                    local region=runtime.absoluteShadow:regionalReport(journal,passes)
                     RealismExtensionsDiagnostics.info(
-                        runtime.absoluteShadow:regionalSummary(journal,passes))
+                        runtime.absoluteShadow:regionalSummary(journal,passes,region))
+                    local preflight=RealismExtensionsTerrainRegionalPreflight
+                    if preflight and type(preflight.inspectRuntime)=="function" then
+                        local ok,result=pcall(preflight.inspectRuntime,
+                            runtime.absoluteShadow,region,runtime,passes)
+                        if ok then
+                            RealismExtensionsDiagnostics.info(preflight.summary(result))
+                        else
+                            RealismExtensionsDiagnostics.warn(
+                                "TerrainRegionalPreflight | NO_WRITE INSPECTION_ERROR "
+                                ..tostring(result))
+                        end
+                    end
+                    if tracker and type(tracker.admissionSummary)=="function" then
+                        RealismExtensionsDiagnostics.info(tracker.admissionSummary())
+                    end
                 end
             end
             if RealismExtensionsConfig.modules.TerrainPermanentActuator=="SHADOW"

@@ -4,7 +4,7 @@
 RealismExtensionsTerrainPassTracker = RealismExtensionsTerrainPassTracker or {}
 local Tracker = RealismExtensionsTerrainPassTracker
 
-Tracker.VERSION = 2
+Tracker.VERSION = 3
 Tracker.DEFAULTS = {
     idleGapMs = 1500,
     scanIntervalMs = 250,
@@ -53,6 +53,7 @@ function Tracker.reset()
     Tracker.lastSummary = nil
     Tracker.lastSweepMs = nil
     Tracker.shadowCloseErrors=0
+    Tracker.admission={}
 end
 
 if Tracker.active == nil then Tracker.reset() end
@@ -159,6 +160,30 @@ function Tracker.observe(operation)
         and (tonumber(operation.speedKph) or 0)
             > Tracker.DEFAULTS.minWorkingSpeedKph
         and (tonumber(operation.processedArea) or 0) > 0
+    -- Fixed-cardinality callback evidence, not unique passes or coverage.
+    -- Record the original admission predicates without changing them.
+    local label=kind=="PLOW" and "PLOW" or kind=="CULTIVATOR" and "CULTIVATOR" or "OTHER"
+    Tracker.admission=Tracker.admission or {}
+    local a=Tracker.admission[label]
+    if not a then
+        a={callbacks=0,accepted=0,notWorking=0,slow=0,noArea=0,
+            positiveAreaNotWorking=0,missingGeometry=0}
+        Tracker.admission[label]=a
+    end
+    a.callbacks=a.callbacks+1
+    if operation.physicallyWorking~=true then
+        a.notWorking=a.notWorking+1
+        if (tonumber(operation.processedArea) or 0)>0 then
+            a.positiveAreaNotWorking=a.positiveAreaNotWorking+1
+        end
+    elseif (tonumber(operation.speedKph) or 0)<=Tracker.DEFAULTS.minWorkingSpeedKph then
+        a.slow=a.slow+1
+    elseif (tonumber(operation.processedArea) or 0)<=0 then
+        a.noArea=a.noArea+1
+    elseif working then
+        a.accepted=a.accepted+1
+        if type(operation.geometry)~="table" then a.missingGeometry=a.missingGeometry+1 end
+    end
     if not working then
         -- A zero-area callback can be a duplicate workArea in an otherwise
         -- active tick. Explicit lift/stop closes; ordinary zero-area waits
@@ -279,6 +304,19 @@ function Tracker.getDiagnostics()
         passLast = Tracker.lastSummary,
         shadowCloseErrors=Tracker.shadowCloseErrors or 0
     }
+end
+
+function Tracker.admissionSummary()
+    local parts={"TerrainWorkAdmission | CALLBACKS_ONLY"}
+    for _,kind in ipairs({"PLOW","CULTIVATOR","OTHER"}) do
+        local a=Tracker.admission and Tracker.admission[kind] or {}
+        parts[#parts+1]=string.format(
+            "%s=%d/%d notWorking=%d slow=%d zeroArea=%d positiveAreaNotWorking=%d acceptedMissingGeometry=%d",
+            kind,a.accepted or 0,a.callbacks or 0,a.notWorking or 0,
+            a.slow or 0,a.noArea or 0,a.positiveAreaNotWorking or 0,
+            a.missingGeometry or 0)
+    end
+    return table.concat(parts," ")
 end
 
 return Tracker

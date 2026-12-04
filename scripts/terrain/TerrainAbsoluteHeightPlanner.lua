@@ -691,6 +691,7 @@ function Planner:regionalReport(journal,passes)
     local r=table.remove(queue,index)
     self.regionalSeen[r.key]=nil
     out.region=r.key;out.queued=#queue
+    out.regionIx,out.regionIz=r.ix,r.iz
     out.state="SAMPLED_NOT_AUTHORIZED"
     local q=self.verifiedQuantumM
     for ix=r.ix-1,r.ix+1 do
@@ -729,8 +730,8 @@ function Planner:regionalReport(journal,passes)
     return out
 end
 
-function Planner:regionalSummary(journal,passes)
-    local r=self:regionalReport(journal,passes)
+function Planner:regionalSummary(journal,passes,report)
+    local r=report or self:regionalReport(journal,passes)
     return string.format(
         "TerrainRegionalAdmission | NO_WRITE state=%s region=%s queued=%d dropped=%d checked=%d empty=%d noBroad=%d insufficientBroad=%d broad=%d quantumUnknown=%d subQuantum=%d quantumReadyResearch=%d projectionErrors=%d firstError=%s peakBroadM=%.6f journal=%s haloObserved=%d haloPending=%d haloFenced=%d haloProofs=%d passStarted=%d passCompleted=%d passActive=%d passCloseErrors=%d workedAreas=%d contact=NOT_CHECKED shape=NOT_CHECKED authority=false",
         r.state,r.region,r.queued,r.dropped,r.checked,r.empty,r.fineOnly,

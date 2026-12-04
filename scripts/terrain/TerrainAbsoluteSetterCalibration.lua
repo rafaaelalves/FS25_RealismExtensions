@@ -1106,9 +1106,13 @@ function Cal.startWorkedTrial(quantumInput,confirmation,full,settledPreparation,
     for x=ix-3,ix+3 do for z=iz-3,iz+3 do
         local k=tostring(x)..":"..tostring(z)
         local y=ctx.journal:getHeight(x*u,z*u)
-        if not finite(y) or ctx.journal.observations[k]~=nil
-            or ctx.journal.recoveryFences[k]~=nil or ctx.journal.pendingByVertex[k]~=nil then
-            return false,report("WORKED START FRESH_HALO_REQUIRED "..k)
+        local refusal=not finite(y) and "HEIGHT_UNAVAILABLE"
+            or ctx.journal.observations[k]~=nil and "OBSERVED"
+            or ctx.journal.recoveryFences[k]~=nil and "FENCED"
+            or ctx.journal.pendingByVertex[k]~=nil and "PENDING"
+            or ctx.journal.recoveryProofs[k]~=nil and "RECOVERY_PROOF"
+        if refusal then
+            return false,report("WORKED START FRESH_HALO_REQUIRED "..k.." reason="..refusal)
         end
         local v={key=k,x=x*u,z=z*u,y=y}
         s.preDamage[k]=y

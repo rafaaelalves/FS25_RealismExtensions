@@ -1,0 +1,157 @@
+-- Read-only regional admission for the prospective real wheel-demand pilot.
+-- Does not call a setter, reserve native jobs, create ownership or promote
+-- a local lattice fit into verified map quantum. One fresh 7x7 snapshot,
+-- one bounded 3x3 model envelope. Never a reusable execution permission.
+RealismExtensionsTerrainRegionalPreflight =
+    RealismExtensionsTerrainRegionalPreflight or {}
+local F=RealismExtensionsTerrainRegionalPreflight
+F.VERSION=1
+local function finite(x)
+    return type(x)=="number" and x==x and math.abs(x)~=math.huge
+end
+local function key(x,z)return tostring(x)..":"..tostring(z) end
+local function checked(fn,...)
+    if type(fn)~="function" then return false end
+    local ok,v=pcall(fn,...)
+    return ok and v==true
+end
+
+function F.inspect(planner,report,journal,ctx)
+    local r={state="REFUSED",reason="NO_BROAD_REGION",region="-",map="-",
+        heightSamples=0,lattice="NOT_CHECKED",hypothesisQuantumM=nil,
+        candidateVertices=0,wholeSteps=0,peakDepthM=0,
+        contact="NOT_CHECKED",shape="NOT_CHECKED",key="-",
+        doesNotWrite=true,authorizesMainWrite=false}
+    local function stop(why,k)
+        r.reason=why;r.key=k or "-";return r
+    end
+    if type(report)~="table" then return r end
+    r.region=report.region or "-"
+    if report.state~="SAMPLED_NOT_AUTHORIZED" or not finite(report.broad)
+        or report.broad<=0 then return r end
+    local ix,iz=report.regionIx,report.regionIz
+    local u=planner and planner.unitM
+    if not finite(u) or u<0.125 or u>4 or not finite(ix) or not finite(iz)
+        or ix~=math.floor(ix) or iz~=math.floor(iz)
+        or math.abs(ix)>1e7-4 or math.abs(iz)>1e7-4
+        or key(ix,iz)~=report.region
+        or type(planner.planMainPatch)~="function" then
+        return stop("REGION_GRID_UNAVAILABLE")
+    end
+    if type(ctx)~="table" or type(ctx.mapId)~="string" or ctx.mapId==""
+        or ctx.terrain~= (journal and journal.terrain)
+        or not finite(ctx.terrain) or ctx.terrain<=0
+        or not finite(ctx.nowMs) or ctx.nowMs<0 or ctx.shadow~=true
+        or ctx.server~=true then
+        return stop("MAP_OR_SERVER_CONTEXT_UNAVAILABLE")
+    end
+    r.map=ctx.mapId
+    if type(journal)~="table" or journal.unitM~=u
+        or type(journal.getHeight)~="function"
+        or type(journal.observations)~="table"
+        or type(journal.pendingByVertex)~="table"
+        or type(journal.recoveryFences)~="table"
+        or type(journal.recoveryProofs)~="table" then
+        return stop("JOURNAL_UNAVAILABLE")
+    end
+    if journal.quarantined~=false then return stop("JOURNAL_QUARANTINED") end
+    if journal.pendingCount~=0 or journal.reservedObservationSlots~=0
+        or ctx.writerIdle~=true or ctx.trialIdle~=true then
+        return stop("WRITER_OR_TRIAL_NOT_IDLE")
+    end
+    if ctx.workIdle~=true then return stop("TRACKED_WORK_NOT_IDLE") end
+    if not checked(ctx.observersIntact) then return stop("NATIVE_OBSERVERS_UNVERIFIED") end
+    -- Exclude ANY historic observation/fence/proof in the entire halo,
+    -- including unowned records: fresh pilot only, never repair old ruts.
+    local heights,points={},{}
+    for x=ix-3,ix+3 do for z=iz-3,iz+3 do
+        local k=key(x,z)
+        if journal.observations[k]~=nil then return stop("HALO_OBSERVED",k) end
+        if journal.recoveryFences[k]~=nil then return stop("HALO_FENCED",k) end
+        if journal.pendingByVertex[k]~=nil then return stop("HALO_PENDING",k) end
+        if journal.recoveryProofs[k]~=nil then return stop("HALO_RECOVERY_PROOF",k) end
+    end end
+    if type(ctx.contactClear)~="function" then return stop("CONTACT_REGISTRY_UNAVAILABLE") end
+    if not checked(ctx.contactClear,ix*u,iz*u,4.5*u,ctx.nowMs) then
+        r.contact="BLOCKED_OR_UNKNOWN";return stop("CONTACT_NOT_CLEAR")
+    end
+    r.contact="OBSERVED_CLEAR_NOT_COMPLETE"
+    for x=ix-3,ix+3 do for z=iz-3,iz+3 do
+        local k=key(x,z)
+        local ok,y=pcall(journal.getHeight,journal,x*u,z*u)
+        if not ok or not finite(y) then return stop("HALO_HEIGHT_UNAVAILABLE",k) end
+        heights[#heights+1]=y
+        points[#points+1]={key=k,x=x*u,z=z*u,y=y}
+        r.heightSamples=#heights
+    end end
+    local probe=RealismExtensionsTerrainMainHeightLatticeProbe
+    if not probe or type(probe.analyzeHeights)~="function" then
+        return stop("LATTICE_ANALYZER_UNAVAILABLE")
+    end
+    local lattice,why=probe.analyzeHeights(heights)
+    if not lattice then r.lattice=why or "UNAVAILABLE";return stop("LATTICE_UNAVAILABLE") end
+    r.lattice=lattice.status
+    local q=lattice.best and lattice.best.quantumM
+    if lattice.status~="ONE_LATTICE_CANDIDATE" or not finite(q)
+        or q<0.00025 or q>0.05 then return stop("LOCAL_QUANTUM_UNRESOLVED") end
+    r.hypothesisQuantumM=q
+    local patch,reason=planner:planMainPatch(ix,iz,1,q,0.02)
+    if not patch then return stop(reason or "MODEL_ENVELOPE_UNAVAILABLE") end
+    r.shape="MODEL_ENVELOPE_ONLY"
+    r.candidateVertices=patch.candidateVertices
+    r.wholeSteps=patch.wholeSteps
+    r.peakDepthM=patch.peakDepthM
+    if patch.wholeSteps<=0 then return stop("NO_WHOLE_SUPPORTED_PATCH") end
+    -- This is input to a future explicit disposable pilot. No candidate
+    -- can use this snapshot as a live guard; it expires immediately.
+    r.state="RESEARCH_PLAN_ONLY"
+    r.reason="QUANTUM_PROVENANCE_AND_EXECUTION_GATES_REQUIRED"
+    r.snapshot={points=points,patch=patch,terrain=ctx.terrain,
+        mapId=ctx.mapId,observedMs=ctx.nowMs,expiresImmediately=true}
+    return r
+end
+
+-- Runtime adapter is deliberately narrower than a production writer.
+-- No fallback to nominal historic calibration, no synthetic demand.
+function F.inspectRuntime(planner,report,rt,passes)
+    local m=g_currentMission
+    local info=m and m.missionInfo
+    local j=rt and rt.geometryJournal
+    local writer=rt and rt.writer
+    local cfg=RealismExtensionsConfig and RealismExtensionsConfig.modules
+    local tr=RealismExtensionsTerrainControlledWriteTrial
+    local qp=RealismExtensionsTerrainNativeQueueProbe
+    local sp=RealismExtensionsTerrainNativeSpatialProbe
+    local contacts=RealismExtensionsLoadedContactRegistry
+    local map=info and (info.mapId or info.mapTitle)
+    local ctx={
+        mapId=info and info.isValid==true and map or nil,
+        terrain=m and m.terrainRootNode,nowMs=m and m.time,
+        server=g_server~=nil,shadow=cfg and cfg.TerrainPermanentActuator=="SHADOW",
+        writerIdle=writer~=nil and rt.nativeDamageQuarantined~=true
+            and rt.absoluteHeightBudget==nil and writer.nativeCausalPending~=true
+            and checked(function() return writer:getQueueSize()==0 end),
+        trialIdle=tr~=nil and not tr.armed and not tr.pending and not tr.reserved
+            and checked(tr.isSinglePlayer),
+        workIdle=type(passes)=="table" and passes.passActive==0
+            and passes.shadowCloseErrors==0,
+        observersIntact=function()
+            return qp~=nil and sp~=nil and checked(qp.pollIntegrity)
+                and checked(sp.checkIntegrity)
+        end,
+        contactClear=contacts and type(contacts.overlapsCircle)=="function"
+            and function(x,z,radius,ms)
+                return contacts.overlapsCircle(x,z,radius,ms)==false
+            end or nil
+    }
+    return F.inspect(planner,report,j,ctx)
+end
+
+function F.summary(r)
+    return string.format(
+        "TerrainRegionalPreflight | NO_WRITE state=%s reason=%s region=%s key=%s map=%q heights=%d lattice=%s hypothesisQ=%s vertices=%d wholeSteps=%d peakM=%.6f contact=%s shape=%s authority=false",
+        r.state,r.reason,r.region,r.key,r.map,r.heightSamples,r.lattice,
+        r.hypothesisQuantumM and string.format("%.12f",r.hypothesisQuantumM) or "-",
+        r.candidateVertices,r.wholeSteps,r.peakDepthM,r.contact,r.shape)
+end
+return F
