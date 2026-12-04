@@ -1,5 +1,9 @@
 # Consolidated live acceptance — fineAuto + workedAuto (03-Dec-2026)
 
+## 04-Dec second-session update
+
+Both settled preparation DOWNs passed at295:332. No accepted tillage/UP before a save callback aborted trial and wrote refusal marker; GIANTS saved savegame2. Restore intact pretest backup/discard copy. See [second session evidence](2026-12-04-settled-preparation-save-interruption.md). Do not immediately repeat; improve preflight and implement work diagnostics. Earlier procedure remains historical.
+
 ## 04-Dec update
 
 The first stage was completed in live #1932, with 3 accepted contacts and no sampled ray/MAIN change in frozen conditions. Do not repeat A now. B refused before any write due to FRESH_HALO_REQUIRED at377:390; see [evidence and next procedure](2026-12-04-fine-contact-and-worked-admission.md). Only B remains, same approved build. A pre-write exact fresh-halo refusal does not consume one-shot; choose another site once, no bypass. Earlier runbook below retained as historical procedure.

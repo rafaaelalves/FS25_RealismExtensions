@@ -36,7 +36,11 @@ Save pairs REPAIR2 canonical decimal17 exact contents and same ID; V3 research w
 
 Cal V10 adds optional localized HUD milestones for workedAuto, samples contact clearance on every distinct update while its 500ms window is active, requires exact waiting-phase halo and rejects hidden pass starts during preparation. CI #1932 PASS, ZIP artifact ID15780710166. Check latest head and CI, use only approved ZIP. No new live evidence yet; notices are optional, logs remain authoritative.
 
-## Latest live evidence (2026-12-04; supersedes initial two-stage runbook)
+## Latest live evidence — second session 2026-12-04
+
+[Full evidence](../research/2026-12-04-settled-preparation-save-interruption.md): same RE #1932, newer RC/Mud/WR/RH, third mission 202 mods. workedAuto admitted at295:332; two exact measured DOWNs settled151.013/143.904ms, READY depth7.782mm. Preparation live PASS; no accepted tillage/UP, frozen classification. Save callback interrupted; staged refusal marker written, GIANTS saved savegame2. **Restore complete pretest backup or discard copy, no marker deletion.** No promotion/reload proof. No immediate repeat: improve preflight/actual tillage admission diagnostics, then remaining automatic UP validation in disposable copy with autosave off. Earlier instructions below historical.
+
+## Earlier live evidence (2026-12-04; superseded by second session above)
 
 [Full analysis](../research/2026-12-04-fine-contact-and-worked-admission.md): correct #1932, fineAuto selection and completion live PASS, actual3 same-wheel contacts16.56–20.07mm below ray, all81 unchanged, frozen RE classification air -2.94C. Limited negative result; not proof against fine access. workedAuto refused at outer halo vertex377:390 before writes; no automatic cycle exercised. Next test ONLY workedAuto, same approved functional ZIP, fresh disposable site (suggest previous center313:390, confirm actual admission), preferably unfrozen, no AI/CP working, no save. Exact FRESH_HALO_REQUIRED refusal before arm does not consume one-shot; may relocate once without restarting, no deletion of journal. Future fine comparison when unfrozen/deformable, not repeat now. Older instructions below document original test plan, not current next test.
 
