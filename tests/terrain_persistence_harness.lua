@@ -467,6 +467,64 @@ end
 local fail,reason=P.saveSession(dest,h,journal,true)
 assert(not fail and reason:find("STAGED_REFUSAL_MARKER_FAILED",1,true))
 XMLFile.create=oldCreate
+-- Explicit recovery of the observed marker-only loss. Preserve source,
+-- stage a new empty, fingerprint-bound pair; old runtime stays quarantined.
+begin(nil,nil)
+owner.savegameDirectory=src
+files[sm]={["realismExtensionsTerrainSaveRefused#version"]=1,
+    ["realismExtensionsTerrainSaveRefused#mapId"]=owner.mapId,
+    ["realismExtensionsTerrainSaveRefused#reason"]="SAVE_INTERRUPTED"}
+assert(P.beginSaveSession(owner))
+local lostH=RealismExtensionsSpatialHistory.new({cellSizeM=0.2,maxCells=100})
+local lostJ=geoApi.new(42,{unitM=1})
+assert(not P.loadGeometryJournal(owner,lostJ,false) and lostJ.quarantined)
+assert(not P.armRebaseline(owner,lostH,lostJ,"NO"))
+assert(P.armRebaseline(owner,lostH,lostJ,"BACKUP"))
+assert(not P.armRebaseline(owner,lostH,lostJ,"BACKUP"))
+local savedMarker=files[sm]
+owner.savegameDirectory=dst
+local recovered,hc,gc,_,rebaseId,rebaseMode=P.saveSession(dest,lostH,lostJ,true)
+assert(recovered and hc==0 and gc==0 and rebaseMode=="GIANTS_STAGING_REBASELINE")
+assert(files[sm]==savedMarker and not files[sh] and not files[sg] and not files[dm])
+assert(lostJ.quarantined and lostH.count==0)
+assert(P.assessSaveState(dest).originPolicy=="UNKNOWN_PREEXISTING_GEOMETRY_V1")
+promote()
+assert(not files[sm] and P.assessSaveState(owner).reason==rebaseId)
+owner.savegameDirectory=dst
+assert(P.saveSession(dest,lostH,lostJ,true))
+promote()
+assert(P.beginSaveSession(owner))
+local newHistory=RealismExtensionsSpatialHistory.new({cellSizeM=0.2,maxCells=100})
+local newJournal=geoApi.new(42,{unitM=1})
+assert(P.load(owner,newHistory) and newHistory.count==0)
+assert(P.loadGeometryJournal(owner,newJournal,true) and not newJournal.quarantined)
+assert(newJournal.observationCount==0 and newJournal.recoveryFenceCount==0)
+assert(not P.armRebaseline(owner,newHistory,newJournal,"BACKUP"))
+owner.savegameDirectory=dst
+assert(P.saveSession(dest,newHistory,newJournal,true))
+promote()
+assert(P.assessSaveState(owner).originPolicy=="UNKNOWN_PREEXISTING_GEOMETRY_V1")
+-- Tampering with the provenance flag is detected by the pair fingerprint.
+local policyKey="realismExtensionsTerrain#originPolicy"
+files[sh][policyKey]=nil
+assert(P.inspectSavePair(owner)=="CONFLICT")
+-- Surviving sidecars must not be discarded by marker-only recovery.
+files[sm]=savedMarker
+assert(P.beginSaveSession(owner))
+assert(not P.armRebaseline(owner,lostH,lostJ,"BACKUP"))
+-- Interrupted rebaseline leaves the source marker intact and a staging
+-- refusal, rather than silently presenting the partial pair as fresh.
+begin(nil,nil);owner.savegameDirectory=src;files[sm]=savedMarker
+assert(P.beginSaveSession(owner))
+assert(P.armRebaseline(owner,lostH,lostJ,"BACKUP"))
+owner.savegameDirectory=dst
+XMLFile.create=function(name,path,root)
+    if path==dg then return nil end
+    return oldCreate(name,path,root)
+end
+assert(not P.saveSession(dest,lostH,lostJ,true))
+XMLFile.create=oldCreate
+assert(files[sm]==savedMarker and files[dm] and P.inspectSavePair(dest)=="CONFLICT")
 P.resetSaveSession()
 assert(not P.saveSession(dest,h,journal,true))
 g_currentMission={missionInfo=info}

@@ -80,6 +80,9 @@ local C_NUM={"x","z","preREHeightM","observedHeightM"}
 local F_NUM={"x","z","originalY","observedHeightM"}
 local F_BOOL={"completed","trusted","accounted"}
 local MAX_ROWS=500000
+-- Persisted, fingerprint-bound provenance. Earlier native terrain is
+-- not an owned reference; only subsequent measured damage can be owned.
+local REBASE_POLICY="UNKNOWN_PREEXISTING_GEOMETRY_V1"
 local function finite(n)
     return type(n)=="number" and n==n and math.abs(n)~=math.huge
 end
@@ -184,6 +187,10 @@ local function writeExactMember(path,root,id,map,snapshot,geometry)
         xml:setString(root.."#savePairId",id)
         xml:setString(root.."#numberEncoding","decimal17")
         xml:setString(root.."#mapId",map)
+        if snapshot.originPolicy~=nil then
+            if snapshot.originPolicy~=REBASE_POLICY then error("PAIR_ORIGIN_POLICY_INVALID") end
+            xml:setString(root.."#originPolicy",snapshot.originPolicy)
+        end
         xml:setInt(root.."#formatVersion",geometry and snapshot.version or Persistence.FORMAT_VERSION)
         n(root.."#cellCount",#snapshot.cells)
         if geometry then
@@ -237,6 +244,9 @@ local function readExactMember(path,root,id,geometry)
         local count=exactInt(xml,root.."#cellCount")
         if count<0 or count>MAX_ROWS then error("PAIR_COUNT_INVALID") end
         local snap={cells={}}
+        local policy=xml:getString(root.."#originPolicy")
+        if policy~=nil and policy~=REBASE_POLICY then error("PAIR_ORIGIN_POLICY_INVALID") end
+        snap.originPolicy=policy
         if geometry then
             snap.version=v;snap.unitM=exactNumber(xml,root.."#unitM");snap.fences={}
             local fc=exactInt(xml,root.."#fenceCount")
@@ -330,7 +340,7 @@ function Persistence.inspectSavePair(info)
     if h:match("^REPAIR2%-") then
         local hs,hm=readExactMember(hp,Persistence.ROOT_KEY,h,false)
         local gs,gm=readExactMember(gp,Persistence.GEOMETRY_ROOT,g,true)
-        if not hs or not gs or hm~=gm then
+        if not hs or not gs or hm~=gm or hs.originPolicy~=gs.originPolicy then
             return "CONFLICT","RE_SAVE_PAIR_PAYLOAD_INVALID",presence
         end
         local ok,id=pcall(cohort,hm,hs,gs)
@@ -344,13 +354,16 @@ end
 -- not evidence that the save is new. Never read a different slot or
 -- resurrect files from modSettings or a newer backup.
 function Persistence.assessSaveState(info)
-    local status,reason,present=Persistence.inspectSavePair(info)
-    local a={pairStatus=status,reason=reason,
+    local status,reason,present,pair=Persistence.inspectSavePair(info)
+    local a={pairStatus=status,reason=reason,originPolicy=pair and pair.history.originPolicy or nil,
         historyPresent=present and present.history==true or false,
         geometryPresent=present and present.geometry==true or false}
     if status=="CONFLICT" then
         a.state="CONFLICT"
         a.message="RE terrain sidecars inconsistent or unreadable; keep both files from the same backup. No trusted MAIN restore."
+        if reason=="RE_PREVIOUS_STAGED_SAVE_REFUSED" and not a.historyPresent and not a.geometryPresent then
+            a.message="RE history missing after refused save. Preserve a whole-slot backup; explicit reTerrainTrial rebaseline BACKUP may establish a new unknown-origin history without altering terrain."
+        end
         a.noticeKey="re_terrainSaveConflict"
         a.restrictAutomatic=true
     elseif status=="MATCHED" then
@@ -358,6 +371,9 @@ function Persistence.assessSaveState(info)
         a.message=reason:match("^REPAIR2%-")
             and "RE terrain sidecar IDs and payloads match; native height and provenance checks still required."
             or "Legacy RE terrain sidecar IDs match; exact payload integrity not established."
+        if a.originPolicy==REBASE_POLICY then
+            a.message=a.message.." Rebased: preexisting terrain has unknown origin; no retroactive restoration authority."
+        end
     elseif not a.historyPresent and not a.geometryPresent then
         a.state="NO_PREVIOUS_STATE"
         a.message="No RE terrain XMLs in this save. New installation or backup without RE state; earlier deformation references are unknown. Start new observations only; no reconstruction of old ruts. Back up the whole savegame folder."
@@ -396,12 +412,14 @@ end
 -- Pre-export both, canonicalize every persisted field and sample
 -- native surface before opening either file. Readback recomputes pair
 -- identity from the actual saved payloads, not merely their headers.
-function Persistence.savePair(info,history,journal)
+function Persistence.savePair(info,history,journal,originPolicy)
     if g_server==nil or not info or info.isValid~=true or not history or not journal then
         return false,"RE_SAVE_PAIR_CONTEXT_UNAVAILABLE"
     end
-    local status,why=Persistence.inspectSavePair(info)
+    local status,why,_,previous=Persistence.inspectSavePair(info)
     if status=="CONFLICT" then return false,why end
+    originPolicy=originPolicy or (previous and previous.history.originPolicy)
+    if originPolicy~=nil and originPolicy~=REBASE_POLICY then return false,"RE_ORIGIN_POLICY_INVALID" end
     local hs=history:exportSnapshot()
     local gs,reason=journal:exportSnapshot()
     if not gs then return false,reason end
@@ -409,6 +427,7 @@ function Persistence.savePair(info,history,journal)
     if not map or map=="" then return false,"RE_SAVE_PAIR_MAP_UNAVAILABLE" end
     local valid,h,g=pcall(payloads,hs,gs)
     if not valid then return false,"RE_SAVE_PAIR_PAYLOAD_FAILED:"..tostring(h) end
+    h.originPolicy=originPolicy;g.originPolicy=originPolicy
     local ok,id=pcall(cohort,map,h,g)
     if not ok then return false,"RE_SAVE_PAIR_FINGERPRINT_FAILED" end
     local good,err=writeExactMember(Persistence.getPath(info),Persistence.ROOT_KEY,id,map,h,false)
@@ -438,6 +457,7 @@ end
 local function sameAssessment(a,b)
     return a and b and a.pairStatus==b.pairStatus and a.reason==b.reason
         and a.historyPresent==b.historyPresent and a.geometryPresent==b.geometryPresent
+        and a.originPolicy==b.originPolicy
 end
 function Persistence.resetSaveSession() session=nil end
 function Persistence.beginSaveSession(info,assessment)
@@ -450,7 +470,8 @@ function Persistence.beginSaveSession(info,assessment)
     end
     local a=assessment or Persistence.assessSaveState(info)
     session={mission=m,info=info,origin=origin,sourcePath=info.savegameDirectory,
-        map=identity(info),expected=a,blocked=a.pairStatus=="CONFLICT" and a.reason or nil}
+        map=identity(info),expected=a,originPolicy=a.originPolicy,
+        blocked=a.pairStatus=="CONFLICT" and a.reason or nil}
     return true
 end
 function Persistence.noteLoadFailure(reason)
@@ -492,6 +513,90 @@ local function writeRefusal(info,reason)
     pcall(read.delete,read)
     return verified and v==1
 end
+-- Recovery V1: deliberately scoped to the observed marker-only loss.
+-- No deletion, no overwrite of surviving data, no geometry setter, no
+-- unquarantine in this mission. The original slot is left untouched by
+-- RE; only an empty GIANTS staging destination can receive a new pair.
+-- BACKUP is an explicit operator assertion, not proof of backup bytes.
+local function markerOnly(info)
+    local a=Persistence.assessSaveState(info)
+    if a.reason~="RE_PREVIOUS_STAGED_SAVE_REFUSED" or a.historyPresent or a.geometryPresent then
+        return nil,"REBASELINE_REQUIRES_MARKER_ONLY_LOSS"
+    end
+    local ok,xml=pcall(XMLFile.load,REFUSAL_ROOT,Persistence.refusalPath(info))
+    if not ok or not xml then return nil,"REBASELINE_MARKER_UNREADABLE" end
+    local read,v,map,reason=pcall(function()
+        return xml:getInt(REFUSAL_ROOT.."#version",0),xml:getString(REFUSAL_ROOT.."#mapId"),
+            xml:getString(REFUSAL_ROOT.."#reason")
+    end)
+    pcall(xml.delete,xml)
+    if not read or v~=1 or map~=identity(info) or type(reason)~="string" or reason=="" then
+        return nil,"REBASELINE_MARKER_IDENTITY_UNVERIFIED"
+    end
+    return reason
+end
+local function emptyRuntime(history,journal)
+    return history and history.count==0 and type(history.cells)=="table" and next(history.cells)==nil
+        and finite(history.cellSizeM) and history.cellSizeM>0 and journal
+        and journal.quarantined==true and journal.quarantineReason=="RE_PREVIOUS_STAGED_SAVE_REFUSED"
+        and journal.pendingCount==0 and journal.reservedObservationSlots==0
+        and journal.observationCount==0 and journal.recoveryFenceCount==0
+        and next(journal.observations)==nil and next(journal.recoveryFences)==nil
+        and next(journal.recoveryProofs)==nil and next(journal.pendingByVertex)==nil
+        and next(journal.pendingByLogicalKey)==nil and finite(journal.unitM) and journal.unitM>0
+        and finite(journal.terrain) and journal.terrain>0
+end
+function Persistence.armRebaseline(info,history,journal,confirmation)
+    local s=session
+    if confirmation~="BACKUP" then return false,"REBASELINE_CONFIRM_WHOLE_SLOT_BACKUP" end
+    if not s or s.rebaseline or destination(s,info)~="DIRECT"
+        or s.blocked~="RE_PREVIOUS_STAGED_SAVE_REFUSED"
+        or not emptyRuntime(history,journal) then return false,"REBASELINE_CONTEXT_UNAVAILABLE" end
+    local why,err=markerOnly(info)
+    if not why then return false,err end
+    if not sameAssessment(Persistence.assessSaveState(info),s.expected) then
+        return false,"REBASELINE_SOURCE_CHANGED"
+    end
+    s.rebaseline={history=history,journal=journal,terrain=journal.terrain,unit=journal.unitM,
+        markerReason=why,state="ARMED"}
+    return true,"REBASELINE_ARMED; save normally ONCE, verify REBASELINE_STAGED and Game saved successfully, restart same slot; old terrain unchanged"
+end
+local function stageRebaseline(s,info,history,journal,mode,source)
+    local r=s.rebaseline
+    if r.state=="FAILED" then return false,"REBASELINE_ALREADY_FAILED" end
+    if mode~="GIANTS_STAGING" or history~=r.history or journal~=r.journal
+        or not emptyRuntime(history,journal) or journal.terrain~=r.terrain or journal.unitM~=r.unit then
+        return false,"REBASELINE_REQUIRES_EMPTY_QUARANTINED_RUNTIME_AND_STAGING"
+    end
+    if r.state=="ARMED" then
+        if markerOnly(source)~=r.markerReason or not sameAssessment(Persistence.assessSaveState(source),s.expected) then
+            return false,"REBASELINE_SOURCE_CHANGED"
+        end
+    elseif r.state=="STAGED" then
+        -- Additional save before restart: only restage an actually
+        -- promoted, identical empty pair; never assume promotion.
+        if not sameAssessment(Persistence.assessSaveState(source),r.saved) then
+            return false,"REBASELINE_PROMOTION_UNVERIFIED"
+        end
+    else return false,"REBASELINE_STATE_INVALID" end
+    if Persistence.assessSaveState(info).state~="NO_PREVIOUS_STATE" then
+        return false,"REBASELINE_STAGING_NOT_EMPTY"
+    end
+    local J=RealismExtensionsTerrainGeometryJournal
+    if not J or type(J.new)~="function" then return false,"REBASELINE_JOURNAL_UNAVAILABLE" end
+    local fresh=J.new(r.terrain,{unitM=r.unit})
+    if fresh.unitM~=r.unit or fresh.quarantined then return false,"REBASELINE_GRID_CHANGED" end
+    -- Persist an empty new epoch only. Old reference geometry stays in
+    -- GIANTS' native terrain, not in an invented ownership ledger.
+    local ok,hc,gc,unknown,id=Persistence.savePair(info,history,fresh,REBASE_POLICY)
+    if not ok then return false,hc end
+    local saved=Persistence.assessSaveState(info)
+    if saved.state~="PAIRED" or saved.originPolicy~=REBASE_POLICY or saved.reason~=id
+        or hc~=0 or gc~=0 then return false,"REBASELINE_READBACK_FAILED" end
+    r.state="STAGED";r.saved=saved
+    if type(print)=="function" then print("RE Terrain Persistence | REBASELINE_STAGED id="..id.." UNKNOWN_PREEXISTING_GEOMETRY; restart after successful GIANTS save; no native writes") end
+    return true,hc,gc,unknown,id,"GIANTS_STAGING_REBASELINE"
+end
 function Persistence.saveSession(info,history,journal,requiresGeometry)
     local s=session
     local mode,why=destination(s,info)
@@ -506,8 +611,20 @@ function Persistence.saveSession(info,history,journal,requiresGeometry)
         end
         return false,s.blocked
     end
-    if s.blocked then return refuse(s.blocked) end
     local source={savegameDirectory=s.sourcePath,isValid=true,mapId=s.map}
+    if s.rebaseline then
+        if not requiresGeometry then return refuse("REBASELINE_REQUIRES_PAIR") end
+        local ran,ok,detail,geoCount,unknown,id,pathMode=pcall(stageRebaseline,s,info,history,journal,mode,source)
+        if not ran or not ok then
+            s.rebaseline.state="FAILED"
+            -- Do not lose the specific recovery failure under the older
+            -- boot conflict; marker still prevents any ambiguous restore.
+            s.blocked="REBASELINE_FAILED:"..tostring(ran and detail or ok)
+            return refuse(s.blocked)
+        end
+        return true,detail,geoCount,unknown,id,pathMode
+    end
+    if s.blocked then return refuse(s.blocked) end
     local actual=Persistence.assessSaveState(source)
     if actual.pairStatus=="CONFLICT" then return refuse(actual.reason) end
     if not sameAssessment(actual,s.expected) then
@@ -523,7 +640,7 @@ function Persistence.saveSession(info,history,journal,requiresGeometry)
         end
     end
     local ran,ok,detail,geoCount,unknown,id=pcall(function()
-        if requiresGeometry then return Persistence.savePair(info,history,journal) end
+        if requiresGeometry then return Persistence.savePair(info,history,journal,s.originPolicy) end
         -- Never silently replace a loaded paired source by a standalone
         -- mechanical-history file just because staging is empty.
         if actual.pairStatus=="MATCHED" then
