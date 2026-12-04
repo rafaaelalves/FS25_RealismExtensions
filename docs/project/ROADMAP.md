@@ -43,6 +43,10 @@ This capability ordering is a proposed development priority, not a release promi
 
 T2/T3 are next, not a requirement to re-run earlier native/persistence experiments. T4 is the major gap between current research and real traffic deformation. If ray/fine contract remains unavailable, preserve native narrow-wheel behavior; consider a scoped hybrid first release only with explicit limitations and no coarse MAIN substitution. The desired 10–12cm rut scale is a later calibrated design objective, not a verified safe fine or MAIN command. A playable candidate should be evaluated by meaningful field work and extended driving, not an endless series of isolated microbenchmarks. T6 must not be advertised as final completion if T7 remains. Exact release scope and ordering subject to owner review.
 
+### Delivery priority update (2026-12-04)
+
+T2 preparation now live PASS, automatic UP remains pending. User explicitly wants a playable module instead of repeated isolated tests; prioritize T4/T5 in parallel, consolidate remaining live acceptance, no repeated primitive/lag/persistence/preparation tests. Scope a first playable release around safely supported terrain regions, preserving native narrow ruts where fine authority is unproven; optional later expansion not a hidden completion requirement. See TERRAIN_RESUME delivery-priority update. This is a planning decision, not production write approval.
+
 ## 0.2.x — Crop/vegetation interaction candidate
 
 Research before commitment:
