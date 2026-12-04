@@ -5,7 +5,7 @@
 RealismExtensionsTerrainAbsoluteHeightPlanner =
     RealismExtensionsTerrainAbsoluteHeightPlanner or {}
 local Planner=RealismExtensionsTerrainAbsoluteHeightPlanner
-Planner.VERSION=9
+Planner.VERSION=10
 local function finite(v)
     return type(v)=="number" and v==v
         and v~=math.huge and v~=-math.huge
@@ -39,6 +39,7 @@ function Planner.new(options)
         minMainCellCoverage01=math.max(0.5,
             math.min(1,tonumber(options.minMainCellCoverage01) or 0.75)),
         sources={},sourceCount=0,vertices={},
+        sweepTileCount=0,maxSweepTiles=math.min(500000,math.max(1,math.floor(options.maxSweepTiles or 500000))),
         -- Volatile bounded telemetry queue; never authority or save state.
         regionalQueue={},regionalSeen={},regionalDropped=0,
         stats={observations=0,sourceIncreases=0,duplicates=0,
@@ -51,7 +52,7 @@ function Planner.new(options)
             workAreaDemandClearedM=0,workAreaRejects=0,
             mainFootprintSamples=0,mainFineOnly=0,
             mainResearchCandidates=0,mainGeometryUnknown=0,
-            maxMainCellCoverage01=0}
+            maxMainCellCoverage01=0,sweepSamples=0,sweepTileCapacity=0,sweepInvalidated=0,maxSweptCoverage01=0}
     },{__index=Planner})
 end
 
@@ -88,6 +89,9 @@ function Planner:getModelHistory(sourceKey,x,z,realHistory)
     if source==nil or not finite(x) or not finite(z) then
         return realHistory
     end
+    if source.canonicalLogical then
+        x=snap(x,self.logicalCellSizeM);z=snap(z,self.logicalCellSizeM)
+    end
     local _,ix=snap(x,self.unitM)
     local _,iz=snap(z,self.unitM)
     if source.vertexKey~=tostring(ix)..":"..tostring(iz) then
@@ -104,6 +108,33 @@ function Planner:getModelHistory(sourceKey,x,z,realHistory)
     return result
 end
 
+-- Each tile stores only incremental depth from this source's own accepted
+-- broad contact. MAX across sources at projection, never sum aliases.
+-- A narrow/unknown prior sample cannot be promoted by a later wide one.
+function Planner:creditSweep(source,tiles,delta)
+    local n=0
+    source.sweepTiles=source.sweepTiles or {}
+    source.sweepCount=source.sweepCount or 0
+    for _,tile in ipairs(tiles) do
+        local old=source.sweepTiles[tile.key]
+        if old then
+            old.depth=math.min(source.unappliedDemandM,old.depth+delta)
+            n=n+1
+        elseif source.sweepCount<128 and self.sweepTileCount<self.maxSweepTiles then
+            source.sweepTiles[tile.key]={ix=tile.ix,iz=tile.iz,depth=math.min(source.unappliedDemandM,delta)}
+            source.sweepCount=source.sweepCount+1
+            self.sweepTileCount=self.sweepTileCount+1;n=n+1
+        else
+            self.stats.sweepTileCapacity=self.stats.sweepTileCapacity+1
+        end
+    end
+    return n
+end
+function Planner:clearSweep(source)
+    self.sweepTileCount=self.sweepTileCount-(source.sweepCount or 0)
+    source.sweepTiles=nil;source.sweepCount=0
+end
+
 function Planner:observe(sourceKey,x,z,cumulativeTargetM,existingDepthM,nextHistory,footprintEvidence)
     local st=self.stats
     st.observations=st.observations+1
@@ -117,8 +148,15 @@ function Planner:observe(sourceKey,x,z,cumulativeTargetM,existingDepthM,nextHist
         st.rejected=st.rejected+1
         return nil,"INVALID_WHEEL_TARGET"
     end
-    local sx,ix=snap(x,self.unitM)
-    local sz,iz=snap(z,self.unitM)
+    -- Runtime logical identity uses the logical center, not the raw
+    -- sample's side of a coarse seam. The footprint itself remains raw.
+    local canonical=type(footprintEvidence)=="table" and footprintEvidence.sweptContacts==true
+    local anchorX,anchorZ=x,z
+    if canonical then
+        anchorX=snap(x,self.logicalCellSizeM);anchorZ=snap(z,self.logicalCellSizeM)
+    end
+    local sx,ix=snap(anchorX,self.unitM)
+    local sz,iz=snap(anchorZ,self.unitM)
     local vertexKey=tostring(ix)..":"..tostring(iz)
     local source=self.sources[sourceKey]
     if source==nil then
@@ -144,7 +182,7 @@ function Planner:observe(sourceKey,x,z,cumulativeTargetM,existingDepthM,nextHist
             *self.logicalCellSizeM
         source={vertexKey=vertexKey,targetM=existingDepthM or 0,
             x=sxLogical,z=szLogical,
-            unappliedDemandM=0,broadDemandM=0,modelHistory=nil}
+            unappliedDemandM=0,broadDemandM=0,modelHistory=nil,canonicalLogical=canonical}
         self.sources[sourceKey]=source
         self.sourceCount=self.sourceCount+1
     elseif source.vertexKey~=vertexKey then
@@ -212,11 +250,27 @@ function Planner:observe(sourceKey,x,z,cumulativeTargetM,existingDepthM,nextHist
     st.mainFootprintSamples=st.mainFootprintSamples+1
     st.maxMainCellCoverage01=math.max(st.maxMainCellCoverage01,
         tonumber(geometryScreen.coverage01) or 0)
-    if geometryScreen.state=="MAIN_RESEARCH_CANDIDATE" then
+    local swept=false
+    if canonical and gate and type(gate.coveredTiles)=="function" then
+        local tiles=gate.coveredTiles({unitM=self.unitM,x=x,z=z,
+            available=footprintEvidence.available,isCrawler=footprintEvidence.isCrawler,
+            supportWidthM=footprintEvidence.supportWidthM,footprintLengthM=footprintEvidence.footprintLengthM,
+            dirX=footprintEvidence.dirX,dirZ=footprintEvidence.dirZ,
+            pathContinuity=footprintEvidence.pathContinuity})
+        if tiles and #tiles>0 then
+            swept=self:creditSweep(source,tiles,delta)>0
+            if swept then st.sweepSamples=st.sweepSamples+1 end
+        end
+    end
+    -- Runtime uses only raster support; the old rectangle screen remains
+    -- a diagnostic and legacy research fixture, not a second credit path.
+    if geometryScreen.state=="MAIN_RESEARCH_CANDIDATE" and not canonical then
         -- Credit only NEW growth supported by this specific observation.
         -- A later wide wheel cannot retroactively qualify narrow-wheel debt.
         source.broadDemandM=math.min(source.unappliedDemandM,
             (source.broadDemandM or 0)+delta)
+        st.mainResearchCandidates=st.mainResearchCandidates+1
+    elseif swept then
         st.mainResearchCandidates=st.mainResearchCandidates+1
     elseif geometryScreen.state=="FINE_ONLY_OR_UNREPRESENTABLE" then
         st.mainFineOnly=st.mainFineOnly+1
@@ -238,7 +292,14 @@ function Planner:observe(sourceKey,x,z,cumulativeTargetM,existingDepthM,nextHist
             vertex.sourceCount=vertex.sourceCount+1
         end
     end
-    self:noteRegion(ix,iz,geometryScreen.state=="MAIN_RESEARCH_CANDIDATE")
+    self:noteRegion(ix,iz,swept or (not canonical and geometryScreen.state=="MAIN_RESEARCH_CANDIDATE"))
+    if swept then
+        -- A footprint may cross the regional boundary. Queue adjacent
+        -- coarse supports actually containing credited tiles.
+        for _,tile in pairs(source.sweepTiles) do
+            self:noteRegion(math.floor(tile.ix/10),math.floor(tile.iz/10),true)
+        end
+    end
     st.sourceIncreases=st.sourceIncreases+1
     st.accumulatedM=st.accumulatedM+delta
     local q=self.verifiedQuantumM
@@ -289,6 +350,9 @@ function Planner:onHistoryRecovered(sourceKey,remainingRutM,appliedM)
     -- demand. Release the inactive source then: future observations seed
     -- their baseline from the CURRENT real SpatialHistory cell, preserving
     -- legacy rut depth without retaining an unlimited number of idle keys.
+    -- Repair cannot be attributed to one prior wheel footprint. Drop
+    -- its entire raster evidence rather than retain possibly stale depth.
+    self:clearSweep(source)
     local retired=source.unappliedDemandM<=0.000001
     self.stats.recoveries=self.stats.recoveries+1
     self.stats.recoveredDemandM=self.stats.recoveredDemandM+confirmed
@@ -355,8 +419,8 @@ function Planner:onWorkedArea(geometry)
         minZ=math.min(minZ,p[2]);maxZ=math.max(maxZ,p[2])
     end
     local u=self.unitM
-    local x0,x1=math.floor(minX/u)-1,math.ceil(maxX/u)+1
-    local z0,z1=math.floor(minZ/u)-1,math.ceil(maxZ/u)+1
+    local x0,x1=math.floor(minX/u)-3,math.ceil(maxX/u)+3
+    local z0,z1=math.floor(minZ/u)-3,math.ceil(maxZ/u)+3
     if (x1-x0+1)*(z1-z0+1)>self.maxWorkedVertices then
         st.workAreaRejects=st.workAreaRejects+1
         return nil,"WORK_BBOX_TOO_LARGE"
@@ -371,6 +435,14 @@ function Planner:onWorkedArea(geometry)
                 for key in pairs(vertex.members) do
                     local source=self.sources[key]
                     if source~=nil then
+                        -- Any possible contact with the work bbox revokes
+                        -- only that source's sweep evidence. Intentionally
+                        -- conservative; no unworked area is raised.
+                        if source.sweepTiles and source.x>=minX-2*u and source.x<=maxX+2*u
+                            and source.z>=minZ-2*u and source.z<=maxZ+2*u then
+                            self:clearSweep(source)
+                            st.sweepInvalidated=st.sweepInvalidated+1
+                        end
                         local dx,dz=source.x-g.xs,source.z-g.zs
                         local alpha=(dx*g.vz-dz*g.vx)/det
                         local beta=(g.ux*dz-g.uz*dx)/det
@@ -408,6 +480,7 @@ function Planner:onWorkedArea(geometry)
                         and largest>=self.verifiedQuantumM or false
                 end
             end
+            self:clearSweep(source)
             self.sources[key]=nil
             self.sourceCount=math.max(0,self.sourceCount-1)
         end
@@ -436,9 +509,10 @@ function Planner:projectMain(ix,iz)
     end
     local x,z=ix*u,iz*u
     local cells={}
-    local inspected=0
-    for nx=ix-1,ix+1 do
-        for nz=iz-1,iz+1 do
+    local tiles={}
+    local inspected,tileInspected=0,0
+    for nx=ix-2,ix+2 do
+        for nz=iz-2,iz+2 do
             local vertex=self:getVertex(nx,nz)
             for key in pairs(vertex and vertex.members or {}) do
                 inspected=inspected+1
@@ -446,6 +520,14 @@ function Planner:projectMain(ix,iz)
                 local s=self.sources[key]
                 if s~=nil and finite(s.x) and finite(s.z)
                     and finite(s.unappliedDemandM) and s.unappliedDemandM>0 then
+                    for _,tile in pairs(s.sweepTiles or {}) do
+                        tileInspected=tileInspected+1
+                        if tileInspected>32768 then return nil,"PROJECTION_SWEEP_LIMIT" end
+                        if math.floor(tile.ix/10)==ix and math.floor(tile.iz/10)==iz then
+                            local k=(tile.ix-ix*10)*10+(tile.iz-iz*10)
+                            tiles[k]=math.max(tiles[k] or 0,math.min(tile.depth,s.unappliedDemandM))
+                        end
+                    end
                     local cx,cz=math.floor(s.x/c+0.5),math.floor(s.z/c+0.5)
                     local ck=tostring(cx)..":"..tostring(cz)
                     local item=cells[ck]
@@ -488,11 +570,27 @@ function Planner:projectMain(ix,iz)
     if area>square+1e-8 then return nil,"PROJECTION_OVERLAP_INVARIANT" end
     local coverage=math.min(1,area/square)
     local broadCoverage=math.min(1,broadArea/square)
-    local eligible=broadCoverage+1e-9>=self.minMainCellCoverage01
     local projected=weighted/square
     local supported=broadWeighted/square
+    local sweepArea,sweepDepth=0,0
+    for k=0,99 do
+        if (tiles[k] or 0)>0 then sweepArea=sweepArea+1;sweepDepth=sweepDepth+tiles[k] end
+    end
+    local sweepCoverage=sweepArea/100
+    local sweepProjected=sweepDepth/100
+    self.stats.maxSweptCoverage01=math.max(self.stats.maxSweptCoverage01,sweepCoverage)
+    -- Never combine the legacy and raster pathways; choose a supported
+    -- projection, not the sum of potentially overlapping estimates.
+    if sweepCoverage>=self.minMainCellCoverage01
+        and (broadCoverage<self.minMainCellCoverage01 or sweepProjected>supported)
+        or (broadCoverage<self.minMainCellCoverage01 and sweepCoverage>broadCoverage) then
+        broadCoverage=sweepCoverage;supported=sweepProjected
+    end
+    local eligible=broadCoverage+1e-9>=self.minMainCellCoverage01
+    if sweepArea>0 and count==0 then count=1 end
     return {x=x,z=z,cellCount=count,inspectedMembers=inspected,
         modeledCoverage01=coverage,broadModeledCoverage01=broadCoverage,
+        sweptCoverage01=sweepCoverage,sweptProjectedDepthM=sweepProjected,sweptTiles=sweepArea,
         projectedNewDepthM=projected,maxSourceDepthM=maxDepth,
         broadProjectedDepthM=supported,
         -- A ceiling for comparison ONLY; neither area nor the 10cm
@@ -751,7 +849,7 @@ function Planner:summary()
         if v.sourceCount>=2 then supportedVertices=supportedVertices+1 end
     end
     return string.format(
-        "TerrainAbsoluteShadow | mode=NO_WRITE mapUnit=%.3fm quantum=%s sources=%d vertices=%d samples=%d targetIncreases=%d duplicates=%d sourceGrowthSumM=%.6f vertexDemandSumM=%.6f multiSourceVertices=%d quantumReadyVertices=%d recovered=%d recoveredDemandM=%.6f targetDropRefusals=%d virtualReads=%d virtualUpdates=%d virtualRejects=%d workedAreas=%d workedSourcesCleared=%d workedShadowClearedM=%.6f workedRejects=%d rejected=%d capacityRefusals=%d mainFootprintSamples=%d mainFineOnly=%d mainResearchCandidates=%d mainGeometryUnknown=%d maxMainCoverage=%.3f",
+        "TerrainAbsoluteShadow | mode=NO_WRITE mapUnit=%.3fm quantum=%s sources=%d vertices=%d samples=%d targetIncreases=%d duplicates=%d sourceGrowthSumM=%.6f vertexDemandSumM=%.6f multiSourceVertices=%d quantumReadyVertices=%d recovered=%d recoveredDemandM=%.6f targetDropRefusals=%d virtualReads=%d virtualUpdates=%d virtualRejects=%d workedAreas=%d workedSourcesCleared=%d workedShadowClearedM=%.6f workedRejects=%d rejected=%d capacityRefusals=%d mainFootprintSamples=%d mainFineOnly=%d mainResearchCandidates=%d mainGeometryUnknown=%d maxMainCoverage=%.3f sweepSamples=%d sweepTiles=%d sweepCapacity=%d sweepInvalidated=%d maxSweptCoverage=%.3f",
         self.unitM,self.verifiedQuantumM~=nil
             and string.format("%.6fm",self.verifiedQuantumM) or "UNVERIFIED",
         self.sourceCount,vertices,self.stats.observations,
@@ -766,6 +864,7 @@ function Planner:summary()
         self.stats.rejected,self.stats.capacityRefusals,
         self.stats.mainFootprintSamples,self.stats.mainFineOnly,
         self.stats.mainResearchCandidates,self.stats.mainGeometryUnknown,
-        self.stats.maxMainCellCoverage01)
+        self.stats.maxMainCellCoverage01,self.stats.sweepSamples,self.sweepTileCount,
+        self.stats.sweepTileCapacity,self.stats.sweepInvalidated,self.stats.maxSweptCoverage01)
 end
 return Planner

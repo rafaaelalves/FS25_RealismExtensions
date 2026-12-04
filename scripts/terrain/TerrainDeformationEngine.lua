@@ -532,6 +532,7 @@ function Engine.processSample(
                 footprintLengthM=footprint~=nil
                     and footprint.footprintLengthM or nil,
                 dirX=travelDirX,dirZ=travelDirZ,
+                sweptContacts=true,
                 pathContinuity=wheelState~=nil
                     and wheelState.pathEvidence~=nil
                     and wheelState.pathEvidence.completeCoverage==true

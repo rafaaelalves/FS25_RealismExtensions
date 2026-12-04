@@ -252,3 +252,48 @@ do
     assert(b:regionalReport(nil).region=="4:1")
     assert(b:regionalSummary(nil):find("authority=false",1,true))
 end
+
+-- Runtime continuous footprint: a short 0.30m contact of a 0.85m
+-- wide tire sweeps the 1m cell. Full subtiles only, MAX across sources.
+do
+    local p=assert(P.new({unitM=1,logicalCellSizeM=0.2}))
+    local wide={available=true,supportWidthM=0.85,footprintLengthM=0.30,
+        dirX=1,dirZ=0,pathContinuity=true,sweptContacts=true}
+    local narrow={available=true,supportWidthM=0.35,footprintLengthM=0.30,
+        dirX=1,dirZ=0,pathContinuity=true,sweptContacts=true}
+    for i=-2,2 do
+        local x=i*0.2
+        assert(p:observe("s"..i,x,0,0.02,0,nil,wide))
+    end
+    local a=assert(p:projectMain(0,0))
+    assert(a.sweptCoverage01>=0.75 and a.sweptCoverage01<=0.85)
+    assert(a.researchTargetM>=0.015 and a.researchTargetM<=0.02)
+    assert(a.authorizesMainWrite==false and p.stats.maxMainCellCoverage01<0.3)
+    local n=p.sweepTileCount
+    assert(p:observe("s0",0,0,0.02,0,nil,wide).addedM==0 and p.sweepTileCount==n)
+    assert(p:observe("alias",0,0,0.02,0,nil,wide))
+    assert(math.abs(p:projectMain(0,0).researchTargetM-a.researchTargetM)<1e-9)
+    local thin=assert(P.new({unitM=1}))
+    for i=-2,2 do
+        assert(thin:observe("n"..i,i*0.2,0,0.08,0,nil,narrow))
+        assert(thin:observe("n"..i,i*0.2,0,0.081,0,nil,wide))
+    end
+    assert(thin:projectMain(0,0).researchTargetM<0.001)
+    local unknown=assert(P.new({unitM=1}))
+    wide.pathContinuity=false
+    assert(unknown:observe("jump",0,0,0.08,0,nil,wide))
+    assert(unknown.sweepTileCount==0 and not unknown:projectMain(0,0).researchTargetM)
+    wide.pathContinuity=true
+    assert(p:onWorkedArea({xs=-1,zs=-1,ux=2,uz=0,vx=0,vz=2})==6)
+    assert(p.sweepTileCount==0 and not p:projectMain(0,0).researchTargetM)
+    local seam=assert(P.new({unitM=1,logicalCellSizeM=0.2}))
+    assert(seam:observe("same",0.49,0,0.01,0,nil,wide))
+    assert(seam:observe("same",0.51,0,0.02,0,nil,wide))
+    assert(seam:onHistoryRecovered("same",0.01,0.01))
+    assert(seam.sweepTileCount==0)
+    local cap=assert(P.new({unitM=1,maxSweepTiles=2}))
+    assert(cap:observe("cap",0,0,0.02,0,nil,wide))
+    assert(cap.sweepTileCount==2 and cap.stats.sweepTileCapacity>0)
+    assert(not cap:projectMain(0,0).researchTargetM)
+end
+print("runtime swept contact coverage: OK")
