@@ -2,7 +2,9 @@
 
 **Resume entry point:** [TERRAIN_RESUME.md](TERRAIN_RESUME.md). The sections below are dated evidence/history, not independently current task instructions.
 
-## 04-Dec-2026 — swept contact through the integrated research lifecycle (CI pending)
+## 04-Dec-2026 — swept contact through the integrated research lifecycle (CI PASS)
+
+Functional head 2c885a17e70b94add43dd0b38fb16cf49f70a72b, [CI #1963](https://github.com/rafaaelalves/FS25_RealismExtensions/actions/runs/47413442309) completed SUCCESS (all harnesses and ZIP). PR CI #1964 also PASS. [Artifact](https://github.com/rafaaelalves/FS25_RealismExtensions/actions/runs/47413442309/artifacts/15882473679). No live proof. User continues ordinary #1955 SHADOW gameplay, no testing requested or need to upgrade now. Next focus paid native geometry persistence/reconciliation and realistic depth envelope, not repeating synthetic cycle. Do not transfer private pilot ownership into career.
 
 Previous raster head 2d3f934a5b100dafa4795e73f128bc395d141b33 CI #1961/#1962 PASS. New integration harness removes legacy synthetic 2m footprint entirely, arms regional session on empty planner, feeds five runtime-style short wide tire contacts (0.85 x 0.30m) with continuous travel and positive growth, then verifies regional admission, two collision-settled DOWN, fresh agricultural work and two exact UP to original height. Fake engine/ray, not live proof. Aggregate patch sweep inspection limit 262144 in addition to 32768 per projection, no native authority change. No new gameplay requested yet.
 
