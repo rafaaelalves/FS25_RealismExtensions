@@ -384,7 +384,7 @@ A.reset()
             id=id+1;tracker.started=tracker.started+1
             local start=now+300
             local op={vehicle=vehicle,physicallyWorking=true,processedArea=1,speedKph=5,
-                operationKind="CULTIVATOR",geometry={xs=v.x-0.5,zs=v.z-0.5,ux=1,uz=0,vz=1},
+                operationKind="CULTIVATOR",geometry={xs=v.x-0.5,zs=v.z-0.5,ux=1,uz=0,vx=0,vz=1},
                 toolProfile={id="TEST",surfaceRegrade01=1}}
             for i=0,2 do
                 now=start+i*300;g_currentMission.time=now;op.nowMs=now;travel=travel+0.5
