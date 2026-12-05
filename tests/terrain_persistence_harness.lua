@@ -798,7 +798,8 @@ end)()
 heights["11:20"]=get(11,20)+0.00000006
 assert(A.inspectRegion(mixedJ,11,20,9000).reason=="LOCAL_HEIGHT_CHANGED")
 assert(not mixedJ.quarantined)
-assert(A.inspectRegion(mixedJ,100,100,9000).state=="FRESH_MODEL_REGION")
+assert(A.inspectRegion(mixedJ,100,100,9000).reason=="LOCAL_UNCERTIFIED_REFERENCE")
+assert(A.inspectRegion(mixedJ,200,200,9000).state=="FRESH_MODEL_REGION")
 heights["11:20"]=py-measured
 g_currentMission={missionInfo=info}
 -- Clients never write authoritative history or geometry journal.
