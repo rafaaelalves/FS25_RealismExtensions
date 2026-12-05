@@ -779,6 +779,7 @@ assert(admission.state=="RECOVERY_REFERENCE_READY" and admission.partial==1
 assert(admission.savedQuantumM==q and admission.authorizesMainWrite==false)
 -- Save interrupted native 3x3 footprint as unknown next to a separate
 -- certified partial/completed region. The exact pair must still load.
+;(function()
 local uncertain={}
 for x=99,101 do for z=99,101 do
     uncertain[#uncertain+1]={key=x..":"..z,x=x,z=z,beforeY=get(x,z)}
@@ -793,6 +794,7 @@ assert(A.inspectRegion(interruptedJ,100,100,9000).reason=="LOCAL_UNCERTIFIED_REF
 assert(A.inspectRegion(interruptedJ,11,20,9000).state=="RECOVERY_REFERENCE_READY")
 assert(A.inspectRegion(interruptedJ,200,200,9000).state=="FRESH_MODEL_REGION")
 for _,v in ipairs(uncertain) do assert(interruptedJ.observations[v.key].owned==false) end
+end)()
 heights["11:20"]=get(11,20)+0.00000006
 assert(A.inspectRegion(mixedJ,11,20,9000).reason=="LOCAL_HEIGHT_CHANGED")
 assert(not mixedJ.quarantined)
