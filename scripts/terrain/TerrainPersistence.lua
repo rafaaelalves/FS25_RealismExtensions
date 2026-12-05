@@ -79,6 +79,7 @@ local H_INT={"passCount","maintenanceAgePeriods"}
 local C_NUM={"x","z","preREHeightM","observedHeightM"}
 local C_PAID={"paidQuantumM","paidDepthM","paidSteps"}
 local F_NUM={"x","z","originalY","observedHeightM"}
+local F_PAID={"paidQuantumM","paidRemainingM","paidLastRaiseM"}
 local F_BOOL={"completed","trusted","accounted"}
 local MAX_ROWS=500000
 -- Persisted, fingerprint-bound provenance. Earlier native terrain is
@@ -175,6 +176,10 @@ local function payloads(h,g)
     for _,f in ipairs(g.fences) do
         local a=copyNumbers(f,F_NUM)
         for _,k in ipairs(F_BOOL) do a[k]=f[k]==true end
+        for _,field in ipairs(F_PAID) do if f[field]~=nil then numberText(f[field]);a[field]=f[field] end end
+        if a.paidQuantumM~=nil or a.paidRemainingM~=nil or a.paidLastRaiseM~=nil then
+            if not RealismExtensionsTerrainGeometryJournal.validPaidPartial(a) then error("PAIR_PAID_PARTIAL_INVALID") end
+        end
         gs.fences[#gs.fences+1]=a
     end
     sortRows(hs.cells,false);sortRows(gs.cells,true);sortRows(gs.fences,true)
@@ -214,6 +219,7 @@ local function writeExactMember(path,root,id,map,snapshot,geometry)
             for i,f in ipairs(snapshot.fences) do
                 local k=string.format("%s.recoveryFences.fence(%d)",root,i-1)
                 for _,field in ipairs(F_NUM) do n(k.."#"..field,f[field]) end
+                for _,field in ipairs(F_PAID) do if f[field]~=nil then n(k.."#"..field,f[field]) end end
                 for _,field in ipairs(F_BOOL) do b(k.."#"..field,f[field]) end
             end
         else
@@ -280,6 +286,10 @@ local function readExactMember(path,root,id,geometry)
                 local a={}
                 for _,field in ipairs(F_NUM) do a[field]=exactNumber(xml,k.."#"..field) end
                 for _,field in ipairs(F_BOOL) do a[field]=exactBool(xml,k.."#"..field) end
+                for _,field in ipairs(F_PAID) do a[field]=exactNumber(xml,k.."#"..field,true) end
+                if a.paidQuantumM~=nil or a.paidRemainingM~=nil or a.paidLastRaiseM~=nil then
+                    if not RealismExtensionsTerrainGeometryJournal.validPaidPartial(a) then error("PAIR_PAID_PARTIAL_INVALID") end
+                end
                 snap.fences[#snap.fences+1]=a
             end)
             if #snap.fences~=fc then error("PAIR_FENCE_COUNT_MISMATCH") end

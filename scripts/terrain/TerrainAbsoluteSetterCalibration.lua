@@ -1551,7 +1551,7 @@ local function armWorkedSettled(s,p,terminal,final)
             a.receipt=v;a.postFence=s.j.recoveryFences[s.key];a.postAnchor=a.item.recoveryAnchor
             s.state="SETTLING"
             if not guard() then return nil,"WORKED_SETTLED_POST_REFERENCE_CHANGED" end
-            return {verified=true,beforeY=v.beforeY,afterY=v.afterY}
+            return v.candidateReceipt or {verified=true,beforeY=v.beforeY,afterY=v.afterY}
         end})
     if not seq then return false,report("WORKED SETTLED REFUSED "..tostring(why)) end
     a.sequence=seq;s.settling=a;s.state="SETTLING"
@@ -1733,6 +1733,12 @@ function Cal.updateWorkedSettled()
         local checked,valid=pcall(settledWorkedReference,s,a)
         if not checked or not valid or not a.receipt or a.sequence.settled~=1 then
             return settledWorkedFail(s,"WORKED_SETTLED_FINAL_REFERENCE_CHANGED")
+        end
+        -- Only regional DOWN has the strict paid seal. Older synthetic
+        -- experiments retain their existing disposable behavior.
+        if s.regional and not a.final then
+            local sealed,err=s.b:sealSettledPartial(s.j,s.key,a.sequence)
+            if not sealed then return settledWorkedFail(s,err) end
         end
         s.settling=nil
         report(string.format("WORKED SETTLED CONFIRMED key=%s actualRaiseM=%.12f confirmedMs=%.3f creditRemainingM=%.12f MAIN_RAY_ONLY",

@@ -273,7 +273,7 @@ function E:run()
             out.receipts[#out.receipts+1]={key=s.key,beforeY=receipt.beforeY,
                 afterY=receipt.afterY,actualRaiseM=receipt.actualRaiseM,
                 remainingCreditM=credit.remainingM,completed=receipt.completed,
-                measuredTerminal=s.measuredTerminal==true}
+                measuredTerminal=s.measuredTerminal==true,candidateReceipt=receipt}
         end
         if self.continuationClock then
             local now=self.continuationClock()

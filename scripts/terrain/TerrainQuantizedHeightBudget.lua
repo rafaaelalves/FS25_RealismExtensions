@@ -297,6 +297,66 @@ function Model:seedSettledPersisted(journal,key)
     return true,"PERSISTED_PAID_DOWN_RESTORED"
 end
 
+-- Seal only after the actual UP candidate and MAIN ray settle, and
+-- only when the candidate consumed a previously sealed paid reference.
+function Model:sealSettledPartial(journal,key,seq)
+    local S,J=RealismExtensionsTerrainMainSettledSequence,RealismExtensionsTerrainGeometryJournal
+    if self.quarantined or not S or not J or not journal or journal.quarantined
+        or journal.pendingCount~=0 or journal.reservedObservationSlots~=0
+        or journal.recoveryProofs[key] or type(seq)~="table" or not getmetatable(seq)
+        or getmetatable(seq).__index~=S or seq.state~="COMPLETE" or seq.q~=self.quantumM
+        or seq.unit~=journal.unitM or #seq.steps~=1 or #seq.receipts~=1
+        or seq.settled~=1 or seq.verified~=1 or seq.attempts~=1 then
+        return false,"PAID_PARTIAL_SETTLEMENT_REQUIRED"
+    end
+    local s,r=seq.steps[1],seq.receipts[1]
+    local c=r.candidateReceipt
+    local f,o,item=journal.recoveryFences[key],journal.observations[key],self.entries[key]
+    local a=item and item.recoveryAnchor
+    if s.key~=key or s.direction~="UP" or not r.collisionSettled
+        or not finite(r.confirmedMs) or r.confirmedMs<100
+        or not c or c.verified~=true or c.paidPrior~=true or c.completed
+        or c.paidJournal~=journal or c.paidBudget~=self or c.paidFence~=f or c.paidOwner~=o
+        or c.paidAnchor~=a or not f or not o or o.owned~=true or not item or not a
+        or f.trusted~=true or f.accounted~=true or f.completed or f.pendingProof
+        or o.preREHeightM~=f.originalY or o.observedHeightM~=f.observedHeightM
+        or o.x~=f.x or o.z~=f.z or journal:getHeight(f.x,f.z)~=f.observedHeightM
+        or r.beforeY~=s.beforeY or r.afterY~=s.afterY
+        or c.beforeY~=r.beforeY or c.afterY~=r.afterY or r.afterY~=f.observedHeightM
+        or c.actualRaiseM~=r.afterY-r.beforeY
+        or item.mode~="TARGET" or item.pending or item.epochTicket or not item.recoveryEpochPending
+        or item.debtM~=0 or item.authorizedTargetM~=nil
+        or item.committedM~=f.originalY-f.observedHeightM or item.demandTargetM~=item.committedM
+        or a.journal~=journal or a.key~=key or a.afterY~=f.observedHeightM
+        or a.originalY~=f.originalY or a.recoveredDepthM~=item.committedM or a.completed then
+        return false,"PAID_PARTIAL_REFERENCE_UNVERIFIED"
+    end
+    f.paidQuantumM=self.quantumM;f.paidRemainingM=item.committedM;f.paidLastRaiseM=c.actualRaiseM
+    if not J.validPaidPartial(f) then
+        f.paidQuantumM=nil;f.paidRemainingM=nil;f.paidLastRaiseM=nil
+        return false,"PAID_PARTIAL_INVALID"
+    end
+    return true,"PAID_PARTIAL_SEALED"
+end
+
+function Model:seedSettledPartial(journal,key)
+    local J=RealismExtensionsTerrainGeometryJournal
+    if self.quarantined or not J or not journal or journal.quarantined
+        or journal.paidPairVerified~=true or journal.pendingCount~=0
+        or journal.reservedObservationSlots~=0 or journal.recoveryProofs[key]
+        or self.entries[key] then return false,"PAID_PARTIAL_PAIR_REQUIRED" end
+    local f,o=journal.recoveryFences[key],journal.observations[key]
+    if not J.validPaidPartial(f) or f.paidQuantumM~=self.quantumM
+        or not o or not o.owned or o.preREHeightM~=f.originalY
+        or o.observedHeightM~=f.observedHeightM or o.x~=f.x or o.z~=f.z
+        or journal:getHeight(f.x,f.z)~=f.observedHeightM
+        or f.paidRemainingM>self.maxDebtM then return false,"PAID_PARTIAL_REFERENCE_UNVERIFIED" end
+    local ok,why=self:seedPersistedRecovery(journal,key)
+    if not ok then return false,why end
+    self.entries[key].restoredRecoveryOnly=true
+    return true,"PAID_PARTIAL_RESTORED"
+end
+
 -- Apply only a ONE-SHOT receipt issued by the geometry journal from
 -- an independently verified native recovery callback with no collateral.
 -- An ordinary 'worked area' event or Lua boolean is not physical proof.
@@ -462,6 +522,7 @@ function Model:observeFreshDamage(key,journal,sample)
     if self.quarantined then return nil,"QUARANTINED" end
     local item=self.entries[key]
     local anchor=item~=nil and item.recoveryAnchor or nil
+    if item and item.restoredRecoveryOnly then return nil,"PERSISTED_PAID_RECOVERY_ONLY" end
     if item==nil or item.mode~="TARGET" or anchor==nil
         or (not item.recoveryEpochPending and item.epochTicket==nil) then
         return nil,"NO_VERIFIED_RECOVERY_EPOCH"

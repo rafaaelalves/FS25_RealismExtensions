@@ -2,6 +2,10 @@
 
 **Resume entry point:** [TERRAIN_RESUME.md](TERRAIN_RESUME.md). The sections below are dated evidence/history, not independently current task instructions.
 
+## 05-Dec-2026 — durable partial UP continuation (CI pending)
+
+Optional exact-pair fence fields paidQuantumM/paidRemainingM/paidLastRaiseM, only after collision-settled UP from prior sealed DOWN or partial, candidate identity + accounted fence + matching budget anchor. Exact height/owner validation on save/load; generic native edits drop seal. Reload recovery-only budget, fresh private observer with no old effort or masks, new pass start boundary, measured terminal eligibility only after fresh full credit. Regional private experiment seals its first settled UP, never publishes private ledger to career. Harness two DOWN -> UP -> staged promotion -> reload -> fresh work -> terminal eligibility, tampering/foreign height rejection. Final physical UP after restart still needs a safe reconstructed recovery envelope and runtime admission; no production write. RC/main unchanged.
+
 ## 05-Dec-2026 — settled DOWN paid-depth persistence (CI PASS)
 
 Functional head 1f6cbcbb8e83330478fa162aa42955fc04644eb1, [CI #1968](https://github.com/rafaaelalves/FS25_RealismExtensions/actions/runs/47566932980) completed SUCCESS including all harnesses and ZIP. PR CI #1969 not yet confirmed at documentation time. [Artifact](https://github.com/rafaaelalves/FS25_RealismExtensions/actions/runs/47566932980/artifacts/15952154186). New staged persistence harness PASS for settled paid DOWN only: reload reconstructs exact measured depth with zero stale demand, blocks further DOWN, rejects bare import, altered data, foreign height and wrong quantum. Private regional cycle remains discard-copy only. Next implement durable receipt-bound partial UP continuation and production-safe recovery admission; do not transfer private trial ownership into career. No user gameplay or upgrade requested.

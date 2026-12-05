@@ -30,6 +30,23 @@ function Journal.validPaidDown(e)
         and e.paidDepthM==e.preREHeightM-e.observedHeightM
         and math.abs(e.paidDepthM-n*q)<=n*0.000001
 end
+-- Partial recovery proof is distinct from the generic accounted fence.
+-- Its exact remaining depth and last measured rise are fingerprinted.
+function Journal.validPaidPartial(f)
+    if type(f)~="table" or f.trusted~=true or f.accounted~=true
+        or f.completed~=false or f.pendingProof==true
+        or not finite(f.paidQuantumM) or not finite(f.paidRemainingM)
+        or not finite(f.paidLastRaiseM) or not finite(f.originalY)
+        or not finite(f.observedHeightM) then return false end
+    local q=f.paidQuantumM
+    return q>=0.003 and q<=0.012 and f.paidRemainingM>=0.003
+        and f.paidRemainingM<=0.10 and f.paidRemainingM==f.originalY-f.observedHeightM
+        and f.paidLastRaiseM>=0.003 and f.paidLastRaiseM<=q+0.000000001
+        and math.abs(f.paidLastRaiseM-q)<=0.000001
+end
+local function clearPartial(f)
+    f.paidQuantumM=nil;f.paidRemainingM=nil;f.paidLastRaiseM=nil
+end
 local function clearPaid(e)
     e.paidQuantumM=nil;e.paidDepthM=nil;e.paidSteps=nil
 end
@@ -517,6 +534,7 @@ function Journal:complete(token,successful,maxChangeIgnoreM)
             self.observations[p.key]=entry
             local fence=self.recoveryFences[p.key]
             if fence~=nil then
+                clearPartial(fence)
                 if delta<0 and entry.owned==true
                     and fence.trusted==true
                     and math.abs(fence.observedHeightM-p.beforeY)
@@ -961,11 +979,18 @@ function Journal:exportSnapshot()
     end
     for key,f in pairs(self.recoveryFences) do
         self:getRecoveryFence(key)
+        local owner=self.observations[key]
+        if not Journal.validPaidPartial(f) or not owner or owner.owned~=true
+            or owner.preREHeightM~=f.originalY or owner.observedHeightM~=f.observedHeightM
+            or self:getHeight(f.x,f.z)~=f.observedHeightM or self.recoveryProofs[key] then
+            clearPartial(f)
+        end
         fences[#fences+1]={
             x=f.x,z=f.z,originalY=f.originalY,
             observedHeightM=f.observedHeightM,
             completed=f.completed==true,trusted=f.trusted==true,
-            accounted=f.accounted==true
+            accounted=f.accounted==true,
+            paidQuantumM=f.paidQuantumM,paidRemainingM=f.paidRemainingM,paidLastRaiseM=f.paidLastRaiseM
         }
     end
     table.sort(fences,function(a,b)
@@ -1133,6 +1158,17 @@ function Journal:importSnapshot(snapshot)
                         completed=f.completed,trusted=trusted==true,
                         accounted=accounted==true,pendingProof=false
                     }
+                    if strict and (f.paidQuantumM~=nil or f.paidRemainingM~=nil or f.paidLastRaiseM~=nil) then
+                        if not Journal.validPaidPartial(f) then
+                            return self:quarantine("GEOMETRY_PAID_PARTIAL_MALFORMED")
+                        end
+                        if accounted and y==f.observedHeightM and e and e.owned
+                            and e.preREHeightM==f.originalY and e.observedHeightM==y then
+                            fences[key].paidQuantumM=f.paidQuantumM
+                            fences[key].paidRemainingM=f.paidRemainingM
+                            fences[key].paidLastRaiseM=f.paidLastRaiseM
+                        end
+                    end
                     fenceCount=fenceCount+1
                     if f.trusted and not trusted then
                         self.stats.recoveredFenceDowngraded=

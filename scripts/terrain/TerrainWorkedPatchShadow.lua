@@ -86,6 +86,32 @@ function W.partialReference(j,k,b)
         and a.afterY==c.afterY and a.recoveredDepthM==c.depthM
         and a.completed==false
 end
+-- Rebind only a new private observer to an exact paired partial seal.
+-- Nothing from the old session's effort survives, including open masks.
+function W.restorePersistedPartial(j,k,b,nowMs)
+    local rt=RealismExtensionsTerrainRuntime
+    local J=RealismExtensionsTerrainGeometryJournal
+    if not privateContinuation or not J or not j or not b or j.quarantined or b.quarantined
+        or (rt and (j==rt.geometryJournal or b==rt.absoluteHeightBudget))
+        or W.creditJournal~=nil or W.creditCount~=0 or next(W.byVehicle)~=nil
+        or j.paidPairVerified~=true or j.pendingCount~=0 or j.reservedObservationSlots~=0
+        or j.recoveryProofs[k] or not finite(nowMs) then return false,"PARTIAL_RESTORE_CONTEXT" end
+    local f,o,item=j.recoveryFences[k],j.observations[k],b.entries[k]
+    local a=item and item.recoveryAnchor
+    if not J.validPaidPartial(f) or not o or not a
+        or not item.restoredRecoveryOnly or b.quantumM~=f.paidQuantumM
+        or not finite(a.markedMs) or nowMs<a.markedMs or a.baseline~=nil then
+        return false,"PARTIAL_RESTORE_REFERENCE"
+    end
+    bindJournal(j)
+    continuations[k]={fence=f,owner=o,budget=b,item=item,anchor=a,x=f.x,z=f.z,
+        originalY=f.originalY,afterY=f.observedHeightM,depthM=f.paidRemainingM,lastRaiseM=f.paidLastRaiseM}
+    boundaryMs=nowMs
+    if not W.partialReference(j,k,b) or j:getHeight(f.x,f.z)~=f.observedHeightM then
+        W.reset();return false,"PARTIAL_RESTORE_REFERENCE"
+    end
+    return true,"PARTIAL_RESTORED_NO_CREDIT"
+end
 local function currentReference(j,k,row)
     if not j or j.quarantined or j.pendingByVertex[k]~=nil
         or (j.recoveryFences[k]~=nil and not W.partialReference(j,k)) then return false end

@@ -189,6 +189,20 @@ function Candidate:applyOnce(x,z)
     if self.terminalOriginalY~=nil and before~=point.beforeY then
         return abort("RECOVERY_TERMINAL_HEIGHT_CHANGED")
     end
+    -- Capture certified prior physical depth before the native call
+    -- invalidates its seal. Generic old ownership never qualifies.
+    local J=RealismExtensionsTerrainGeometryJournal
+    local owner=journal.observations[point.key]
+    local priorFence=journal.recoveryFences[point.key]
+    local item=self.budget and self.budget.entries[point.key]
+    local priorPaid=false
+    if J and item and item.committedM==point.originalY-before
+        and owner and owner.preREHeightM==point.originalY and owner.observedHeightM==before then
+        priorPaid=(not priorFence and J.validPaidDown(owner) and owner.paidQuantumM==q)
+            or (priorFence and J.validPaidPartial(priorFence)
+                and priorFence.paidQuantumM==q and priorFence.observedHeightM==before
+                and priorFence.originalY==point.originalY and item.recoveryEpochPending==true)
+    end
     local target=before+q*1.25
     self.consumed=true -- never repeat a possibly destructive setter
     self.stats.nativeCalls=self.stats.nativeCalls+1
@@ -240,6 +254,9 @@ function Candidate:applyOnce(x,z)
     self.stats.verified=self.stats.verified+1
     return {verified=true,beforeY=before,afterY=after,
         actualRaiseM=raised,footprint=result,
-        completed=result.completed==true},nil
+        completed=result.completed==true,
+        paidPrior=priorPaid==true,paidJournal=journal,paidBudget=self.budget,
+        paidOwner=owner,paidFence=journal.recoveryFences[point.key],
+        paidAnchor=item and item.recoveryAnchor},nil
 end
 return Candidate

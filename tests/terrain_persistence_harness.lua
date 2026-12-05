@@ -598,6 +598,71 @@ local drifted=geoApi.new(42,{unitM=1,sample=get})
 assert(P.loadGeometryJournal(owner,drifted,true))
 assert(not assert(B.new({quantumM=q})):seedSettledPersisted(drifted,"10:20"))
 assert(drifted.observations["10:20"].paidDepthM==nil)
+-- Second verified DOWN, partial UP, save/reload, fresh work only.
+heights["10:20"]=py-measured
+local seq2=assert(S.new({unitM=1,quantumM=q,explicitResearchPermission=true,
+    disposableSaveConfirmed=true,privateLedgerConfirmed=true,measuredSingleDown=true,
+    steps={{x=10,z=20,beforeY=get(10,20),afterY=get(10,20)-q,direction="DOWN"}},
+    verifyExclusive=function()return true end,readHeight=get,scanRay=seq.scanRay,
+    applyVerifiedStep=function()return candidate:applyOne(10,20,2*q,"CUMULATIVE") end}))
+for _,ms in ipairs({2000,2016,2066,2116,2132}) do assert(seq2:update(ms)) end
+assert(paidB:sealSettledDown(paidJ,"10:20",{seq,seq2}))
+dofile("scripts/terrain/TerrainAbsoluteRecoveryCandidate.lua")
+local U=RealismExtensionsTerrainAbsoluteRecoveryCandidate
+local up=assert(U.new({journal=paidJ,budget=paidB,quantumM=q,
+    explicitResearchPermission=true,disposableSaveConfirmed=true,verifyExclusive=function()return true end,
+    writeHeight=function(x,z,target) heights["10:20"]=get(x,z)+measured;return true end}))
+local upSeq=assert(S.new({unitM=1,quantumM=q,explicitResearchPermission=true,
+    disposableSaveConfirmed=true,privateLedgerConfirmed=true,
+    steps={{x=10,z=20,beforeY=get(10,20),afterY=get(10,20)+measured,direction="UP"}},
+    verifyExclusive=function()return true end,readHeight=get,scanRay=seq.scanRay,
+    applyVerifiedStep=function()return up:applyOnce(10,20) end}))
+assert(upSeq:update(3000))
+assert(not paidB:sealSettledPartial(paidJ,"10:20",upSeq))
+for _,ms in ipairs({3016,3066,3116,3132}) do assert(upSeq:update(ms)) end
+assert(paidB:sealSettledPartial(paidJ,"10:20",upSeq))
+assert(paidJ.recoveryFences["10:20"].paidRemainingM==measured)
+begin(files[sh],files[sg])
+assert(P.saveSession(dest,empty,paidJ,true))
+promote()
+local partialJ=geoApi.new(42,{unitM=1,sample=get})
+assert(P.loadGeometryJournal(owner,partialJ,true))
+local partialB=assert(B.new({quantumM=q,clock=function()return 4000 end}))
+assert(partialB:seedSettledPartial(partialJ,"10:20"))
+assert(not partialB:requestTarget("10:20",2*q,0.1))
+assert(not partialB:observeFreshDamage("10:20",partialJ,{}))
+dofile("scripts/terrain/TerrainWorkedPatchShadow.lua")
+local W=RealismExtensionsTerrainWorkedPatchShadow
+local observer=W.newObserver({privateContinuation=true})
+assert(observer.restorePersistedPartial(partialJ,"10:20",partialB,4000))
+assert(not observer.previewCredit(partialJ,"10:20",q))
+assert(not observer.measuredTerminal(partialJ,"10:20",q,partialB))
+assert(not W.restorePersistedPartial(partialJ,"10:20",partialB,4000))
+local vehicle={rootNode=1}
+local travel=0
+local previousTranslation=getWorldTranslation
+getWorldTranslation=function()return travel,0,0 end
+local op={vehicle=vehicle,physicallyWorking=true,processedArea=1,speedKph=5,
+    operationKind="CULTIVATOR",geometry={xs=9.5,zs=19.5,ux=1,uz=0,vx=0,vz=1},
+    toolProfile={id="TEST",surfaceRegrade01=1},nowMs=4000}
+assert(not observer.observe(op,1,partialJ))
+for i=1,3 do
+    op.nowMs=4000+i*300;travel=i*0.5
+    assert(observer.observe(op,2,partialJ))
+end
+assert(observer.closePass(vehicle,"CULTIVATOR",{passId=2,reason="INACTIVE",
+    startedMs=4300,lastActiveMs=4900,distanceM=1.2})==1)
+assert(observer.measuredTerminal(partialJ,"10:20",q,partialB).raiseM==measured)
+getWorldTranslation=previousTranslation
+local partialField=P.GEOMETRY_ROOT..".recoveryFences.fence(0)#paidLastRaiseM"
+local previous=files[sg][partialField]
+assert(previous)
+files[sg][partialField]=nil;assert(P.inspectSavePair(owner)=="CONFLICT")
+files[sg][partialField]=previous;assert(P.inspectSavePair(owner)=="MATCHED")
+heights["10:20"]=get(10,20)+0.00000006
+local changedJ=geoApi.new(42,{unitM=1,sample=get})
+assert(P.loadGeometryJournal(owner,changedJ,true))
+assert(not assert(B.new({quantumM=q})):seedSettledPartial(changedJ,"10:20"))
 g_currentMission={missionInfo=info}
 -- Clients never write authoritative history or geometry journal.
 g_server=nil
