@@ -2238,6 +2238,10 @@ local function processTillageArea(
                         (Recovery.stats.workedPatchShadowErrors or 0)+1
                 end
             end
+            local career=RealismExtensionsTerrainCareerMainAdmission
+            if g_server~=nil and enabled() and passId~=nil and career then
+                career.observeWork(operation,passId)
+            end
             local cal=RealismExtensionsTerrainAbsoluteSetterCalibration
             if g_server~=nil and enabled() and passId~=nil
                 and cal and cal.observeWorkedTrial then

@@ -11,7 +11,7 @@ local function finite(v)
     return type(v)=="number" and v==v
         and v~=math.huge and v~=-math.huge
 end
-function Candidate.new(options)
+local function newCandidate(options,career,observer)
     options=options or {}
     local q=options.quantumM
     local journal=options.journal
@@ -40,10 +40,15 @@ function Candidate.new(options)
         or options.disposableSaveConfirmed~=true then
         return nil,"EXPLICIT_DISPOSABLE_RESEARCH_REQUIRED"
     end
+    if career and (career~=RealismExtensionsTerrainRuntime or career.geometryJournal~=journal
+        or career.absoluteHeightBudget~=nil or not observer or not observer.isCareerBound
+        or not observer.isCareerBound(journal,options.budget)) then
+        return nil,"RECOVERY_CAREER_BINDING_REQUIRED"
+    end
     if options.terminalOriginalY~=nil then
         local rt=RealismExtensionsTerrainRuntime
         if not finite(options.terminalOriginalY) or not options.budget
-            or (rt and (journal==rt.geometryJournal or options.budget==rt.absoluteHeightBudget)) then
+            or (not career and rt and (journal==rt.geometryJournal or options.budget==rt.absoluteHeightBudget)) then
             return nil,"RECOVERY_TERMINAL_PRIVATE_LEDGER_REQUIRED"
         end
     end
@@ -63,6 +68,11 @@ function Candidate.new(options)
     },{__index=Candidate})
 end
 
+function Candidate.new(options)return newCandidate(options,nil,nil) end
+function Candidate.newCareer(options,rt,observer)
+    if not rt then return nil,"RECOVERY_CAREER_BINDING_REQUIRED" end
+    return newCandidate(options,rt,observer)
+end
 local function isExclusive(candidate)
     if type(candidate.verifyExclusive)~="function" then return false end
     local ok,value=pcall(candidate.verifyExclusive)

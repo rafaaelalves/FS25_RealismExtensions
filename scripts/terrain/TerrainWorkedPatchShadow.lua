@@ -5,14 +5,25 @@
 -- certified coverage or native interpolation support.
 -- Each observer has independent pass masks and credit. The default
 -- observer remains attached to the live SHADOW journal.
-local function newObserver(options)
+local function newObserver(options,career)
 local W={}
 local privateContinuation=type(options)=="table" and options.privateContinuation==true
 local continuations={}
 local closed={}
 local multiContinuation=privateContinuation and options.multiContinuation==true
 local boundaryMs=nil
-W.VERSION=5
+local function careerBound(j,b)
+    return career and g_server~=nil and RealismExtensionsTerrainRuntime==career.rt
+        and career.rt.geometryJournal==j and j==career.j
+        and (b==nil or b==career.b) and career.rt.absoluteHeightBudget==nil
+end
+function W.isCareerBound(j,b)return careerBound(j,b)==true end
+local function denied(j,b)
+    local rt=RealismExtensionsTerrainRuntime
+    if career then return not careerBound(j,b) end
+    return rt and (j==rt.geometryJournal or (b~=nil and b==rt.absoluteHeightBudget))
+end
+W.VERSION=6
 W.SAMPLES=8
 W.MIN_COVERAGE=0.75 -- research threshold, not native admission
 W.MAX_BBOX=120
@@ -64,7 +75,7 @@ function W.partialReference(j,k,b)
     local c=continuations[k]
     local rt=RealismExtensionsTerrainRuntime
     if not privateContinuation or not c or j~=W.creditJournal
-        or (rt and j==rt.geometryJournal)
+        or denied(j,b)
         or j.quarantined or j.pendingByVertex[k] or j.recoveryProofs[k]
         or (b and b~=c.budget) or c.budget.quarantined then return false end
     local f=j.recoveryFences[k]
@@ -94,7 +105,7 @@ function W.restorePersistedPartial(j,k,b,nowMs)
     local rt=RealismExtensionsTerrainRuntime
     local J=RealismExtensionsTerrainGeometryJournal
     if not privateContinuation or not J or not j or not b or j.quarantined or b.quarantined
-        or (rt and (j==rt.geometryJournal or b==rt.absoluteHeightBudget))
+        or denied(j,b)
         or W.creditJournal~=nil or W.creditCount~=0 or next(W.byVehicle)~=nil
         or j.paidPairVerified~=true or j.pendingCount~=0 or j.reservedObservationSlots~=0
         or j.recoveryProofs[k] or not finite(nowMs) then return false,"PARTIAL_RESTORE_CONTEXT" end
@@ -172,7 +183,7 @@ function W.restorePersistedRegion(j,keys,b,nowMs)
     local rt=RealismExtensionsTerrainRuntime
     local J=RealismExtensionsTerrainGeometryJournal
     if not multiContinuation or not J or not j or not b or j.quarantined or b.quarantined
-        or (rt and (j==rt.geometryJournal or b==rt.absoluteHeightBudget))
+        or denied(j,b)
         or W.creditJournal~=nil or W.creditCount~=0 or next(W.byVehicle)~=nil
         or j.paidPairVerified~=true or j.pendingCount~=0 or j.reservedObservationSlots~=0
         or type(keys)~="table" or #keys<1 or #keys>49 or not finite(nowMs) then
@@ -247,6 +258,7 @@ function W.observe(operation,passId,journal)
         or not finite(passId) or passId<=0
         or type(operation.vehicle)~="table"
         or type(journal)~="table" or journal.quarantined
+        or (career and not careerBound(journal))
         or not finite(journal.unitM) or journal.unitM<=0
         or type(journal.getHeight)~="function" then
         st.rejected=st.rejected+1
@@ -314,7 +326,10 @@ function W.observe(operation,passId,journal)
         local row=pass.rows[k]
         local credit=W.credits[k]
         if credit and not currentReference(journal,k,credit) then invalidate(k) end
-        if o==nil then
+        if career and (not career.keys[k] or (not journal.recoveryFences[k]
+                and not RealismExtensionsTerrainGeometryJournal.validPaidDown(o))) then
+            if row then row.invalid=true end
+        elseif o==nil then
             st.noReference=st.noReference+1
             if row then row.invalid=true end
         elseif o.owned~=true or not finite(o.preREHeightM)
@@ -463,8 +478,7 @@ end
 -- time after a native write has already changed the terrain.
 function W.canTransferPrefix(j,b,steps,nowMs)
     local rt=RealismExtensionsTerrainRuntime
-    if not privateContinuation or j~=W.creditJournal or (rt and
-        (j==rt.geometryJournal or b==rt.absoluteHeightBudget))
+    if not privateContinuation or j~=W.creditJournal or denied(j,b)
         or not finite(nowMs) or (boundaryMs and nowMs<=boundaryMs)
         or j.quarantined or b.quarantined or j.pendingCount~=0
         or j.reservedObservationSlots~=0 or type(steps)~="table"
@@ -481,8 +495,7 @@ function W.canTransferPrefix(j,b,steps,nowMs)
 end
 function W.transferVerifiedPrefix(j,b,receipts,nowMs)
     local rt=RealismExtensionsTerrainRuntime
-    if not privateContinuation or j~=W.creditJournal or (rt and
-        (j==rt.geometryJournal or b==rt.absoluteHeightBudget))
+    if not privateContinuation or j~=W.creditJournal or denied(j,b)
         or not finite(nowMs) or (boundaryMs and nowMs<=boundaryMs)
         or j.quarantined or b.quarantined or j.pendingCount~=0
         or j.reservedObservationSlots~=0 or type(receipts)~="table"
@@ -613,5 +626,18 @@ return W
 end
 RealismExtensionsTerrainWorkedPatchShadow =
     RealismExtensionsTerrainWorkedPatchShadow or newObserver()
-RealismExtensionsTerrainWorkedPatchShadow.newObserver=newObserver
+RealismExtensionsTerrainWorkedPatchShadow.newObserver=function(options)return newObserver(options,nil) end
+function RealismExtensionsTerrainWorkedPatchShadow.newCareerObserver(rt,j,b,keys)
+    if not rt or rt~=RealismExtensionsTerrainRuntime or rt.geometryJournal~=j
+        or rt.absoluteHeightBudget~=nil or not b or type(keys)~="table" or g_server==nil then
+        return nil,"WORK_CAREER_CONTEXT_REQUIRED"
+    end
+    local allowed,n={},0
+    for k,v in pairs(keys) do
+        if v~=true or type(k)~="string" or n>=49 then return nil,"WORK_CAREER_KEYS" end
+        allowed[k]=true;n=n+1
+    end
+    if n==0 then return nil,"WORK_CAREER_KEYS" end
+    return newObserver({privateContinuation=true,multiContinuation=true},{rt=rt,j=j,b=b,keys=allowed})
+end
 return RealismExtensionsTerrainWorkedPatchShadow

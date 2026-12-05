@@ -131,20 +131,20 @@ function A.startAuthoritative(rt,loaded,report,quantum,confirmation)
         return false,"CAREER_OBSERVER_COUNTS_UNAVAILABLE"
     end
     local function context()return F.runtimeContext(rt,tracker.getDiagnostics()) end
-    local function exclusive()
-        local x=context()
+    local function sessionValid()
         return g_currentMission==m and m.missionInfo==info and info.isValid==true
             and info.mapId==map and info.savegameDirectory==directory and m.terrainRootNode==terrain
             and RealismExtensionsTerrainRuntime==rt and rt.geometryJournal==j
             and rt.absoluteShadow==p and rt.writer==writer
             and RealismExtensionsConfig.modules==cfg and cfg.TerrainDeformation==true
-            and x.server and x.shadow and x.trialIdle and x.workIdle and x.writerIdle
-            and x.observersIntact() and not cal.used
+            and cfg.TerrainPermanentActuator=="SHADOW"
+            and g_server~=nil and not cal.used and tr.isSinglePlayer()
+            and not (m.missionDynamicInfo and m.missionDynamicInfo.isMultiplayer==true)
+            and info.isMultiplayer~=true
             and (not regional or not regional.isSearching())
             and RealismExtensionsTerrainNativeQueueProbe==qp and RealismExtensionsTerrainNativeSpatialProbe==sp
             and qp.owner==qo and sp.owner==so and qp.stats==qs and sp.stats==ss
-            and qs.submissions==sub and ss.directSubmissions==direct and ss.queueSubmissions==queued
-            and RealismExtensionsTerrainPassTracker==tracker and tracker.started==starts
+            and RealismExtensionsTerrainPassTracker==tracker
             and RealismExtensionsLoadedContactRegistry==contacts and contacts.overlapsCircle==overlap
             and RealismExtensionsTerrainControlledWriteTrial==tr
             and RealismExtensionsTerrainAbsoluteSetterCalibration==cal
@@ -152,11 +152,32 @@ function A.startAuthoritative(rt,loaded,report,quantum,confirmation)
             and RealismExtensionsTerrainWheelCollisionProbe==ray and ray.scanMainRay==scan
             and setTerrainHeightAtWorldPos==setter
     end
+    local function exclusive()
+        local x=context()
+        return sessionValid() and x.server and x.shadow and x.trialIdle and x.workIdle and x.writerIdle
+            and x.observersIntact() and qs.submissions==sub and ss.directSubmissions==direct
+            and ss.queueSubmissions==queued and tracker.started==starts
+    end
+    local clearSince,clearCounts
+    local function prepareRecovery()
+        if not sessionValid() then return false end
+        local x=context()
+        if not x.trialIdle or not x.workIdle or not x.writerIdle or not x.observersIntact()
+            or not x.contactClear or not x.contactClear(report.regionIx*j.unitM,report.regionIz*j.unitM,6*j.unitM,m.time) then
+            clearSince=nil;return false
+        end
+        local counts=table.concat({tracker.started,qs.submissions,ss.directSubmissions,ss.queueSubmissions},":")
+        if not clearSince or counts~=clearCounts then clearSince=m.time;clearCounts=counts;return false end
+        if m.time-clearSince<500 then return false end
+        starts,sub,direct,queued=tracker.started,qs.submissions,ss.directSubmissions,ss.queueSubmissions
+        return true
+    end
     local pilot,why=P.newCareer({explicitResearchPermission=true,disposableSaveConfirmed=true,
         multiVertex=true,liveJournal=j,planner=p,region=report,
         calibration={mapId=map,terrain=terrain,unitM=j.unitM,quantumM=quantum,
             evidenceId="EXPLICIT_CAREER_COPY_RESEARCH_Q"},
         verifyExclusive=exclusive,getContext=context,scanRay=scan,
+        sessionValid=sessionValid,prepareRecovery=prepareRecovery,
         writeHeight=function(x,z,y)return setter(terrain,x,0,z,y) end},rt)
     if not pilot then return false,why end
     A.transaction={pilot=pilot,mission=m,rt=rt}
@@ -167,11 +188,32 @@ function A.advanceAuthoritative()
     if not t then return false end
     local ok,accepted,why=pcall(t.pilot.update,t.pilot,t.mission.time)
     if not ok then t.pilot:abort(tostring(accepted)) end
-    if not ok or not accepted or t.pilot.state=="READY_FOR_WORK" then
+    if ok and accepted and t.pilot.state=="READY_FOR_WORK" then
+        local began,reason=t.pilot:beginMultiRecovery(t.mission.time)
+        if not began then t.pilot:abort(reason);accepted=false end
+    end
+    if not ok or not accepted or t.pilot.state=="COMPLETE" then
         A.lastTransaction=t.pilot:status()
         A.transaction=nil
     end
     return true,why
+end
+function A.observeWork(op,id)
+    local t=A.transaction
+    if t and t.pilot.state=="WAIT_WORK" then
+        local ok,v=pcall(t.pilot.observeMultiWork,t.pilot,op,id)
+        if not ok then A.beforeSave();return nil end
+        return v
+    end
+end
+function A.closeWork(vehicle,kind,summary)
+    local t=A.transaction
+    if t and t.pilot.state=="WAIT_WORK" then
+        local ok,v=pcall(t.pilot.closeMultiWork,t.pilot,vehicle,kind,summary)
+        if not ok then A.beforeSave();return 0 end
+        return v
+    end
+    return 0
 end
 local function same(s,rt,m,j,planner)
     return s and s.rt==rt and s.mission==m and s.info==m.missionInfo

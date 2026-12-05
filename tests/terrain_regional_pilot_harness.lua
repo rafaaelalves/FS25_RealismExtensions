@@ -219,7 +219,8 @@ for t=0,5000,16 do
 end
 assert(ca.state=="READY_FOR_WORK" and cn()==6 and ca.j.observationCount==4)
 for _,v in ipairs(ca.selected) do assert(J.validPaidDown(ca.j.observations[v.key])) end
-assert(ca.j.observations["100:100"].owned and not ca:beginMultiRecovery(ca.lastClock))
+assert(ca.j.observations["100:100"].owned and ca:beginMultiRecovery(ca.lastClock))
+assert(ca.work.isCareerBound(ca.j,ca.b))
 ca,co,cc,cs,cn,ch,crt=careerFixture()
 careerTick(ca,cc,cs,0)
 A.transaction={pilot=ca}
@@ -283,11 +284,62 @@ assert(calls()==0 and A.active())
 for tm=0,5000,16 do
     g_currentMission.time=tm
     A.update(rt,true);sync()
-    if not A.active() then break end
+    if A.transaction and A.transaction.pilot.state=="WAIT_WORK" then break end
 end
-assert(not A.active() and A.lastTransaction.state=="READY_FOR_WORK" and calls()==6)
+assert(A.active() and A.transaction.pilot.state=="WAIT_WORK" and calls()==6)
 assert(rt.geometryJournal.observationCount==3)
 for _,owner in pairs(rt.geometryJournal.observations) do assert(J.validPaidDown(owner)) end
+-- Drive mission adapter and actual callback entrypoints with work while
+-- the tractor is on the rut. No write until pass closes and clears.
+;(function()
+    local p=A.transaction.pilot
+    local vehicle={rootNode=1}
+    local travel=0
+    local old=getWorldTranslation
+    getWorldTranslation=function()return travel,0,0 end
+    local now=g_currentMission.time
+    local active=0
+    local tracker=RealismExtensionsTerrainPassTracker
+    tracker.getDiagnostics=function()return {passActive=active,shadowCloseErrors=0} end
+    local id=0
+    local function tick()
+        now=now+16;g_currentMission.time=now
+        A.update(rt,true);sync()
+    end
+    local function work(v)
+        id=id+1;tracker.started=tracker.started+1;active=1
+        local start=now+300
+        local op={vehicle=vehicle,physicallyWorking=true,processedArea=1,speedKph=5,
+            operationKind="CULTIVATOR",geometry={xs=v.x-0.5,zs=v.z-0.5,ux=1,uz=0,vx=0,vz=1},
+            toolProfile={id="TEST",surfaceRegrade01=1}}
+        local before=calls()
+        for i=0,2 do
+            now=start+i*300;g_currentMission.time=now;op.nowMs=now;travel=travel+0.5
+            assert(A.observeWork(op,id))
+            A.update(rt,true);assert(calls()==before and p.state=="WAIT_WORK")
+        end
+        assert(A.closeWork(vehicle,"CULTIVATOR",{passId=id,reason="INACTIVE",
+            startedMs=start,lastActiveMs=now,distanceM=1.2})==1)
+        active=0
+    end
+    local function settle()
+        local goal=p.recoverySettled+1
+        local deadline=now+3000
+        while A.active() and p.recoverySettled<goal and now<deadline do tick() end
+        assert(p.recoverySettled==goal,p.reason or p.state)
+    end
+    for _,v in ipairs(p.selected) do
+        work(v);settle();assert(v.original-v.y==measured)
+        local n=calls()
+        for i=1,50 do tick() end
+        assert(calls()==n)
+        work(v);settle();assert(v.y==v.original)
+    end
+    assert(not A.active() and A.lastTransaction.state=="COMPLETE" and calls()==12)
+    assert(rt.geometryJournal.observationCount==0 and rt.geometryJournal.recoveryFenceCount==3)
+    for _,v in ipairs(p.selected) do assert(J.validPaidCompleted(rt.geometryJournal.recoveryFences[v.key])) end
+    getWorldTranslation=old
+end)()
 rt,o,sync,calls=runtimeFixture()
 assert(A.startAuthoritative(rt,true,o.region,q,"COPY"))
 A.update(rt,true);g_currentMission.time=16;A.update(rt,true)

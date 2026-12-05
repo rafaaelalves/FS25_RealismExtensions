@@ -17,10 +17,10 @@ local function exclusive(fn)
     return ok and v==true
 end
 local function key(x,z)return tostring(x)..":"..tostring(z) end
-function E.new(o)
+local function newExecutor(o,career)
     o=o or {}
     if o.explicitResearchPermission~=true or o.disposableSaveConfirmed~=true
-        or o.privateLedgerConfirmed~=true
+        or (not career and o.privateLedgerConfirmed~=true)
         or type(o.verifyExclusive)~="function" or type(o.writeHeight)~="function" then
         return nil,"WORK_EXECUTOR_PRIVATE_RESEARCH_REQUIRED"
     end
@@ -35,7 +35,13 @@ function E.new(o)
         return nil,"WORK_EXECUTOR_PAID_LEDGER_REQUIRED"
     end
     local rt=RealismExtensionsTerrainRuntime
-    if rt and (o.journal==rt.geometryJournal or o.budget==rt.absoluteHeightBudget) then
+    if career then
+        if career~=rt or rt.geometryJournal~=o.journal or rt.absoluteHeightBudget~=nil
+            or not o.observer or not o.observer.isCareerBound
+            or not o.observer.isCareerBound(o.journal,o.budget) or o.maxCalls~=1 then
+            return nil,"WORK_EXECUTOR_CAREER_BINDING_REQUIRED"
+        end
+    elseif rt and (o.journal==rt.geometryJournal or o.budget==rt.absoluteHeightBudget) then
         return nil,"WORK_EXECUTOR_LIVE_LEDGER_FORBIDDEN"
     end
     return setmetatable({j=o.journal,b=o.budget,q=o.quantumM,
@@ -43,7 +49,12 @@ function E.new(o)
         limit=o.maxCalls,observer=o.observer,preDamage=o.preDamage,
         continuationClock=o.continuationClock,
         allowMeasuredTerminal=o.allowMeasuredTerminal==true,verifyExclusive=o.verifyExclusive,
-        writeHeight=o.writeHeight,consumed=false},{__index=E})
+        writeHeight=o.writeHeight,consumed=false,career=career},{__index=E})
+end
+function E.new(o)return newExecutor(o,nil) end
+function E.newCareer(o,rt)
+    if not rt then return nil,"WORK_EXECUTOR_CAREER_BINDING_REQUIRED" end
+    return newExecutor(o,rt)
 end
 function E:run()
     if self.consumed then return nil,"WORK_EXECUTOR_CONSUMED" end
@@ -58,7 +69,7 @@ function E:run()
         out.state,out.reason=state,why
         if state=="FAILED" and out.calls>0 then
             b.quarantined=true
-            j:quarantine("WORK_RECOVERY_RESEARCH_FAILED")
+            if not self.career then j:quarantine("WORK_RECOVERY_RESEARCH_FAILED") end
         end
         return out
     end
@@ -237,7 +248,8 @@ function E:run()
             end
             local before=v.y
             local beforeCalls=out.calls
-            local up=assert(U.new({journal=j,budget=b,quantumM=q,
+            local makeUp=self.career and function(opts)return U.newCareer(opts,self.career,W) end or U.new
+            local up=assert(makeUp({journal=j,budget=b,quantumM=q,
                 terminalOriginalY=s.measuredTerminal and s.originalY or nil,
                 explicitResearchPermission=true,disposableSaveConfirmed=true,
                 verifyExclusive=function()return guard(false) end,

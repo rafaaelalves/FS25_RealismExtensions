@@ -196,13 +196,16 @@ local function newPilot(o,careerRuntime)
         local lock
         if authoritative and live.pendingCount~=0 then
             local v=self.activeVertex
-            lock=v and live.pendingByLogicalKey["ABS:"..v.key]
+            lock=v and live.pendingByLogicalKey[(self.work and "RECOVER:" or "ABS:")..v.key]
             if live.pendingCount~=1 or not lock or lock.journal~=live or lock.active~=true then return false end
         elseif authoritative and live.reservedObservationSlots~=0 then return false end
         for _,p in ipairs(self.points) do
-            if (authoritative and live.observations[p.key]~=p.owner)
+            local changed=authoritative and p==allowed and live:getHeight(p.x,p.z)==after
+            if (authoritative and not changed and live.observations[p.key]~=p.owner)
                 or (not authoritative and live.observations[p.key]~=nil)
-                or live.recoveryFences[p.key]~=nil or live.recoveryProofs[p.key]~=nil
+                or (authoritative and not changed and live.recoveryFences[p.key]~=p.fence)
+                or (not authoritative and live.recoveryFences[p.key]~=nil)
+                or live.recoveryProofs[p.key]~=nil
                 or (live.pendingByVertex[p.key]~=nil and live.pendingByVertex[p.key]~=lock)
                 or (live:getHeight(p.x,p.z)~=p.y
                     and (p~=allowed or live:getHeight(p.x,p.z)~=after)) then return false end
@@ -326,14 +329,17 @@ local function newPilot(o,careerRuntime)
     function self:beginMultiRecovery(now)
         local W,Plan,Exec=RealismExtensionsTerrainWorkedPatchShadow,
             RealismExtensionsTerrainWorkedRecoveryPlanner,RealismExtensionsTerrainWorkedRecoveryExecutor
-        if authoritative or not multi or self.state~="READY_FOR_WORK" or not W or not Plan or not Exec
+        if not multi or self.state~="READY_FOR_WORK" or not W or not Plan or not Exec
             or not finite(now) or now~=self.lastClock or not idle() then
             return false,"MULTI_RECOVERY_CONTEXT"
         end
         for _,p in ipairs(self.selected) do
             if p.settled~=2 or not J.validPaidDown(p.owner) then return false,"MULTI_RECOVERY_PAID_REFERENCE" end
         end
-        self.work=W.newObserver({privateContinuation=true,multiContinuation=true})
+        if authoritative then
+            self.work=W.newCareerObserver(careerRuntime,self.j,self.b,included)
+            if not self.work then return false,"MULTI_RECOVERY_OBSERVER_UNBOUND" end
+        else self.work=W.newObserver({privateContinuation=true,multiContinuation=true}) end
         self.workBoundary=now;self.recoveryCalls=0;self.recoverySettled=0
         self.preDamage={}
         for _,p in ipairs(self.points) do self.preDamage[p.key]=p.original end
@@ -353,7 +359,8 @@ local function newPilot(o,careerRuntime)
     end
     local function recoveryLedger()
         if self.j.quarantined or self.b.quarantined or self.j.pendingCount~=0
-            or self.j.reservedObservationSlots~=0 or next(self.j.recoveryProofs)~=nil
+            or self.j.reservedObservationSlots~=0
+            or (not authoritative and next(self.j.recoveryProofs)~=nil)
             or next(self.j.pendingByVertex)~=nil then return false end
         local n=0
         for _,p in ipairs(self.points) do
@@ -379,10 +386,12 @@ local function newPilot(o,careerRuntime)
                 end
             end
         end
-        if n~=self.j.observationCount then return false end
-        for k in pairs(self.j.observations) do if not included[k] then return false end end
+        if n+(authoritative and self.initialObservationCount or 0)~=self.j.observationCount then return false end
+        if not authoritative then
+            for k in pairs(self.j.observations) do if not included[k] then return false end end
+            for k in pairs(self.j.recoveryFences) do if not included[k] then return false end end
+        end
         for k in pairs(self.b.entries) do if not included[k] then return false end end
-        for k in pairs(self.j.recoveryFences) do if not included[k] then return false end end
         return true
     end
     function self:advanceMultiRecovery(now)
@@ -392,13 +401,20 @@ local function newPilot(o,careerRuntime)
         if now==self.lastClock then return true,"SAME_UPDATE" end
         self.lastClock=now
         if not recoveryLedger() then return self:abort("MULTI_RECOVERY_LEDGER_CHANGED") end
+        if authoritative and o.sessionValid and not yes(o.sessionValid) then
+            return self:abort("CAREER_RECOVERY_SESSION_CHANGED")
+        end
+        if authoritative and not self.sequence and o.prepareRecovery and not yes(o.prepareRecovery) then
+            return true,"WAIT_CLEAR_WORK_INTERVAL"
+        end
         -- Work/contact activity is a waiting condition before arming.
         -- During settlement it is an actual exclusivity violation.
         if not context() then
             if self.sequence then return self:abort("MULTI_RECOVERY_CONTEXT_CHANGED") end
             for _,p in ipairs(self.points) do
-                if live:getHeight(p.x,p.z)~=p.y or live.observations[p.key]
-                    or live.recoveryFences[p.key] or live.pendingByVertex[p.key]
+                if live:getHeight(p.x,p.z)~=p.y
+                    or live.observations[p.key]~=(authoritative and p.owner or nil)
+                    or live.recoveryFences[p.key]~=(authoritative and p.fence or nil) or live.pendingByVertex[p.key]
                     or live.recoveryProofs[p.key] then return self:abort("MULTI_RECOVERY_HALO_CHANGED") end
             end
             return true,"WAIT_WORK_IDLE"
@@ -417,10 +433,11 @@ local function newPilot(o,careerRuntime)
                 end
                 if not verified then return self:abort("MULTI_RECOVERY_SEAL_FAILED") end
                 self.recoverySettled=self.recoverySettled+1
+                self.unsettledFootprint=nil
                 self.sequence=nil;self.activeVertex=nil
                 self.workBoundary=now
                 self.state="WAIT_WORK"
-                if self.j.observationCount==0 then self.state="COMPLETE" end
+                if self.j.observationCount==(authoritative and self.initialObservationCount or 0) then self.state="COMPLETE" end
             end
             return true,self.state
         end
@@ -437,20 +454,31 @@ local function newPilot(o,careerRuntime)
         local before=p.y
         local after=step.measuredTerminal and p.original or before+p.measured
         local function guard()return context() and recoveryLedger() end
-        local seq,err=S.new({unitM=u,quantumM=q,
+        local makeSequence=authoritative and function(opts)return S.newCareer(opts,careerRuntime,live) end or S.new
+        local seq,err=makeSequence({unitM=u,quantumM=q,
             steps={{x=p.x,z=p.z,beforeY=before,afterY=after,direction="UP"}},
-            explicitResearchPermission=true,disposableSaveConfirmed=true,privateLedgerConfirmed=true,
+            explicitResearchPermission=true,disposableSaveConfirmed=true,privateLedgerConfirmed=not authoritative,
             verifyExclusive=guard,readHeight=function(x,z)return live:getHeight(x,z) end,
             scanRay=o.scanRay,applyVerifiedStep=function()
                 if not guard() then return nil,"MULTI_RECOVERY_GUARD" end
-                local exec,why=Exec.new({journal=self.j,budget=self.b,quantumM=q,ix=ix,iz=iz,radius=1,
+                local makeExec=authoritative and function(opts)return Exec.newCareer(opts,careerRuntime) end or Exec.new
+                local exec,why=makeExec({journal=self.j,budget=self.b,quantumM=q,ix=ix,iz=iz,radius=1,
                     gradient=0.02,maxCalls=1,observer=self.work,preDamage=self.preDamage,
                     allowMeasuredTerminal=true,continuationClock=function()return self.lastClock end,
-                    explicitResearchPermission=true,disposableSaveConfirmed=true,privateLedgerConfirmed=true,
+                    explicitResearchPermission=true,disposableSaveConfirmed=true,privateLedgerConfirmed=not authoritative,
                     verifyExclusive=function()return context(p,after) end,
                     writeHeight=function(x,z,target)
                         if x~=p.x or z~=p.z or live:getHeight(x,z)~=before
                             or not context() then return false end
+                        if authoritative then
+                            local footprint={}
+                            for dx=-1,1 do for dz=-1,1 do
+                                local n=at(p,dx,dz)
+                                if not n then return false end
+                                footprint[#footprint+1]={key=n.key,x=n.x,z=n.z,beforeY=n.y}
+                            end end
+                            self.unsettledFootprint=footprint
+                        end
                         self.recoveryCalls=self.recoveryCalls+1
                         return o.writeHeight(x,z,target)
                     end})

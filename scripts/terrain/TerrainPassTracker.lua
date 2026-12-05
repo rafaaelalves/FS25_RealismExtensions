@@ -104,6 +104,8 @@ local function close(vehicle, operationKind, reason)
             Tracker.shadowCloseErrors=(Tracker.shadowCloseErrors or 0)+1
         end
     end
+    local career=RealismExtensionsTerrainCareerMainAdmission
+    if career then career.closeWork(vehicle,operationKind,summary) end
     local cal=RealismExtensionsTerrainAbsoluteSetterCalibration
     if cal and cal.closeWorkedTrial then
         local ok=pcall(cal.closeWorkedTrial,vehicle,operationKind,summary)
