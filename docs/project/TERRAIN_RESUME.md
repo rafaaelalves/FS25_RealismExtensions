@@ -2,7 +2,11 @@
 
 This is a navigation and decision checkpoint, not a replacement for the chronological evidence in [CURRENT_HANDOFF.md](CURRENT_HANDOFF.md). Read both before changing terrain code. Recheck live GitHub head, CI and PR status; historical build IDs below are not promises that they remain latest.
 
-## 05-Dec-2026 — durable completed neighbors and multi-region reload (CI pending)
+## 05-Dec-2026 — career-bound regional admission scheduler (CI pending)
+
+Previous mixed partial/completed exact staged reload CI #1983 SUCCESS. Introduce TerrainCareerMainAdmission, called by Core after authoritative geometry load and flush, only SHADOW/SP server context, no physical setter. One region per 5 seconds, bounded 32 saved observations per scan, alternate saved-rut discovery and live planner queue; manual experiments retain priority and telemetry no longer independently drains queue. Inspect exact 7x7 local provenance, rebuild recovery-only candidate budget from matched authoritative journal (not private ownership or inferred map quantum), refuse unknown/foreign/mismatched references locally without quarantining unrelated regions. Fresh demand uses existing F preflight; no native permission, no retained budget/tickets. Tests mixed pair local reconstruction, foreign drift/local refusal, distant fresh region, rate limit, mission identity, server and research queue isolation. Runtime still SHADOW; next wire collision-settled authoritative native transaction lifecycle with calibration and save interruption policy. No user test requested. RC/main unchanged.
+
+## 05-Dec-2026 — durable completed neighbors and multi-region reload (CI PASS)
 
 Extend exact paired fence payload to certified completed references (remaining depth zero), only candidate-linked collision-settled terminal UP from previously paid geometry. Generic accounted fences still lack this seal; exact native height/owner absence required at export/import. Recovery-only budget seed for completed tombstones rejects lowering and old wheel epochs. Multi private observer atomically restores up to 49 verified partial/completed neighbors from same matched pair, no prior credits. Harness actual adjacent DOWN/UP chains, staged promotion, mixed completed/partial reload, atomic refusal and fresh work terminal plan with completed neighbor fixed. Runtime authority still OFF. Next bind bounded region admission to actual career journal without private ownership transfer. RC/main unchanged.
 

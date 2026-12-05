@@ -769,6 +769,19 @@ assert(mixedW.closePass(vehicle,"CULTIVATOR",{passId=3,reason="INACTIVE",
 getWorldTranslation=previousTranslation
 local mixedPlan=assert(Planner.plan(mixedJ,11,20,1,q,0.02,1,mixedW,nil,true))
 assert(#mixedPlan.steps==1 and mixedPlan.steps[1].key=="11:20" and mixedPlan.steps[1].measuredTerminal)
+-- Career-bound admission reads this real matched pair, not a copy of
+-- an experimental ledger. Local failure must not quarantine the map.
+dofile("scripts/terrain/TerrainCareerMainAdmission.lua")
+local A=RealismExtensionsTerrainCareerMainAdmission
+local admission=A.inspectRegion(mixedJ,11,20,9000)
+assert(admission.state=="RECOVERY_REFERENCE_READY" and admission.partial==1
+    and admission.completed==1 and admission.depthSumM==measured)
+assert(admission.savedQuantumM==q and admission.authorizesMainWrite==false)
+heights["11:20"]=get(11,20)+0.00000006
+assert(A.inspectRegion(mixedJ,11,20,9000).reason=="LOCAL_HEIGHT_CHANGED")
+assert(not mixedJ.quarantined)
+assert(A.inspectRegion(mixedJ,100,100,9000).state=="FRESH_MODEL_REGION")
+heights["11:20"]=py-measured
 g_currentMission={missionInfo=info}
 -- Clients never write authoritative history or geometry journal.
 g_server=nil

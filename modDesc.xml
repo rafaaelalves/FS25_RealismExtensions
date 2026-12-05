@@ -131,6 +131,7 @@
         <sourceFile filename="scripts/terrain/TerrainAbsolutePersistenceWitness.lua"/>
         <sourceFile filename="scripts/terrain/TerrainAbsoluteSetterCalibration.lua"/>
         <sourceFile filename="scripts/terrain/TerrainRegionalSession.lua"/>
+        <sourceFile filename="scripts/terrain/TerrainCareerMainAdmission.lua"/>
         <sourceFile filename="scripts/terrain/TerrainWriter.lua"/>
         <sourceFile filename="scripts/terrain/TerrainDeformationRegistration.lua"/>
         <sourceFile filename="scripts/terrain/TerrainRecoveryRegistration.lua"/>

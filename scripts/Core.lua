@@ -63,6 +63,7 @@ function RealismExtensionsCore:loadMap()
     self.terrainHealthSnapshot=nil
     self.terrainHealthLast=nil
     self.terrainHealthFull=false
+    if RealismExtensionsTerrainCareerMainAdmission then RealismExtensionsTerrainCareerMainAdmission.reset() end
     self.terrainDiagPrevious = nil
     self.nativeSpatialProbeElapsedMs = 1000
     self.geometryJournalExpectedFromHistory=false
@@ -395,6 +396,8 @@ function RealismExtensionsCore:update(dt)
         end
 
         local brushes, jobs = RealismExtensionsTerrainRuntime.flush()
+        local career=RealismExtensionsTerrainCareerMainAdmission
+        if career then career.update(RealismExtensionsTerrainRuntime,self.geometryJournalLoadAttempted==true) end
 
         -- Capture detailed diagnostic lines but emit only a changed compact
         -- summary by default. Full snapshot available via terrain trial health.
@@ -454,22 +457,17 @@ function RealismExtensionsCore:update(dt)
                         and tracker.getDiagnostics() or nil
                     -- The explicitly armed selector owns queue consumption while
                     -- searching; health telemetry must not steal its samples.
-                    if not (regional and regional.isSearching()) then
-                    local region=runtime.absoluteShadow:regionalReport(journal,passes)
-                    capture(
-                        runtime.absoluteShadow:regionalSummary(journal,passes,region))
-                    local preflight=RealismExtensionsTerrainRegionalPreflight
-                    if preflight and type(preflight.inspectRuntime)=="function" then
-                        local ok,result=pcall(preflight.inspectRuntime,
-                            runtime.absoluteShadow,region,runtime,passes)
-                        if ok then
-                            capture(preflight.summary(result))
-                        else
-                            RealismExtensionsDiagnostics.warn(
-                                "TerrainRegionalPreflight | NO_WRITE INSPECTION_ERROR "
-                                ..tostring(result))
+                    if career and career.current then
+                        local state=career.current
+                        capture(career.summary(state))
+                        if state.lastReport then
+                            capture(runtime.absoluteShadow:regionalSummary(journal,passes,state.lastReport))
                         end
-                    end
+                        local preflight=RealismExtensionsTerrainRegionalPreflight
+                        if preflight and state.lastPreflight then capture(preflight.summary(state.lastPreflight)) end
+                    elseif not (regional and regional.isSearching()) then
+                        local region=runtime.absoluteShadow:regionalReport(journal,passes)
+                        capture(runtime.absoluteShadow:regionalSummary(journal,passes,region))
                     end
                     if tracker and type(tracker.admissionSummary)=="function" then
                         capture(tracker.admissionSummary())
@@ -1248,6 +1246,7 @@ function RealismExtensionsCore:update(dt)
 end
 
 function RealismExtensionsCore:deleteMap()
+    if RealismExtensionsTerrainCareerMainAdmission then RealismExtensionsTerrainCareerMainAdmission.reset() end
     local cal=RealismExtensionsTerrainAbsoluteSetterCalibration
     if cal and cal.resetSettledPatch then cal.resetSettledPatch() end
     if cal and cal.resetWorkedTrial then cal.resetWorkedTrial() end
