@@ -511,7 +511,7 @@ function W.transferVerifiedPrefix(j,b,receipts,nowMs)
             local f=s.fence
             continuations[k]={fence=f,owner=c.owner,budget=b,item=s.item,
                 anchor=s.anchor,x=f.x,z=f.z,originalY=c.originalY,
-                afterY=s.y,depthM=s.depth,lastRaiseM=s.lastRaiseM}
+                afterY=s.y,depthM=s.depth,lastRaiseM=s.lastRaiseM,passesAtTransfer=c.passes}
             c.beforeY=s.y;c.depthM=s.depth;c.creditM=math.min(s.balance,s.depth)
             c.lastEndMs=nowMs
         end
@@ -532,6 +532,7 @@ function W.measuredTerminal(j,k,q,b)
     local credit=W.credits[k]
     if not credit or not currentReference(j,k,credit)
         or c.budget.quantumM~=q
+        or (multiContinuation and credit.passes<=(c.passesAtTransfer or 0))
         or c.depthM<0.003 or c.depthM>=q
         or q-c.depthM>0.000001
         or c.lastRaiseM~=c.depthM
