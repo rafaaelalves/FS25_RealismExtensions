@@ -261,6 +261,13 @@ function Trial:consoleCommand(action,confirmation,extraConfirmation)
         return speak("Inactive in this build; no trial controls installed")
     end
     action=tostring(action or "status"):lower()
+    local career=RealismExtensionsTerrainCareerMainAdmission
+    if career and career.active() then
+        if action=="cancel" then career.beforeSave();return speak("CAREER TRANSACTION STOPPED") end
+        if action~="status" and action~="health" and action~="savestate" then
+            return speak("CAREER TRANSACTION ACTIVE; status or cancel only")
+        end
+    end
     local regional=RealismExtensionsTerrainRegionalSession
     if regional and regional.isSearching() and action~="regionalstatus"
         and action~="status" and action~="workedstatus" and action~="health"

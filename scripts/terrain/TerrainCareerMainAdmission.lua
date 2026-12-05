@@ -78,7 +78,93 @@ function A.inspectRegion(j,ix,iz,now)
     return out
 end
 
-function A.reset() A.current=nil end
+-- One explicit authoritative copied-save DOWN transaction, not an
+-- automatic enable switch. No console command until career UP is wired.
+-- The existing private experiment remains independent.
+function A.active() return A.transaction~=nil end
+function A.beforeSave()
+    local t=A.transaction
+    if not t then return true end
+    t.pilot:abort("CAREER_SAVE_INTERRUPTED_TRANSACTION")
+    A.lastTransaction=t.pilot:status()
+    A.transaction=nil
+    return not t.pilot.j.quarantined
+end
+function A.reset()
+    if A.transaction then A.beforeSave() end
+    A.current=nil;A.lastTransaction=nil
+end
+function A.startAuthoritative(rt,loaded,report,quantum,confirmation)
+    local m=g_currentMission
+    local info=m and m.missionInfo
+    local cfg=RealismExtensionsConfig and RealismExtensionsConfig.modules
+    local F,P=RealismExtensionsTerrainRegionalPreflight,RealismExtensionsTerrainRegionalPilot
+    local j=rt and rt.geometryJournal
+    local p=rt and rt.absoluteShadow
+    local tracker=RealismExtensionsTerrainPassTracker
+    local qp,sp=RealismExtensionsTerrainNativeQueueProbe,RealismExtensionsTerrainNativeSpatialProbe
+    local ray=RealismExtensionsTerrainWheelCollisionProbe
+    local tr=RealismExtensionsTerrainControlledWriteTrial
+    local cal=RealismExtensionsTerrainAbsoluteSetterCalibration
+    local regional=RealismExtensionsTerrainRegionalSession
+    local setter=setTerrainHeightAtWorldPos
+    if confirmation~="COPY" or not loaded or A.transaction or not F or not P
+        or rt~=RealismExtensionsTerrainRuntime or not j or not p or not info
+        or info.isValid~=true or type(info.mapId)~="string" or type(info.savegameDirectory)~="string"
+        or not cfg or cfg.TerrainDeformation~=true or cfg.TerrainPermanentActuator~="SHADOW"
+        or not tracker or not qp or not sp or not qp.owner or not sp.owner
+        or not qp.stats or not sp.stats or not ray or type(ray.scanMainRay)~="function"
+        or not tr or not cal or cal.used or (regional and regional.isSearching())
+        or type(setter)~="function" or not finite(quantum) or quantum<0.003 or quantum>0.006
+        or type(report)~="table" or report.state~="SAMPLED_NOT_AUTHORIZED" then
+        return false,"CAREER_COPY_CONTEXT_REQUIRED"
+    end
+    local directory,map,terrain,writer=info.savegameDirectory,info.mapId,m.terrainRootNode,rt.writer
+    local qo,so,qs,ss=qp.owner,sp.owner,qp.stats,sp.stats
+    local starts,sub,direct,queued=tracker.started,qs.submissions,ss.directSubmissions,ss.queueSubmissions
+    local scan=ray.scanMainRay
+    if not finite(starts) or not finite(sub) or not finite(direct) or not finite(queued) then
+        return false,"CAREER_OBSERVER_COUNTS_UNAVAILABLE"
+    end
+    local function context()return F.runtimeContext(rt,tracker.getDiagnostics()) end
+    local function exclusive()
+        local x=context()
+        return g_currentMission==m and m.missionInfo==info and info.isValid==true
+            and info.mapId==map and info.savegameDirectory==directory and m.terrainRootNode==terrain
+            and RealismExtensionsTerrainRuntime==rt and rt.geometryJournal==j
+            and rt.absoluteShadow==p and rt.writer==writer
+            and RealismExtensionsConfig.modules==cfg and cfg.TerrainDeformation==true
+            and x.server and x.shadow and x.trialIdle and x.workIdle and x.writerIdle
+            and x.observersIntact() and not cal.used
+            and (not regional or not regional.isSearching())
+            and RealismExtensionsTerrainNativeQueueProbe==qp and RealismExtensionsTerrainNativeSpatialProbe==sp
+            and qp.owner==qo and sp.owner==so and qp.stats==qs and sp.stats==ss
+            and qs.submissions==sub and ss.directSubmissions==direct and ss.queueSubmissions==queued
+            and RealismExtensionsTerrainPassTracker==tracker and tracker.started==starts
+            and RealismExtensionsTerrainWheelCollisionProbe==ray and ray.scanMainRay==scan
+            and setTerrainHeightAtWorldPos==setter
+    end
+    local pilot,why=P.newCareer({explicitResearchPermission=true,disposableSaveConfirmed=true,
+        multiVertex=true,liveJournal=j,planner=p,region=report,
+        calibration={mapId=map,terrain=terrain,unitM=j.unitM,quantumM=quantum,
+            evidenceId="EXPLICIT_CAREER_COPY_RESEARCH_Q"},
+        verifyExclusive=exclusive,getContext=context,scanRay=scan,
+        writeHeight=function(x,z,y)return setter(terrain,x,0,z,y) end},rt)
+    if not pilot then return false,why end
+    A.transaction={pilot=pilot,mission=m,rt=rt}
+    return true,"CAREER_COPY_TRANSACTION_ARMED"
+end
+function A.advanceAuthoritative()
+    local t=A.transaction
+    if not t then return false end
+    local ok,accepted,why=pcall(t.pilot.update,t.pilot,t.mission.time)
+    if not ok then t.pilot:abort(tostring(accepted)) end
+    if not ok or not accepted or t.pilot.state=="READY_FOR_WORK" then
+        A.lastTransaction=t.pilot:status()
+        A.transaction=nil
+    end
+    return true,why
+end
 local function same(s,rt,m,j,planner)
     return s and s.rt==rt and s.mission==m and s.info==m.missionInfo
         and s.map==m.missionInfo.mapId and s.terrain==m.terrainRootNode
@@ -114,6 +200,10 @@ local function nextSavedRegion(s)
     end
 end
 function A.update(rt,loaded)
+    if A.transaction then
+        A.advanceAuthoritative()
+        return A.current
+    end
     local m=g_currentMission
     local cfg=RealismExtensionsConfig and RealismExtensionsConfig.modules
     local j=rt and rt.geometryJournal

@@ -5,7 +5,7 @@
 RealismExtensionsTerrainRegionalPilot =
     RealismExtensionsTerrainRegionalPilot or {}
 local P=RealismExtensionsTerrainRegionalPilot
-P.VERSION=4
+P.VERSION=5
 local function finite(n)return type(n)=="number" and n==n and math.abs(n)~=math.huge end
 local function key(x,z)return tostring(x)..":"..tostring(z) end
 local function yes(fn,...)
@@ -13,7 +13,7 @@ local function yes(fn,...)
     local ok,v=pcall(fn,...);return ok and v==true
 end
 
-function P.new(o)
+local function newPilot(o,careerRuntime)
     if type(o)~="table" or o.explicitResearchPermission~=true
         or o.disposableSaveConfirmed~=true or type(o.verifyExclusive)~="function"
         or type(o.writeHeight)~="function" or type(o.scanRay)~="function"
@@ -25,6 +25,11 @@ function P.new(o)
         RealismExtensionsTerrainAbsoluteVertexCandidate,RealismExtensionsTerrainMainSettledSequence
     if not F or not J or not B or not D or not S then return nil,"PILOT_MODULES_UNAVAILABLE" end
     local live,planner,region=o.liveJournal,o.planner,o.region
+    local authoritative=careerRuntime~=nil
+    if authoritative and (careerRuntime~=RealismExtensionsTerrainRuntime
+        or careerRuntime.geometryJournal~=live or careerRuntime.absoluteShadow~=planner
+        or careerRuntime.absoluteHeightBudget~=nil or g_server==nil
+        or o.multiVertex~=true) then return nil,"PILOT_AUTHORITATIVE_CONTEXT_REQUIRED" end
     local u=live.unitM
     local cal=o.calibration
     local q=cal.quantumM
@@ -57,7 +62,8 @@ function P.new(o)
     local self=setmetatable({state="READY",calls=0,settled=0,points={},grid={},
         q=q,unit=u,live=live,planner=planner,region=region,selected={},multi=multi,
         terrain=live.terrain,mapId=cal.mapId,started=ctx.nowMs,
-        maxDurationMs=60000,authorizesProductionWrite=false,discardCopy=true},
+        maxDurationMs=60000,authorizesProductionWrite=false,discardCopy=true,
+        authoritative=authoritative,careerRuntime=careerRuntime,initialObservationCount=live.observationCount},
         {__index=P})
     for _,p in ipairs(f.snapshot.points) do
         local v={key=p.key,x=p.x,z=p.z,original=p.y,y=p.y}
@@ -162,7 +168,10 @@ function P.new(o)
         return ok
     end
     if not multi and not shape(v,v.original-self.limit*q) then return nil,"PILOT_SHAPE_UNSUPPORTED" end
-    self.j=J.new(self.terrain,{unitM=u,maxObservations=81,maxRecoveryFences=multi and 4 or 1,
+    -- Do not publish a private ledger into a career after the fact.
+    -- In the explicit career path ALL native candidates use the official
+    -- journal from the first attempt; the temporary budget is session-local.
+    self.j=authoritative and live or J.new(self.terrain,{unitM=u,maxObservations=81,maxRecoveryFences=multi and 4 or 1,
         sample=function(x,z)return live:getHeight(x,z) end})
     self.b=assert(B.new({quantumM=q,toleranceM=0.00005}))
     local function context(allowed,after)
@@ -174,15 +183,27 @@ function P.new(o)
             or not yes(c.observersIntact) or not yes(c.contactClear,
                 region.regionIx*u,region.regionIz*u,4.5*u,c.nowMs)
             or not yes(o.verifyExclusive)
-            or live.quarantined~=false or live.pendingCount~=0
-            or live.reservedObservationSlots~=0 or live.unitM~=u
+            or live.quarantined~=false
+            or (not authoritative and (live.pendingCount~=0 or live.reservedObservationSlots~=0))
+            or (authoritative and (careerRuntime~=RealismExtensionsTerrainRuntime
+                or careerRuntime.geometryJournal~=live or careerRuntime.absoluteShadow~=planner
+                or careerRuntime.absoluteHeightBudget~=nil))
+            or live.unitM~=u
             or live.terrain~=self.terrain or self.j.quarantined or self.b.quarantined then return false end
         for _,p in ipairs(self.selected) do
             if not yes(c.contactClear,p.x,p.z,4.5*u,c.nowMs) then return false end
         end
+        local lock
+        if authoritative and live.pendingCount~=0 then
+            local v=self.activeVertex
+            lock=v and live.pendingByLogicalKey["ABS:"..v.key]
+            if live.pendingCount~=1 or not lock or lock.journal~=live or lock.active~=true then return false end
+        elseif authoritative and live.reservedObservationSlots~=0 then return false end
         for _,p in ipairs(self.points) do
-            if live.observations[p.key]~=nil or live.recoveryFences[p.key]~=nil
-                or live.pendingByVertex[p.key]~=nil or live.recoveryProofs[p.key]~=nil
+            if (authoritative and live.observations[p.key]~=p.owner)
+                or (not authoritative and live.observations[p.key]~=nil)
+                or live.recoveryFences[p.key]~=nil or live.recoveryProofs[p.key]~=nil
+                or (live.pendingByVertex[p.key]~=nil and live.pendingByVertex[p.key]~=lock)
                 or (live:getHeight(p.x,p.z)~=p.y
                     and (p~=allowed or live:getHeight(p.x,p.z)~=after)) then return false end
         end
@@ -190,7 +211,7 @@ function P.new(o)
     end
     local function idle()
         if not context() or self.j.pendingCount~=0 or self.j.reservedObservationSlots~=0
-            or next(self.j.recoveryFences)~=nil or next(self.j.recoveryProofs)~=nil
+            or (not authoritative and (next(self.j.recoveryFences)~=nil or next(self.j.recoveryProofs)~=nil))
             or next(self.j.pendingByVertex)~=nil then return false end
         local count,total=0,0
         for _,p in ipairs(self.points) do
@@ -210,8 +231,11 @@ function P.new(o)
                     or item.authorizedTargetM~=paid.authorized then return false end
             end
         end
-        if count~=self.j.observationCount or total~=self.calls then return false end
-        for k in pairs(self.j.observations) do if not included[k] then return false end end
+        if count+(authoritative and self.initialObservationCount or 0)~=self.j.observationCount
+            or total~=self.calls then return false end
+        if not authoritative then
+            for k in pairs(self.j.observations) do if not included[k] then return false end end
+        end
         for k in pairs(self.b.entries) do if not included[k] then return false end end
         return true
     end
@@ -242,10 +266,11 @@ function P.new(o)
         local before=p.y
         local after=before-(p.measured or q)
         if not shape(p,after) then return false,"PILOT_STEP_SHAPE" end
-        local seq,why=S.new({unitM=u,quantumM=q,
+        local makeSequence=authoritative and function(opts)return S.newCareer(opts,careerRuntime,live) end or S.new
+        local seq,why=makeSequence({unitM=u,quantumM=q,
             steps={{x=p.x,z=p.z,beforeY=before,afterY=after,direction="DOWN"}},
             measuredSingleDown=i==1,explicitResearchPermission=true,
-            disposableSaveConfirmed=true,privateLedgerConfirmed=true,
+            disposableSaveConfirmed=true,privateLedgerConfirmed=not authoritative,
             verifyExclusive=idle,readHeight=function(x,z)return live:getHeight(x,z) end,
             scanRay=o.scanRay,applyVerifiedStep=function(step)
                 if not idle() or not funded(p,i) or step.beforeY~=before then
@@ -254,6 +279,17 @@ function P.new(o)
                     verifyExclusive=context,writeHeight=function(x,z,target)
                         if self.calls~=total-1 or p.calls~=i-1 or x~=p.x or z~=p.z
                             or target~=before-0.75*q or not context() or not funded(p,i) then return false end
+                        if authoritative then
+                            -- Capture exact footprint before native call,
+                            -- including cells that may not move on readback.
+                            local footprint={}
+                            for dx=-1,1 do for dz=-1,1 do
+                                local n=at(p,dx,dz)
+                                if not n then return false end
+                                footprint[#footprint+1]={key=n.key,x=n.x,z=n.z,beforeY=n.y}
+                            end end
+                            self.unsettledFootprint=footprint
+                        end
                         self.calls=self.calls+1
                         return o.writeHeight(x,z,target)
                     end})
@@ -290,7 +326,7 @@ function P.new(o)
     function self:beginMultiRecovery(now)
         local W,Plan,Exec=RealismExtensionsTerrainWorkedPatchShadow,
             RealismExtensionsTerrainWorkedRecoveryPlanner,RealismExtensionsTerrainWorkedRecoveryExecutor
-        if not multi or self.state~="READY_FOR_WORK" or not W or not Plan or not Exec
+        if authoritative or not multi or self.state~="READY_FOR_WORK" or not W or not Plan or not Exec
             or not finite(now) or now~=self.lastClock or not idle() then
             return false,"MULTI_RECOVERY_CONTEXT"
         end
@@ -436,12 +472,26 @@ function P.new(o)
     if not idle() then return nil,"PILOT_FRESH_REFERENCE_CHANGED" end
     return self
 end
+function P.new(o)return newPilot(o,nil) end
+function P.newCareer(o,rt)
+    if not rt then return nil,"PILOT_AUTHORITATIVE_CONTEXT_REQUIRED" end
+    return newPilot(o,rt)
+end
 
 function P:abort(why)
     if self.state=="BLOCKED" then return false,self.state end
     self.state="BLOCKED";self.reason=why
     if self.sequence then self.sequence:stop(why) end
-    self.j:quarantine(why);self.b.quarantined=true
+    if self.authoritative then
+        if self.unsettledFootprint then
+            local ran,ok=pcall(self.j.denyUnsettledAbsolute,self.j,self.unsettledFootprint,why)
+            if not ran or not ok then self.j:quarantine("CAREER_UNSETTLED_PROVENANCE_LOST") end
+            self.unsettledFootprint=nil
+        end
+        -- This transaction cannot run again. Other settled regions remain
+        -- valid; no global quarantine solely for a clean cancellation.
+    else self.j:quarantine(why) end
+    self.b.quarantined=true
     return false,why
 end
 function P:update(now)
@@ -472,6 +522,7 @@ function P:update(now)
             if not sealed then return false,err end
             p.settled=p.settled+1
             self.settled=self.settled+1
+            self.unsettledFootprint=nil
             self.sequence=nil;self.activeVertex=nil
             if self.calls==self.limit then self.state="READY_FOR_WORK"
             else self.state="READY" end

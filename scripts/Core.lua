@@ -1328,6 +1328,8 @@ addModEventListener(RealismExtensionsCore)
 
 
 function RealismExtensionsCore.saveToXMLFile(missionInfo)
+    local career=RealismExtensionsTerrainCareerMainAdmission
+    if career then career.beforeSave() end
     local researchCal=RealismExtensionsTerrainAbsoluteSetterCalibration
     if researchCal and researchCal.abortSettledPatch then researchCal.abortSettledPatch("SAVE_CALLBACK_INTERRUPTED_RESEARCH") end
     if researchCal and researchCal.abortWorkedSettled then researchCal.abortWorkedSettled("SAVE_CALLBACK_INTERRUPTED_WORKED_SETTLEMENT") end

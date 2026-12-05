@@ -113,7 +113,7 @@ end
 
 -- Runtime adapter is deliberately narrower than a production writer.
 -- No fallback to nominal historic calibration, no synthetic demand.
-function F.inspectRuntime(planner,report,rt,passes)
+function F.runtimeContext(rt,passes)
     local m=g_currentMission
     local info=m and m.missionInfo
     local j=rt and rt.geometryJournal
@@ -144,7 +144,10 @@ function F.inspectRuntime(planner,report,rt,passes)
                 return contacts.overlapsCircle(x,z,radius,ms)==false
             end or nil
     }
-    return F.inspect(planner,report,j,ctx)
+    return ctx
+end
+function F.inspectRuntime(planner,report,rt,passes)
+    return F.inspect(planner,report,rt and rt.geometryJournal,F.runtimeContext(rt,passes))
 end
 
 function F.summary(r)

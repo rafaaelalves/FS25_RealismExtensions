@@ -26,9 +26,9 @@ local function gridIndex(n,u)
     if math.abs(i)>1000000 or n~=i*u then return nil end
     return i
 end
-function S.new(o)
+local function newSequence(o,career)
     if type(o)~="table" or o.explicitResearchPermission~=true
-        or o.disposableSaveConfirmed~=true or o.privateLedgerConfirmed~=true
+        or o.disposableSaveConfirmed~=true or (not career and o.privateLedgerConfirmed~=true)
         or not finite(o.unitM) or o.unitM<=0 or o.unitM>10
         or not finite(o.quantumM) or o.quantumM<0.003 or o.quantumM>0.012
         or type(o.steps)~="table" or #o.steps<1 or #o.steps>MAX_STEPS
@@ -92,6 +92,16 @@ function S.new(o)
     end
     if call(self.verify)~=true then return nil,"EXCLUSIVITY_UNVERIFIED" end
     return self
+end
+function S.new(o)return newSequence(o,false) end
+-- Explicit authoritative copied-career path. It shares the same
+-- collision proof, but cannot pretend the official journal is private.
+function S.newCareer(o,rt,j)
+    if not rt or rt~=RealismExtensionsTerrainRuntime or rt.geometryJournal~=j
+        or not j or j.quarantined or g_server==nil then
+        return nil,"SETTLED_CAREER_CONTEXT_REQUIRED"
+    end
+    return newSequence(o,true)
 end
 function S:stop(reason)
     self.state="BLOCKED";self.reason=reason

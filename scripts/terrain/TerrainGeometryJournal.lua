@@ -666,6 +666,52 @@ end
 -- Experimental causal restitution applies only to a geometry vertex with
 -- verified pre-RE reference and an unchanged, still-owned RE lowering.
 -- It never infers a height from legacy 0.20m mechanical rut debt.
+-- A synchronous native attempt whose collision settlement was interrupted
+-- is not recoverable ownership. Persist the ENTIRE known 3x3 footprint
+-- as unknown, including vertices with no measurable immediate change.
+-- Do not undo terrain, invent a baseline, or evict unrelated records.
+function Journal:denyUnsettledAbsolute(points,reason)
+    if self.quarantined then return false,"GEOMETRY_JOURNAL_QUARANTINED" end
+    if self.pendingCount~=0 or self.reservedObservationSlots~=0
+        or type(points)~="table" or #points~=9 then
+        return self:quarantine("UNSETTLED_FOOTPRINT_NOT_IDLE")
+    end
+    local staged,seen,missing={},{},0
+    for _,p in ipairs(points) do
+        if type(p)~="table" or not finite(p.x) or not finite(p.z) or not finite(p.beforeY) then
+            return self:quarantine("UNSETTLED_FOOTPRINT_INVALID")
+        end
+        local ix,iz=math.floor(p.x/self.unitM+0.5),math.floor(p.z/self.unitM+0.5)
+        local k=tostring(ix)..":"..tostring(iz)
+        if p.key~=k or seen[k] or ix*self.unitM~=p.x or iz*self.unitM~=p.z
+            or self.pendingByVertex[k] then return self:quarantine("UNSETTLED_FOOTPRINT_INVALID") end
+        seen[k]=true
+        local y=self:getHeight(p.x,p.z)
+        if not finite(y) then return self:quarantine("UNSETTLED_HEIGHT_UNAVAILABLE") end
+        local e=self.observations[k]
+        if not e then missing=missing+1 end
+        staged[#staged+1]={p=p,k=k,y=y,entry=e}
+    end
+    if self.observationCount+missing>self.maxObservations then
+        return self:quarantine("UNSETTLED_DENY_CAPACITY")
+    end
+    for _,v in ipairs(staged) do
+        local e=v.entry
+        if not e then
+            e={x=v.p.x,z=v.p.z,preREHeightM=v.p.beforeY}
+            self.observations[v.k]=e;self.observationCount=self.observationCount+1
+        end
+        e.owned=false;e.observedHeightM=v.y
+        clearPaid(e)
+        e.paidRevision=(e.paidRevision or 0)+1
+        local f=self.recoveryFences[v.k]
+        if f then f.trusted=false;f.accounted=false;f.pendingProof=false;clearPartial(f) end
+        self.recoveryProofs[v.k]=nil
+    end
+    self.stats.unsettledAbsoluteDenied=(self.stats.unsettledAbsoluteDenied or 0)+1
+    return true,tostring(reason or "UNSETTLED_ABSOLUTE")
+end
+
 function Journal:getRecoverablePoint(ix, iz, minDepthM)
     if self.quarantined or not finite(self.unitM) then return nil end
     local key=tostring(ix)..":"..tostring(iz)

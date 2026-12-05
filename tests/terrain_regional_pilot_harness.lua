@@ -190,3 +190,59 @@ assert(a.j.observationCount==0 and a.j.recoveryFenceCount==3 and o.liveJournal.o
 for _,p in ipairs(a.points) do assert(o.liveJournal:getHeight(p.x,p.z)==p.original) end
 getWorldTranslation=oldTranslation
 print("multi-vertex work recovery with completed neighbors: OK")
+
+-- Authoritative mode shares the real journal from the first DOWN,
+-- keeps unrelated ownership, and retains a settled prefix on save.
+dofile("scripts/terrain/TerrainCareerMainAdmission.lua")
+local A=RealismExtensionsTerrainCareerMainAdmission
+local function careerFixture()
+    local o,ctx,sync,calls,heights=multiFixture()
+    local j=o.liveJournal
+    j.observations["100:100"]={x=100,z=100,preREHeightM=100,observedHeightM=99.99,owned=true}
+    j.observationCount=1
+    local rt={geometryJournal=j,absoluteShadow=o.planner}
+    RealismExtensionsTerrainRuntime=rt;g_server={}
+    local a,why=P.newCareer(o,rt)
+    assert(a,why)
+    assert(a.j==j and a.authoritative)
+    return a,o,ctx,sync,calls,heights,rt
+end
+local function careerTick(a,ctx,sync,t)
+    ctx.nowMs=t
+    local ok,why=a:update(t);assert(ok,why);sync()
+end
+local ca,co,cc,cs,cn,ch,crt=careerFixture()
+for t=0,5000,16 do
+    careerTick(ca,cc,cs,t)
+    if ca.state=="READY_FOR_WORK" then break end
+end
+assert(ca.state=="READY_FOR_WORK" and cn()==6 and ca.j.observationCount==4)
+for _,v in ipairs(ca.selected) do assert(J.validPaidDown(ca.j.observations[v.key])) end
+assert(ca.j.observations["100:100"].owned and not ca:beginMultiRecovery(ca.lastClock))
+ca,co,cc,cs,cn,ch,crt=careerFixture()
+careerTick(ca,cc,cs,0)
+A.transaction={pilot=ca}
+assert(A.beforeSave() and cn()==0 and ca.j.observationCount==1 and not ca.j.quarantined)
+ca,co,cc,cs,cn,ch,crt=careerFixture()
+careerTick(ca,cc,cs,0);careerTick(ca,cc,cs,16)
+assert(cn()==1 and ca.unsettledFootprint)
+A.transaction={pilot=ca}
+assert(A.beforeSave() and not ca.j.quarantined and cn()==1)
+assert(ca.j.observationCount==10 and ca.j.observations["100:100"].owned)
+for _,v in ipairs(ca.points) do
+    local o=ca.j.observations[v.key]
+    if o then assert(not o.owned and not J.validPaidDown(o)) end
+end
+local snapshot=assert(ca.j:exportSnapshot())
+assert(#snapshot.cells==10)
+local reloaded=J.new(999,{unitM=1,sample=function(x,z)return ca.j:getHeight(x,z)end})
+assert(reloaded:importSnapshot(snapshot))
+assert(not reloaded.observations[ca.vertex.key].owned)
+assert(reloaded:getLoweringBudget(ca.vertex.x,ca.vertex.z,0.7,0.1,0.12)==0)
+ca,co,cc,cs,cn,ch,crt=careerFixture()
+careerTick(ca,cc,cs,0);careerTick(ca,cc,cs,16)
+cc.contactClear=function()return false end;cc.nowMs=32
+assert(not ca:update(32) and not ca.j.quarantined and cn()==1)
+assert(ca.j.observations["100:100"].owned and ca.j.observationCount==10)
+RealismExtensionsTerrainRuntime=nil;g_server=nil
+print("authoritative connected DOWN and save interruption: OK")
