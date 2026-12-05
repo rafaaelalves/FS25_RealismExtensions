@@ -513,6 +513,7 @@ function Journal:complete(token,successful,maxChangeIgnoreM)
                 self.observationCount=self.observationCount+1
             end
             clearPaid(entry)
+            entry.paidRevision=(entry.paidRevision or 0)+1
             self.observations[p.key]=entry
             local fence=self.recoveryFences[p.key]
             if fence~=nil then
@@ -764,6 +765,7 @@ function Journal:finishRecovery(token,success,maxChangeIgnoreM)
     local e=self.observations[token.targetKey]
     if e~=nil then
         clearPaid(e)
+        e.paidRevision=(e.paidRevision or 0)+1
         e.observedHeightM=target
         if not safe then
             -- Unsafe brush movement is not recovery evidence and

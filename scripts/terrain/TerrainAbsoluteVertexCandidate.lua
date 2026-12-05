@@ -244,9 +244,13 @@ function Candidate:applyOne(x,z,damageM,contract,epochTicket)
             or measurementReason or footprintReason or "UNTRUSTED_NATIVE_SIDE_EFFECT"
     end
     self.stats.verified=self.stats.verified+1
+    local owner=journal.observations[key]
     return {
         verified=true,plannedStepM=plan.stepM,beforeY=before,
-        afterY=after,footprint=footprint
+        afterY=after,footprint=footprint,
+        -- RAM-only linkage; never serialize Lua identities.
+        paidJournal=journal,paidBudget=budget,paidOwner=owner,
+        paidRevision=owner and owner.paidRevision or nil
     },nil
 end
 

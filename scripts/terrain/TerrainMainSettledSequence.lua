@@ -213,7 +213,7 @@ function S:update(now)
     if not safe then return self:stop(why) end
     self.verified=self.verified+1
     self.receipts[self.index]={beforeY=receipt.beforeY,afterY=receipt.afterY,
-        x=step.x,z=step.z,collisionSettled=false}
+        x=step.x,z=step.z,collisionSettled=false,candidateReceipt=receipt}
     self.baseline=baseline
     self.started=now;self.lastScan=now;self.scans=0;self.streak=0;self.firstAgree=nil
     self.state="WAIT_COLLISION"

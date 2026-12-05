@@ -255,11 +255,18 @@ function Model:sealSettledDown(journal,key,sequences)
                 or y-receipt.afterY>self.quantumM+0.000000001 then
                 return false,"PAID_SEAL_CHAIN_MISMATCH"
             end
+            local candidate=receipt.candidateReceipt
+            if type(candidate)~="table" or candidate.verified~=true
+                or candidate.paidJournal~=journal or candidate.paidBudget~=self
+                or candidate.paidOwner~=e or candidate.paidRevision~=count+1
+                or candidate.beforeY~=receipt.beforeY or candidate.afterY~=receipt.afterY then
+                return false,"PAID_SEAL_CANDIDATE_IDENTITY_MISMATCH"
+            end
             y=receipt.afterY;count=count+1
         end
     end
     local depth=e.preREHeightM-y
-    if y~=e.observedHeightM or item.committedM~=depth or count>34
+    if y~=e.observedHeightM or item.committedM~=depth or count>34 or e.paidRevision~=count
         or not finite(depth) or depth<=0 or depth>math.min(0.10,self.maxDebtM) then
         return false,"PAID_SEAL_LEDGER_MISMATCH"
     end

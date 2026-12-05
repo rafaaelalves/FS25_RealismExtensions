@@ -4,6 +4,8 @@
 
 ## 05-Dec-2026 — settled DOWN paid-depth persistence (CI pending)
 
+Initial CI #1966 failed the new persistence fixture because g_currentMission still referenced the previous test slot. Corrected exact mission identity, and strengthened the seal with RAM-only linkage to the actual candidate journal, budget, owner and monotonic native-change revision; sequence retains the original candidate receipt. No replay of a completed old chain after generic movement. Added negative receipt-identity test.
+
 Add optional exact-pair fingerprint-bound paidQuantumM/paidDepthM/paidSteps to existing geometry rows; no new file or change to old empty/legacy pair hash. Only complete actual collision-settled DOWN sequence chain from immutable original height and matching committed ledger can seal. Regional private pilot seals each prefix, remains private/non-persistable by runtime save guard. Generic movement/recovery removes seal; export/import exact native height and no fence required. Reconstruct explicit recovery-only budget from exact matched pair and exact height/map/q, no old demand/debt or tickets; no runtime installation or live production authority. Bare/legacy snapshots cannot bootstrap. Harness stages real candidate + settled sequence, promotes and reloads pair, verifies exact paid depth, refusal before collision settlement, tamper, foreign edit, mismatched q and replay. Partial UP durable continuation still pending; do not promote private trial ledger or ask for gameplay yet. RC/main unchanged.
 
 ## 04-Dec-2026 — swept contact through the integrated research lifecycle (CI PASS)

@@ -563,7 +563,13 @@ for _,ms in ipairs({1016,1066,1116,1132}) do assert(seq:update(ms)) end
 assert(seq.state=="COMPLETE")
 assert(paidB:sealSettledDown(paidJ,"10:20",{seq}))
 assert(paidJ.observations["10:20"].paidDepthM==measured)
+local originalReceipt=seq.receipts[1].candidateReceipt
+seq.receipts[1].candidateReceipt={}
+assert(not paidB:sealSettledDown(paidJ,"10:20",{seq}))
+seq.receipts[1].candidateReceipt=originalReceipt
+assert(paidB:sealSettledDown(paidJ,"10:20",{seq}))
 -- Stage and promote as GIANTS would; reconstruct only from exact pair.
+g_currentMission={missionInfo=owner}
 begin(nil,nil)
 assert(P.saveSession(dest,empty,paidJ,true))
 promote()
