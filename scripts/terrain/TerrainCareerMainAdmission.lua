@@ -201,9 +201,9 @@ end
 function A.observeWork(op,id)
     local t=A.transaction
     if t and t.pilot.state=="WAIT_WORK" then
-        local ok,v=pcall(t.pilot.observeMultiWork,t.pilot,op,id)
-        if not ok then A.beforeSave();return nil end
-        return v
+        local ok,v,why=pcall(t.pilot.observeMultiWork,t.pilot,op,id)
+        if not ok then A.beforeSave();return nil,tostring(v) end
+        return v,why
     end
 end
 function A.closeWork(vehicle,kind,summary)

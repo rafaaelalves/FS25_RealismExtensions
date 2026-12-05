@@ -388,7 +388,8 @@ A.reset()
                 toolProfile={id="TEST",surfaceRegrade01=1}}
             for i=0,2 do
                 now=start+i*300;g_currentMission.time=now;op.nowMs=now;travel=travel+0.5
-                assert(A.observeWork(op,id))
+                local ok,why=A.observeWork(op,id)
+                assert(ok,mode..":"..tostring(why)..":"..p.state..":"..tostring(now)..":"..tostring(p.workBoundary))
             end
             assert(A.closeWork(vehicle,"CULTIVATOR",{passId=id,reason="INACTIVE",
                 startedMs=start,lastActiveMs=now,distanceM=1.2})==1)
