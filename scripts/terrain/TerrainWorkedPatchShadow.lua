@@ -142,6 +142,7 @@ end
 function W.completedReference(j,k,b)
     local c=closed[k]
     if not multiContinuation or not c or not c.settled or j~=W.creditJournal
+        or denied(j,b)
         or j.quarantined or j.pendingByVertex[k] or j.recoveryProofs[k]
         or (b and b~=c.budget) or c.budget.quarantined then return false end
     local f=j.recoveryFences[k]

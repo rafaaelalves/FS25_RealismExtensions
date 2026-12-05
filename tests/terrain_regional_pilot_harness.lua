@@ -355,5 +355,86 @@ RealismExtensionsLoadedContactRegistry={overlapsCircle=function()return false en
 g_currentMission.time=16;A.update(rt,true)
 assert(not A.active() and calls()==0 and rt.geometryJournal.observationCount==0)
 A.reset()
+-- The UP path shares DOWN's interruption policy. In particular a save
+-- while a measured terminal UP is still settling cannot certify it just
+-- because the immediate geometry already equals the original.
+;(function()
+    for _,mode in ipairs({"BEFORE_UP","FIRST_UP","SETTLED_PARTIAL","TERMINAL_UP"}) do
+        local rt,o,sync,calls=runtimeFixture()
+        local j=rt.geometryJournal
+        local y=j:getHeight(100,100)
+        j.observations["100:100"]={x=100,z=100,preREHeightM=y+0.01,observedHeightM=y,owned=true}
+        j.observationCount=1
+        assert(A.startAuthoritative(rt,true,o.region,q,"COPY"))
+        for tm=0,5000,16 do
+            g_currentMission.time=tm;A.update(rt,true);sync()
+            if A.transaction and A.transaction.pilot.state=="WAIT_WORK" then break end
+        end
+        local p=assert(A.transaction).pilot
+        assert(p.state=="WAIT_WORK" and calls()==6)
+        local v=p.selected[1]
+        local vehicle={rootNode=1}
+        local old=getWorldTranslation
+        local travel=0
+        getWorldTranslation=function()return travel,0,0 end
+        local now=g_currentMission.time
+        local id=0
+        local tracker=RealismExtensionsTerrainPassTracker
+        local function pass()
+            id=id+1;tracker.started=tracker.started+1
+            local start=now+300
+            local op={vehicle=vehicle,physicallyWorking=true,processedArea=1,speedKph=5,
+                operationKind="CULTIVATOR",geometry={xs=v.x-0.5,zs=v.z-0.5,ux=1,uz=0,vz=1},
+                toolProfile={id="TEST",surfaceRegrade01=1}}
+            for i=0,2 do
+                now=start+i*300;g_currentMission.time=now;op.nowMs=now;travel=travel+0.5
+                assert(A.observeWork(op,id))
+            end
+            assert(A.closeWork(vehicle,"CULTIVATOR",{passId=id,reason="INACTIVE",
+                startedMs=start,lastActiveMs=now,distanceM=1.2})==1)
+        end
+        local function untilState(pred)
+            local deadline=now+3000
+            while A.active() and not pred() and now<deadline do
+                now=now+16;g_currentMission.time=now;A.update(rt,true);sync()
+            end
+            assert(A.active() and pred(),p.reason or p.state)
+        end
+        pass()
+        if mode=="BEFORE_UP" then
+            untilState(function()return p.state=="RECOVERING" end)
+            assert(calls()==6 and not p.unsettledFootprint)
+        elseif mode=="FIRST_UP" then
+            untilState(function()return calls()==7 end)
+            assert(p.unsettledFootprint and p.recoverySettled==0)
+        else
+            untilState(function()return p.recoverySettled==1 end)
+            assert(J.validPaidPartial(j.recoveryFences[v.key]) and not p.unsettledFootprint)
+            if mode=="TERMINAL_UP" then
+                pass()
+                untilState(function()return calls()==8 end)
+                assert(p.unsettledFootprint and p.recoverySettled==1 and j.observations[v.key]==nil)
+            end
+        end
+        local n=calls()
+        assert(A.beforeSave() and not A.active() and not j.quarantined and calls()==n)
+        assert(j.observations["100:100"].owned)
+        local snap=assert(j:exportSnapshot())
+        local loaded=J.new(999,{unitM=1,sample=function(x,z)return j:getHeight(x,z)end})
+        assert(loaded:importSnapshot(snap))
+        assert(loaded.observations["100:100"].owned)
+        if mode=="FIRST_UP" or mode=="TERMINAL_UP" then
+            assert(loaded.observations[v.key] and not loaded.observations[v.key].owned)
+            assert(not J.validPaidFence(loaded.recoveryFences[v.key]))
+            assert(not J.validPaidDown(loaded.observations[v.key]))
+        elseif mode=="BEFORE_UP" then
+            assert(J.validPaidDown(loaded.observations[v.key]))
+        else
+            assert(J.validPaidPartial(loaded.recoveryFences[v.key]))
+        end
+        getWorldTranslation=old
+    end
+end)()
+A.reset()
 RealismExtensionsTerrainRuntime=nil;g_server=nil
-print("authoritative connected DOWN, actual runtime adapter, and save interruption: OK")
+print("authoritative connected DOWN/UP, actual runtime adapter, and save interruption: OK")
