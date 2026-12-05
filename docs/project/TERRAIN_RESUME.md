@@ -2,7 +2,11 @@
 
 This is a navigation and decision checkpoint, not a replacement for the chronological evidence in [CURRENT_HANDOFF.md](CURRENT_HANDOFF.md). Read both before changing terrain code. Recheck live GitHub head, CI and PR status; historical build IDs below are not promises that they remain latest.
 
-## 05-Dec-2026 — durable partial UP continuation (CI pending)
+## 05-Dec-2026 — exact terminal UP after partial save/reload (CI pending)
+
+Previous partial persistence head 1c838b5784f8db1e1948c5a23f074f55c4f3ea83 CI #1971 SUCCESS. Private restored observer now exposes a narrowly bound persisted-partial capability to the existing planner/executor. Exact terminal closure from a certified partial fence + fresh full work credit may use a current, strictly guarded recovery envelope, not fabricate historical neighbor heights. No preDamage snapshot needed for this specific path; old private experiments still require theirs. Harness continues the staged DOWN/UP/reload lifecycle through actual private executor and collision-settled terminal UP to exact original, saves/reloads accounted completed fence; no old credit or lowering replay. No runtime/production authority. Current-only shape limits not loosened. No new user test requested.
+
+## 05-Dec-2026 — durable partial UP continuation (CI PASS)
 
 Optional exact-pair fence fields paidQuantumM/paidRemainingM/paidLastRaiseM, only after collision-settled UP from prior sealed DOWN or partial, candidate identity + accounted fence + matching budget anchor. Exact height/owner validation on save/load; generic native edits drop seal. Reload recovery-only budget, fresh private observer with no old effort or masks, new pass start boundary, measured terminal eligibility only after fresh full credit. Regional private experiment seals its first settled UP, never publishes private ledger to career. Harness two DOWN -> UP -> staged promotion -> reload -> fresh work -> terminal eligibility, tampering/foreign height rejection. Final physical UP after restart still needs a safe reconstructed recovery envelope and runtime admission; no production write. RC/main unchanged.
 

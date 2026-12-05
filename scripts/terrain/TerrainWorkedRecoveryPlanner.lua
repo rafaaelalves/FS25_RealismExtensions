@@ -91,9 +91,12 @@ function P.plan(j,ix,iz,radius,q,gradient,maxSteps,observer,preDamage,allowMeasu
                     if p.capSteps*q>cap then p.capSteps=p.capSteps-1 end
                     p.terminalMeasuredCandidate=credit.terminalMeasuredCandidate
                     if p.terminalMeasuredCandidate then terminal=terminal+1 end
-                    -- Only an explicit private experiment with its full
-                    -- pre-damage envelope may plan this separate step.
-                    if allowMeasuredTerminal==true and preDamage and partial
+                    -- After reload, a certified partial seal may fund
+                    -- exact terminal closure using ONLY the current
+                    -- envelope. Do not fabricate an old neighbor snapshot.
+                    local restored=not preDamage and W.persistedPartialReference
+                        and W.persistedPartialReference(j,k)
+                    if allowMeasuredTerminal==true and (preDamage or restored) and partial
                         and p.capSteps==0 and p.terminalMeasuredCandidate
                         and W.measuredTerminal then
                         local t=W.measuredTerminal(j,k,q)

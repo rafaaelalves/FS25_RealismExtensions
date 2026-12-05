@@ -74,7 +74,9 @@ function E:run()
             return stop("REFUSED","WORK_EXECUTOR_PRIVATE_CONTINUATION_REQUIRED")
         end
         if self.allowMeasuredTerminal and (not self.continuationClock
-            or type(self.preDamage)~="table" or type(W.measuredTerminal)~="function") then
+            or type(W.measuredTerminal)~="function"
+            or (type(self.preDamage)~="table" and (type(W.persistedPartialReference)~="function"
+                or not W.persistedPartialReference(j,key(self.ix,self.iz),b)))) then
             return stop("REFUSED","WORK_EXECUTOR_TERMINAL_PRIVATE_BASELINE_REQUIRED")
         end
         local plan,why=P.plan(j,self.ix,self.iz,self.radius,q,self.gradient,self.limit,W,self.preDamage,self.allowMeasuredTerminal)
@@ -214,6 +216,9 @@ function E:run()
             local expectedY=v.y+q
             local required=q
             if s.measuredTerminal then
+                if not self.preDamage and not W.persistedPartialReference(j,s.key,b) then
+                    return stop(out.calls>0 and "FAILED" or "REFUSED","WORK_EXECUTOR_PERSISTED_TERMINAL_CHANGED")
+                end
                 local terminal=W.measuredTerminal(j,s.key,q,b)
                 if not terminal or terminal.beforeY~=v.y or terminal.originalY~=s.originalY
                     or terminal.raiseM~=s.requiredCreditM then

@@ -663,6 +663,47 @@ heights["10:20"]=get(10,20)+0.00000006
 local changedJ=geoApi.new(42,{unitM=1,sample=get})
 assert(P.loadGeometryJournal(owner,changedJ,true))
 assert(not assert(B.new({quantumM=q})):seedSettledPartial(changedJ,"10:20"))
+-- Resume the exact original-height closure after restart, with current
+-- neighbors, no invented historical envelope, fresh work only.
+heights["10:20"]=py-measured
+dofile("scripts/terrain/TerrainWorkedRecoveryPlanner.lua")
+dofile("scripts/terrain/TerrainWorkedRecoveryExecutor.lua")
+local Planner=RealismExtensionsTerrainWorkedRecoveryPlanner
+local Executor=RealismExtensionsTerrainWorkedRecoveryExecutor
+assert(observer.persistedPartialReference(partialJ,"10:20",partialB))
+local plan=assert(Planner.plan(partialJ,10,20,1,q,0.02,1,observer,nil,true))
+assert(not plan.hasPreDamageSnapshot and #plan.steps==1 and plan.steps[1].measuredTerminal)
+-- An external hill at a neighbor may not be silently restored. Current
+-- envelope is captured and guarded by executor + collision sequence.
+local calls=0
+local terminalSeq=assert(S.new({unitM=1,quantumM=q,explicitResearchPermission=true,
+    disposableSaveConfirmed=true,privateLedgerConfirmed=true,
+    steps={{x=10,z=20,beforeY=get(10,20),afterY=py,direction="UP"}},
+    verifyExclusive=function()return true end,readHeight=get,scanRay=seq.scanRay,
+    applyVerifiedStep=function()
+        local exec=assert(Executor.new({journal=partialJ,budget=partialB,quantumM=q,
+            ix=10,iz=20,radius=1,gradient=0.02,maxCalls=1,observer=observer,
+            allowMeasuredTerminal=true,continuationClock=function()return 5100 end,
+            explicitResearchPermission=true,disposableSaveConfirmed=true,privateLedgerConfirmed=true,
+            verifyExclusive=function()return true end,
+            writeHeight=function(x,z,target) calls=calls+1;heights["10:20"]=py;return true end}))
+        local out=assert(exec:run())
+        assert(out.state=="VERIFIED_PREFIX" and out.calls==1 and out.receipts[1].completed)
+        return out.receipts[1].candidateReceipt
+    end}))
+for _,ms in ipairs({5100,5116,5166,5216,5232}) do assert(terminalSeq:update(ms)) end
+assert(terminalSeq.state=="COMPLETE" and calls==1 and get(10,20)==py)
+assert(partialJ.observations["10:20"]==nil and partialJ.recoveryFences["10:20"].completed)
+assert(not observer.previewCredit(partialJ,"10:20",q))
+assert(not partialB:requestTarget("10:20",2*q,0.1))
+begin(files[sh],files[sg])
+assert(P.saveSession(dest,empty,partialJ,true))
+promote()
+local finalJ=geoApi.new(42,{unitM=1,sample=get})
+assert(P.loadGeometryJournal(owner,finalJ,true))
+assert(finalJ.observations["10:20"]==nil and finalJ.recoveryFences["10:20"].completed
+    and finalJ.recoveryFences["10:20"].accounted)
+assert(not assert(B.new({quantumM=q})):seedSettledPartial(finalJ,"10:20"))
 g_currentMission={missionInfo=info}
 -- Clients never write authoritative history or geometry journal.
 g_server=nil

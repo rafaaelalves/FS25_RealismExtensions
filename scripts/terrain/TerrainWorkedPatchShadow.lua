@@ -105,12 +105,23 @@ function W.restorePersistedPartial(j,k,b,nowMs)
     end
     bindJournal(j)
     continuations[k]={fence=f,owner=o,budget=b,item=item,anchor=a,x=f.x,z=f.z,
-        originalY=f.originalY,afterY=f.observedHeightM,depthM=f.paidRemainingM,lastRaiseM=f.paidLastRaiseM}
+        originalY=f.originalY,afterY=f.observedHeightM,depthM=f.paidRemainingM,lastRaiseM=f.paidLastRaiseM,
+        restoredPair=true}
     boundaryMs=nowMs
     if not W.partialReference(j,k,b) or j:getHeight(f.x,f.z)~=f.observedHeightM then
         W.reset();return false,"PARTIAL_RESTORE_REFERENCE"
     end
     return true,"PARTIAL_RESTORED_NO_CREDIT"
+end
+-- Explicit persisted continuation capability, never inferred from an
+-- arbitrary fence or from a caller-provided historical terrain envelope.
+function W.persistedPartialReference(j,k,b)
+    local c=continuations[k]
+    local J=RealismExtensionsTerrainGeometryJournal
+    return J~=nil and c~=nil and c.restoredPair==true and j.paidPairVerified==true
+        and J.validPaidPartial(c.fence) and c.fence.paidQuantumM==c.budget.quantumM
+        and c.fence.paidRemainingM==c.depthM and c.fence.paidLastRaiseM==c.lastRaiseM
+        and j:getHeight(c.x,c.z)==c.afterY and W.partialReference(j,k,b)
 end
 local function currentReference(j,k,row)
     if not j or j.quarantined or j.pendingByVertex[k]~=nil
