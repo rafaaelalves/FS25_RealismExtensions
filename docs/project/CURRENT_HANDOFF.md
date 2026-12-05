@@ -2,7 +2,9 @@
 
 **Resume entry point:** [TERRAIN_RESUME.md](TERRAIN_RESUME.md). The sections below are dated evidence/history, not independently current task instructions.
 
-## 05-Dec-2026 — exact terminal UP after partial save/reload (CI pending)
+## 05-Dec-2026 — exact terminal UP after partial save/reload (CI PASS)
+
+Functional head 136fd21218867213bc369e14cde1d7e48438de7e, [CI #1973](https://github.com/rafaaelalves/FS25_RealismExtensions/actions/runs/47567884504) completed SUCCESS including full persistence lifecycle harness and ZIP. PR CI #1974 also PASS. [Artifact](https://github.com/rafaaelalves/FS25_RealismExtensions/actions/runs/47567884504/artifacts/15952812268). Complete isolated simulated lifecycle: two settled DOWN, first UP, staged save/promotion/reload, fresh effort, measured terminal UP, exact original elevation, staged save/reload completed accounted fence. Runtime still SHADOW; no production ledger installed. Next focus production-safe bounded admission/settlement and spatial depth envelope for multi-vertex wheel demand, durable state in the same authoritative journal, localized conflict handling, and performance. Do not transfer experimental private ownership into the career; no gameplay test requested yet.
 
 Previous partial persistence head 1c838b5784f8db1e1948c5a23f074f55c4f3ea83 CI #1971 SUCCESS. Private restored observer now exposes a narrowly bound persisted-partial capability to the existing planner/executor. Exact terminal closure from a certified partial fence + fresh full work credit may use a current, strictly guarded recovery envelope, not fabricate historical neighbor heights. No preDamage snapshot needed for this specific path; old private experiments still require theirs. Harness continues the staged DOWN/UP/reload lifecycle through actual private executor and collision-settled terminal UP to exact original, saves/reloads accounted completed fence; no old credit or lowering replay. No runtime/production authority. Current-only shape limits not loosened. No new user test requested.
 
