@@ -5,7 +5,7 @@
 RealismExtensionsTerrainRegionalPilot =
     RealismExtensionsTerrainRegionalPilot or {}
 local P=RealismExtensionsTerrainRegionalPilot
-P.VERSION=2
+P.VERSION=3
 local function finite(n)return type(n)=="number" and n==n and math.abs(n)~=math.huge end
 local function key(x,z)return tostring(x)..":"..tostring(z) end
 local function yes(fn,...)
@@ -50,8 +50,12 @@ function P.new(o)
     end
     -- The planner and executor must use the same exact canonical q.
     q=f.hypothesisQuantumM
+    local multi=o.multiVertex==true
+    -- The existing single-rut agricultural handoff must not receive a
+    -- multi-vertex ledger until its own admission contract is extended.
+    if multi and o.requireTwoSteps then return nil,"PILOT_MULTI_HANDOFF_NOT_AVAILABLE" end
     local self=setmetatable({state="READY",calls=0,settled=0,points={},grid={},
-        q=q,unit=u,live=live,planner=planner,region=region,settledDownSequences={},
+        q=q,unit=u,live=live,planner=planner,region=region,selected={},multi=multi,
         terrain=live.terrain,mapId=cal.mapId,started=ctx.nowMs,
         maxDurationMs=60000,authorizesProductionWrite=false,discardCopy=true},
         {__index=P})
@@ -71,46 +75,94 @@ function P.new(o)
     local v=self.grid[best.key]
     if not v then return nil,"PILOT_VERTEX_OUTSIDE_HALO" end
     self.vertex=v
-    -- The agricultural executor uses a 7x7 halo CENTERED ON THE
-    -- selected vertex, not on the original 3x3 region. Capture the
-    -- union before any setter; never infer missing original heights
-    -- after DOWN. A selected corner adds at most 15 vertices (64 total).
-    for ix=best.ix-3,best.ix+3 do for iz=best.iz-3,best.iz+3 do
-        local k=key(ix,iz)
-        if not self.grid[k] then
-            if live.observations[k]~=nil or live.recoveryFences[k]~=nil
-                or live.pendingByVertex[k]~=nil or live.recoveryProofs[k]~=nil then
-                return nil,"PILOT_SELECTED_HALO_NOT_FRESH:"..k
+    -- Grow only an edge-connected set of genuinely funded targets.
+    -- No interpolation into gaps, no arbitrary extra wheel width.
+    -- Limit this explicit experiment to 4 vertices / 8 native steps.
+    local targets={best}
+    local included={[best.key]=true}
+    if multi then
+        while #targets<4 do
+            local nextTarget
+            for _,p in ipairs(f.snapshot.patch.points) do
+                if p.steps>0 and not included[p.key] then
+                    local touches=false
+                    for _,a in ipairs(targets) do
+                        if math.abs(a.ix-p.ix)+math.abs(a.iz-p.iz)==1 then touches=true;break end
+                    end
+                    if touches and (not nextTarget or p.steps>nextTarget.steps
+                        or (p.steps==nextTarget.steps and p.key<nextTarget.key)) then nextTarget=p end
+                end
             end
-            local x,z=ix*u,iz*u
-            local y=live:getHeight(x,z)
-            if not finite(y) then return nil,"PILOT_SELECTED_HALO_HEIGHT_UNAVAILABLE:"..k end
-            local point={key=k,x=x,z=z,original=y,y=y}
-            self.points[#self.points+1]=point;self.grid[k]=point
+            if not nextTarget then break end
+            targets[#targets+1]=nextTarget;included[nextTarget.key]=true
         end
-    end end
-    if #self.points>64 then return nil,"PILOT_UNION_HALO_LIMIT" end
-    self.limit=math.min(2,best.steps)
-    if o.requireTwoSteps==true and self.limit~=2 then return nil,"PILOT_TWO_FUNDED_STEPS_REQUIRED" end
-    -- Keep the original 2% added gradient and 12cm concavity gate,
-    -- including measured (rather than nominal) depth after each write.
-    local function shape(y)
-        local dep=v.original-y
-        if not finite(dep) or dep<0 or dep>0.10 then return false end
-        local ix,iz=best.ix,best.iz
-        local function at(dx,dz)return self.grid[key(ix+dx,iz+dz)] end
-        for dx=-1,1 do for dz=-1,1 do
-            if dx~=0 or dz~=0 then
-                local n=at(dx,dz)
-                if not n or math.abs(dep-(n.original-n.y))>0.02*u*math.sqrt(dx*dx+dz*dz)
-                    then return false end
+        if #targets<2 then return nil,"PILOT_CONNECTED_SUPPORT_REQUIRED" end
+    end
+    self.limit=0
+    for _,target in ipairs(targets) do
+        local point=self.grid[target.key]
+        if not point then return nil,"PILOT_VERTEX_OUTSIDE_HALO" end
+        point.ix,point.iz=target.ix,target.iz
+        point.cap=math.min(2,target.steps);point.calls=0;point.settled=0;point.sequences={}
+        self.limit=self.limit+point.cap
+        self.selected[#self.selected+1]=point
+        -- Capture entire union of agricultural 7x7 halos BEFORE writing.
+        for ix=target.ix-3,target.ix+3 do for iz=target.iz-3,target.iz+3 do
+            local k=key(ix,iz)
+            if not self.grid[k] then
+                if live.observations[k] or live.recoveryFences[k]
+                    or live.pendingByVertex[k] or live.recoveryProofs[k] then
+                    return nil,"PILOT_SELECTED_HALO_NOT_FRESH:"..k
+                end
+                local x,z=ix*u,iz*u
+                local y=live:getHeight(x,z)
+                if not finite(y) then return nil,"PILOT_SELECTED_HALO_HEIGHT_UNAVAILABLE:"..k end
+                local p={key=k,x=x,z=z,original=y,y=y}
+                self.points[#self.points+1]=p;self.grid[k]=p
             end
         end end
-        return math.max((at(-1,0).y+at(1,0).y)*0.5-y,
-            (at(0,-1).y+at(0,1).y)*0.5-y)<=0.12
     end
-    if not shape(v.original-self.limit*q) then return nil,"PILOT_SHAPE_UNSUPPORTED" end
-    self.j=J.new(self.terrain,{unitM=u,maxObservations=49,maxRecoveryFences=1,
+    if #self.points>(multi and 81 or 64) or self.limit>8 then return nil,"PILOT_UNION_HALO_LIMIT" end
+    if o.requireTwoSteps==true and self.limit~=2 then return nil,"PILOT_TWO_FUNDED_STEPS_REQUIRED" end
+    local function at(p,dx,dz)
+        return self.grid[key(math.floor(p.x/u+0.5)+dx,math.floor(p.z/u+0.5)+dz)]
+    end
+    local function shape(p,y)
+        local dep=p.original-y
+        if not finite(dep) or dep<0 or dep>0.10 then return false end
+        for dx=-1,1 do for dz=-1,1 do
+            if dx~=0 or dz~=0 then
+                local n=at(p,dx,dz)
+                if not n or math.abs(dep-(n.original-n.y))>0.02*u*math.sqrt(dx*dx+dz*dz) then return false end
+            end
+        end end
+        local function relief(center,field)
+            local a,b,c,d=at(center,-1,0),at(center,1,0),at(center,0,-1),at(center,0,1)
+            if not a or not b or not c or not d then return nil,nil end
+            local cy=center[field]
+            local ax=(a[field]+b[field])*0.5
+            local az=(c[field]+d[field])*0.5
+            return math.max(0,ax-cy,az-cy),math.max(0,cy-ax,cy-az)
+        end
+        local old=p.y;p.y=y
+        local concavity=relief(p,"y")
+        local ok=concavity~=nil and concavity<=0.12
+        if multi and ok then
+            -- Lowering the middle can create a relative ridge next door.
+            -- Check the affected axial relief at ALL five vertices,
+            -- preserving the natural baseline rather than flattening it.
+            for _,n in ipairs({p,at(p,-1,0),at(p,1,0),at(p,0,-1),at(p,0,1)}) do
+                local hole,peak=relief(n,"y")
+                local oldHole,oldPeak=relief(n,"original")
+                if not hole or not oldHole or hole>math.max(0.12,oldHole)
+                    or peak>math.max(0.02*u,oldPeak) then ok=false;break end
+            end
+        end
+        p.y=old
+        return ok
+    end
+    if not multi and not shape(v,v.original-self.limit*q) then return nil,"PILOT_SHAPE_UNSUPPORTED" end
+    self.j=J.new(self.terrain,{unitM=u,maxObservations=81,maxRecoveryFences=multi and 4 or 1,
         sample=function(x,z)return live:getHeight(x,z) end})
     self.b=assert(B.new({quantumM=q,toleranceM=0.00005}))
     local function context()
@@ -121,11 +173,13 @@ function P.new(o)
             or c.trialIdle~=true or c.workIdle~=true
             or not yes(c.observersIntact) or not yes(c.contactClear,
                 region.regionIx*u,region.regionIz*u,4.5*u,c.nowMs)
-            or not yes(c.contactClear,v.x,v.z,4.5*u,c.nowMs)
             or not yes(o.verifyExclusive)
             or live.quarantined~=false or live.pendingCount~=0
             or live.reservedObservationSlots~=0 or live.unitM~=u
             or live.terrain~=self.terrain or self.j.quarantined or self.b.quarantined then return false end
+        for _,p in ipairs(self.selected) do
+            if not yes(c.contactClear,p.x,p.z,4.5*u,c.nowMs) then return false end
+        end
         for _,p in ipairs(self.points) do
             if live.observations[p.key]~=nil or live.recoveryFences[p.key]~=nil
                 or live.pendingByVertex[p.key]~=nil or live.recoveryProofs[p.key]~=nil
@@ -135,76 +189,99 @@ function P.new(o)
     end
     local function idle()
         if not context() or self.j.pendingCount~=0 or self.j.reservedObservationSlots~=0
-            or self.j.observationCount~=(self.calls==0 and 0 or 1)
             or next(self.j.recoveryFences)~=nil or next(self.j.recoveryProofs)~=nil
             or next(self.j.pendingByVertex)~=nil then return false end
-        for k in pairs(self.j.observations) do if k~=v.key then return false end end
-        for k in pairs(self.b.entries) do if k~=v.key then return false end end
-        local owner,item=self.j.observations[v.key],self.b.entries[v.key]
-        if self.calls==0 then return owner==nil and item==nil end
-        local paid=self.paid
-        return owner==self.owner and item==self.item and owner and item and paid
-            and owner.owned==true and owner.x==v.x and owner.z==v.z
-            and owner.preREHeightM==v.original and owner.observedHeightM==v.y
-            and item.mode=="TARGET" and not item.pending and not item.recoveryEpochPending
-            and not item.epochTicket and item.committedM==v.original-v.y
-            and item.demandTargetM==paid.target and item.debtM==paid.debt
-            and item.authorizedTargetM==paid.authorized
+        local count,total=0,0
+        for _,p in ipairs(self.points) do
+            local owner,item=self.j.observations[p.key],self.b.entries[p.key]
+            total=total+(p.calls or 0)
+            if (p.calls or 0)==0 then
+                if owner or item then return false end
+            else
+                count=count+1
+                local paid=p.paid
+                if not owner or not item or not paid or owner~=p.owner or item~=p.item
+                    or owner.owned~=true or owner.x~=p.x or owner.z~=p.z
+                    or owner.preREHeightM~=p.original or owner.observedHeightM~=p.y
+                    or item.mode~="TARGET" or item.pending or item.recoveryEpochPending
+                    or item.epochTicket or item.committedM~=p.original-p.y
+                    or item.demandTargetM~=paid.target or item.debtM~=paid.debt
+                    or item.authorizedTargetM~=paid.authorized then return false end
+            end
+        end
+        if count~=self.j.observationCount or total~=self.calls then return false end
+        for k in pairs(self.j.observations) do if not included[k] then return false end end
+        for k in pairs(self.b.entries) do if not included[k] then return false end end
+        return true
     end
-    local function funded(i)
-        -- Recompute current broad projection before each native attempt.
-        -- Tillage or other model removal may have invalidated demand.
+    local function funded(p,i)
         local patch=planner:planMainPatch(region.regionIx,region.regionIz,1,q,0.02)
         if not patch then return false end
-        for _,p in ipairs(patch.points) do
-            if p.key==v.key then return p.steps>=i and p.targetDepthM>=i*q end
+        for _,a in ipairs(patch.points) do
+            if a.key==p.key then return a.steps>=i and a.targetDepthM>=i*q end
         end
         return false
     end
+    -- Fair, layer-by-layer admission. All selected neighbors receive
+    -- their first funded increment before any receives a second.
+    -- Re-check shape against measured heights for every prefix.
+    local function selectNext()
+        local best
+        for _,p in ipairs(self.selected) do
+            if p.calls<p.cap and (not best or p.calls<best.calls) then best=p end
+        end
+        return best
+    end
     function self:arm()
-        local i=self.calls+1
-        if i>self.limit or not idle() or not funded(i) then return false,"PILOT_DEMAND_OR_REFERENCE_CHANGED" end
-        local before=v.y
-        local after=before-(self.measured or q)
-        if not shape(after) then return false,"PILOT_STEP_SHAPE" end
+        local p=selectNext()
+        if not p or self.calls>=self.limit or not idle() or not funded(p,p.calls+1) then
+            return false,"PILOT_DEMAND_OR_REFERENCE_CHANGED"
+        end
+        local i,total=p.calls+1,self.calls+1
+        local before=p.y
+        local after=before-(p.measured or q)
+        if not shape(p,after) then return false,"PILOT_STEP_SHAPE" end
         local seq,why=S.new({unitM=u,quantumM=q,
-            steps={{x=v.x,z=v.z,beforeY=before,afterY=after,direction="DOWN"}},
+            steps={{x=p.x,z=p.z,beforeY=before,afterY=after,direction="DOWN"}},
             measuredSingleDown=i==1,explicitResearchPermission=true,
             disposableSaveConfirmed=true,privateLedgerConfirmed=true,
             verifyExclusive=idle,readHeight=function(x,z)return live:getHeight(x,z) end,
             scanRay=o.scanRay,applyVerifiedStep=function(step)
-                if not idle() or not funded(i) or step.beforeY~=before then
+                if not idle() or not funded(p,i) or step.beforeY~=before then
                     return nil,"PILOT_DEMAND_OR_REFERENCE_CHANGED" end
                 local candidate,err=D.new({journal=self.j,budget=self.b,explicitWrite=true,
                     verifyExclusive=context,writeHeight=function(x,z,target)
-                        if self.calls~=i-1 or x~=v.x or z~=v.z
-                            or target~=before-0.75*q or not context() or not funded(i) then return false end
+                        if self.calls~=total-1 or p.calls~=i-1 or x~=p.x or z~=p.z
+                            or target~=before-0.75*q or not context() or not funded(p,i) then return false end
                         self.calls=self.calls+1
                         return o.writeHeight(x,z,target)
                     end})
                 if not candidate then return nil,err end
-                local receipt,reason=candidate:applyOne(v.x,v.z,i*q,"CUMULATIVE")
-                if not receipt or not receipt.verified or self.calls~=i
+                local receipt,reason=candidate:applyOne(p.x,p.z,i*q,"CUMULATIVE")
+                if not receipt or not receipt.verified or self.calls~=total
                     or receipt.beforeY~=before or not finite(receipt.afterY) then
                     return nil,reason or "PILOT_RECEIPT_UNVERIFIED" end
                 local measured=before-receipt.afterY
                 if measured<0.003 or measured>q+0.000000001 or math.abs(measured-q)>0.000001
-                    or (i>1 and (measured~=self.measured or receipt.afterY~=after))
-                    or not shape(receipt.afterY) then return nil,"PILOT_MEASURED_STEP_UNSUPPORTED" end
-                self.measured=self.measured or measured
-                v.y=receipt.afterY;self.owner=self.j.observations[v.key];self.item=self.b.entries[v.key]
-                if not self.item then return nil,"PILOT_PAID_MISSING" end
-                self.paid={target=self.item.demandTargetM,debt=self.item.debtM,
-                    authorized=self.item.authorizedTargetM}
+                    or (i>1 and (measured~=p.measured or receipt.afterY~=after))
+                    or not shape(p,receipt.afterY) then return nil,"PILOT_MEASURED_STEP_UNSUPPORTED" end
+                p.calls=i;p.measured=p.measured or measured
+                p.y=receipt.afterY;p.owner=self.j.observations[p.key];p.item=self.b.entries[p.key]
+                if not p.item then return nil,"PILOT_PAID_MISSING" end
+                p.paid={target=p.item.demandTargetM,debt=p.item.debtM,
+                    authorized=p.item.authorizedTargetM}
+                if p==v then
+                    self.measured=p.measured;self.owner=p.owner;self.item=p.item;self.paid=p.paid
+                end
                 if not idle() then return nil,"PILOT_POST_REFERENCE_CHANGED" end
                 return receipt
             end})
         if not seq then return false,why end
-        self.sequence=seq
+        self.sequence=seq;self.activeVertex=p
         return true
     end
     self.idle=idle
-    self.shape=shape
+    self.shape=function(y)return shape(v,y) end
     if not idle() then return nil,"PILOT_FRESH_REFERENCE_CHANGED" end
     return self
 end
@@ -233,11 +310,13 @@ function P:update(now)
         local ok,why=self.sequence:update(now)
         if not ok then return false,why end
         if self.sequence.state=="COMPLETE" then
-            self.settledDownSequences[#self.settledDownSequences+1]=self.sequence
-            local sealed,err=self.b:sealSettledDown(self.j,self.vertex.key,self.settledDownSequences)
+            local p=self.activeVertex
+            p.sequences[#p.sequences+1]=self.sequence
+            local sealed,err=self.b:sealSettledDown(self.j,p.key,p.sequences)
             if not sealed then return false,err end
+            p.settled=p.settled+1
             self.settled=self.settled+1
-            self.sequence=nil
+            self.sequence=nil;self.activeVertex=nil
             if self.calls==self.limit then self.state="READY_FOR_WORK"
             else self.state="READY" end
         end
@@ -248,7 +327,13 @@ function P:update(now)
     return true,why
 end
 function P:status()
+    local vertices={}
+    for _,p in ipairs(self.selected) do
+        vertices[#vertices+1]={key=p.key,calls=p.calls,settled=p.settled,
+            plannedCalls=p.cap,depthM=p.original-p.y}
+    end
     return {state=self.state,reason=self.reason,key=self.vertex.key,
+        selectedVertices=#vertices,vertices=vertices,
         nativeCalls=self.calls,settled=self.settled,plannedCalls=self.limit,
         measuredDepthM=self.vertex.original-self.vertex.y,
         authorizesProductionWrite=false,discardCopy=true}

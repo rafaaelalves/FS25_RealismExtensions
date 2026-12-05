@@ -80,3 +80,50 @@ assert(a:update(0));ctx.nowMs=16;assert(a:update(16))
 ctx.contactClear=function()return false end
 ctx.nowMs=32;assert(not a:update(32) and calls()==1)
 print("terrain_regional_pilot_harness: OK")
+
+-- Realistic swept wheel contact across three adjacent MAIN supports.
+-- Select a connected shape, never drill the first point twice while
+-- another funded adjacent vertex has no first step.
+local function multiFixture()
+    local o,ctx,sync,calls,heights=fixture()
+    local planner=assert(RealismExtensionsTerrainAbsoluteHeightPlanner.new({unitM=1}))
+    local wide={available=true,supportWidthM=0.85,footprintLengthM=0.30,
+        dirX=1,dirZ=0,pathContinuity=true,sweptContacts=true}
+    for i=-2,12 do
+        assert(planner:observe("real:"..i,i*0.2,0,0.03,0,nil,wide))
+    end
+    o.planner=planner;o.region=planner:regionalReport(o.liveJournal,{})
+    o.multiVertex=true
+    return o,ctx,sync,calls,heights
+end
+o,ctx,sync,calls,heights=multiFixture()
+a=assert(P.new(o))
+assert(#a.selected==3 and a.limit==6)
+local n=0
+for t=0,5000,16 do
+    ctx.nowMs=t
+    local ok,why=a:update(t);assert(ok,why)
+    sync()
+    if calls()>n then
+        n=calls()
+        if n<=3 then
+            for _,p in ipairs(a.selected) do assert(p.calls<=1) end
+        end
+    end
+    if a.state=="READY_FOR_WORK" then break end
+end
+assert(a.state=="READY_FOR_WORK" and calls()==6 and a.settled==6)
+assert(a.j.observationCount==3 and o.liveJournal.observationCount==0)
+for _,p in ipairs(a.selected) do
+    assert(p.settled==2 and a.j.observations[p.key].paidSteps==2)
+    assert(p.original-p.y==2*measured)
+end
+o,ctx,sync,calls=fixture();o.multiVertex=true
+assert(not P.new(o) and calls()==0)
+o,ctx,sync,calls=multiFixture();o.requireTwoSteps=true
+assert(not P.new(o) and calls()==0)
+o,ctx,sync,calls,heights=multiFixture();a=assert(P.new(o))
+assert(a:update(0));ctx.nowMs=16;assert(a:update(16))
+heights["4:3"]=100
+ctx.nowMs=32;assert(not a:update(32) and calls()==1 and a.j.quarantined)
+print("connected real-demand multi-vertex settled pilot: OK")
