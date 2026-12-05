@@ -165,6 +165,49 @@ function W.confirmCompleted(j,k,b,seq)
     if not W.completedReference(j,k,b) then c.settled=false;return false end
     return true
 end
+-- Atomic bounded multi-vertex restart: validate all selected saved
+-- partial/completed references before publishing a fresh observer.
+-- No historic work credit or raw historic neighbor snapshot survives.
+function W.restorePersistedRegion(j,keys,b,nowMs)
+    local rt=RealismExtensionsTerrainRuntime
+    local J=RealismExtensionsTerrainGeometryJournal
+    if not multiContinuation or not J or not j or not b or j.quarantined or b.quarantined
+        or (rt and (j==rt.geometryJournal or b==rt.absoluteHeightBudget))
+        or W.creditJournal~=nil or W.creditCount~=0 or next(W.byVehicle)~=nil
+        or j.paidPairVerified~=true or j.pendingCount~=0 or j.reservedObservationSlots~=0
+        or type(keys)~="table" or #keys<1 or #keys>49 or not finite(nowMs) then
+        return false,"REGION_RESTORE_CONTEXT"
+    end
+    local pending,done,seen={},{},{}
+    for _,k in ipairs(keys) do
+        if type(k)~="string" or seen[k] or j.recoveryProofs[k] or j.pendingByVertex[k] then
+            return false,"REGION_RESTORE_KEY"
+        end
+        seen[k]=true
+        local f,o,item=j.recoveryFences[k],j.observations[k],b.entries[k]
+        local a=item and item.recoveryAnchor
+        if not J.validPaidFence(f) or f.paidQuantumM~=b.quantumM
+            or not a or not item.restoredRecoveryOnly or not finite(a.markedMs)
+            or nowMs<a.markedMs or a.baseline~=nil or j:getHeight(f.x,f.z)~=f.observedHeightM then
+            return false,"REGION_RESTORE_REFERENCE:"..k
+        end
+        if f.completed then
+            done[k]={fence=f,item=item,anchor=a,budget=b,x=f.x,z=f.z,y=f.originalY,settled=true}
+        else
+            pending[k]={fence=f,owner=o,budget=b,item=item,anchor=a,x=f.x,z=f.z,
+                originalY=f.originalY,afterY=f.observedHeightM,depthM=f.paidRemainingM,
+                lastRaiseM=f.paidLastRaiseM,restoredPair=true,passesAtTransfer=0}
+        end
+    end
+    bindJournal(j);continuations=pending;closed=done;boundaryMs=nowMs
+    for k in pairs(pending) do
+        if not W.persistedPartialReference(j,k,b) then W.reset();return false,"REGION_PARTIAL_CHANGED:"..k end
+    end
+    for k in pairs(done) do
+        if not W.completedReference(j,k,b) then W.reset();return false,"REGION_COMPLETED_CHANGED:"..k end
+    end
+    return true,"REGION_RESTORED_NO_CREDIT"
+end
 local function currentReference(j,k,row)
     if not j or j.quarantined or j.pendingByVertex[k]~=nil
         or (j.recoveryFences[k]~=nil and not W.partialReference(j,k)) then return false end

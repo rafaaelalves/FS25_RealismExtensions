@@ -694,6 +694,7 @@ local terminalSeq=assert(S.new({unitM=1,quantumM=q,explicitResearchPermission=tr
 for _,ms in ipairs({5100,5116,5166,5216,5232}) do assert(terminalSeq:update(ms)) end
 assert(terminalSeq.state=="COMPLETE" and calls==1 and get(10,20)==py)
 assert(partialJ.observations["10:20"]==nil and partialJ.recoveryFences["10:20"].completed)
+assert(partialB:sealSettledCompleted(partialJ,"10:20",terminalSeq))
 assert(not observer.previewCredit(partialJ,"10:20",q))
 assert(not partialB:requestTarget("10:20",2*q,0.1))
 begin(files[sh],files[sg])
@@ -704,6 +705,70 @@ assert(P.loadGeometryJournal(owner,finalJ,true))
 assert(finalJ.observations["10:20"]==nil and finalJ.recoveryFences["10:20"].completed
     and finalJ.recoveryFences["10:20"].accounted)
 assert(not assert(B.new({quantumM=q})):seedSettledPartial(finalJ,"10:20"))
+local completedB=assert(B.new({quantumM=q,clock=function()return 6000 end}))
+assert(completedB:seedSettledCompleted(finalJ,"10:20"))
+assert(not completedB:requestTarget("10:20",q,0.1))
+assert(not completedB:observeFreshDamage("10:20",finalJ,{}))
+local completedObserver=W.newObserver({privateContinuation=true,multiContinuation=true})
+assert(completedObserver.restorePersistedRegion(finalJ,{"10:20"},completedB,6000))
+assert(completedObserver.completedReference(finalJ,"10:20",completedB))
+assert(not completedObserver.previewCredit(finalJ,"10:20",q))
+local completeField=P.GEOMETRY_ROOT..".recoveryFences.fence(0)#paidRemainingM"
+assert(files[sg][completeField]=="0")
+files[sg][completeField]="0.001";assert(P.inspectSavePair(owner)=="CONFLICT")
+files[sg][completeField]="0";assert(P.inspectSavePair(owner)=="MATCHED")
+-- Mixed partial/completed region in the exact staged pair. Build a
+-- second independent real candidate chain on adjacent native vertex.
+local nextJ=finalJ
+local nextB=assert(B.new({quantumM=q,clock=function()return 7000 end}))
+local nextD=assert(D.new({journal=nextJ,budget=nextB,explicitWrite=true,
+    verifyExclusive=function()return true end,
+    writeHeight=function(x,z,target)heights["11:20"]=get(x,z)-measured;return true end}))
+local chain={}
+local function downAdjacent(i,t)
+    local before=get(11,20)
+    local s=assert(S.new({unitM=1,quantumM=q,explicitResearchPermission=true,
+        disposableSaveConfirmed=true,privateLedgerConfirmed=true,measuredSingleDown=true,
+        steps={{x=11,z=20,beforeY=before,afterY=before-q,direction="DOWN"}},
+        verifyExclusive=function()return true end,readHeight=get,scanRay=seq.scanRay,
+        applyVerifiedStep=function()return nextD:applyOne(11,20,i*q,"CUMULATIVE") end}))
+    for _,dt in ipairs({0,16,66,116,132}) do assert(s:update(t+dt)) end
+    chain[#chain+1]=s;assert(nextB:sealSettledDown(nextJ,"11:20",chain))
+end
+downAdjacent(1,7000);downAdjacent(2,7200)
+local nextUp=assert(U.new({journal=nextJ,budget=nextB,quantumM=q,
+    explicitResearchPermission=true,disposableSaveConfirmed=true,verifyExclusive=function()return true end,
+    writeHeight=function(x,z,target)heights["11:20"]=get(x,z)+measured;return true end}))
+local nseq=assert(S.new({unitM=1,quantumM=q,explicitResearchPermission=true,
+    disposableSaveConfirmed=true,privateLedgerConfirmed=true,
+    steps={{x=11,z=20,beforeY=get(11,20),afterY=get(11,20)+measured,direction="UP"}},
+    verifyExclusive=function()return true end,readHeight=get,scanRay=seq.scanRay,
+    applyVerifiedStep=function()return nextUp:applyOnce(11,20) end}))
+for _,dt in ipairs({0,16,66,116,132}) do assert(nseq:update(7400+dt)) end
+assert(nextB:sealSettledPartial(nextJ,"11:20",nseq))
+begin(files[sh],files[sg]);assert(P.saveSession(dest,empty,nextJ,true));promote()
+local mixedJ=geoApi.new(42,{unitM=1,sample=get})
+assert(P.loadGeometryJournal(owner,mixedJ,true))
+local mixedB=assert(B.new({quantumM=q,clock=function()return 8000 end}))
+assert(mixedB:seedSettledCompleted(mixedJ,"10:20"))
+assert(mixedB:seedSettledPartial(mixedJ,"11:20"))
+local mixedW=W.newObserver({privateContinuation=true,multiContinuation=true})
+assert(not mixedW.restorePersistedRegion(mixedJ,{"10:20","bad"},mixedB,8000))
+assert(mixedW.creditJournal==nil)
+assert(mixedW.restorePersistedRegion(mixedJ,{"10:20","11:20"},mixedB,8000))
+assert(mixedW.completedReference(mixedJ,"10:20",mixedB))
+assert(mixedW.persistedPartialReference(mixedJ,"11:20",mixedB))
+assert(not mixedW.previewCredit(mixedJ,"11:20",q))
+assert(not mixedW.previewCredit(mixedJ,"10:20",q))
+-- New pass after restart; completed neighbor must not block planning.
+getWorldTranslation=function()return travel,0,0 end
+op.geometry.xs=10.5
+for i=1,3 do op.nowMs=8000+i*300;travel=travel+0.5;assert(mixedW.observe(op,3,mixedJ)) end
+assert(mixedW.closePass(vehicle,"CULTIVATOR",{passId=3,reason="INACTIVE",
+    startedMs=8300,lastActiveMs=8900,distanceM=1.2})==1)
+getWorldTranslation=previousTranslation
+local mixedPlan=assert(Planner.plan(mixedJ,11,20,1,q,0.02,1,mixedW,nil,true))
+assert(#mixedPlan.steps==1 and mixedPlan.steps[1].key=="11:20" and mixedPlan.steps[1].measuredTerminal)
 g_currentMission={missionInfo=info}
 -- Clients never write authoritative history or geometry journal.
 g_server=nil

@@ -1736,8 +1736,10 @@ function Cal.updateWorkedSettled()
         end
         -- Only regional DOWN has the strict paid seal. Older synthetic
         -- experiments retain their existing disposable behavior.
-        if s.regional and not a.final then
-            local sealed,err=s.b:sealSettledPartial(s.j,s.key,a.sequence)
+        if s.regional then
+            local sealed,err
+            if a.final then sealed,err=s.b:sealSettledCompleted(s.j,s.key,a.sequence)
+            else sealed,err=s.b:sealSettledPartial(s.j,s.key,a.sequence) end
             if not sealed then return settledWorkedFail(s,err) end
         end
         s.settling=nil

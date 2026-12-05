@@ -2,6 +2,10 @@
 
 This is a navigation and decision checkpoint, not a replacement for the chronological evidence in [CURRENT_HANDOFF.md](CURRENT_HANDOFF.md). Read both before changing terrain code. Recheck live GitHub head, CI and PR status; historical build IDs below are not promises that they remain latest.
 
+## 05-Dec-2026 — durable completed neighbors and multi-region reload (CI pending)
+
+Extend exact paired fence payload to certified completed references (remaining depth zero), only candidate-linked collision-settled terminal UP from previously paid geometry. Generic accounted fences still lack this seal; exact native height/owner absence required at export/import. Recovery-only budget seed for completed tombstones rejects lowering and old wheel epochs. Multi private observer atomically restores up to 49 verified partial/completed neighbors from same matched pair, no prior credits. Harness actual adjacent DOWN/UP chains, staged promotion, mixed completed/partial reload, atomic refusal and fresh work terminal plan with completed neighbor fixed. Runtime authority still OFF. Next bind bounded region admission to actual career journal without private ownership transfer. RC/main unchanged.
+
 ## 05-Dec-2026 — connected multi-vertex agricultural recovery (CI PASS)
 
 Functional head 8102d3a619613aae9e5fc25a252b4da51a5b9a01, [CI #1980](https://github.com/rafaaelalves/FS25_RealismExtensions/actions/runs/47575028934) SUCCESS, all harnesses and ZIP. [Artifact](https://github.com/rafaaelalves/FS25_RealismExtensions/actions/runs/47575028934/artifacts/15956385325). Three connected vertices, six DOWN + six UP, exact original full halo, each first partial UP leaves the other unworked vertices unchanged, terminal requires new completed pass, three accounted completed fences and no live ledger transfer. Next consolidate actual runtime scheduler/admission and recovery in authoritative journal, multi restart and fault localization; no user gameplay required yet. No production activation.

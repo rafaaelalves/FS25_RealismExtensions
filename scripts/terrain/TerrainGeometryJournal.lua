@@ -44,6 +44,20 @@ function Journal.validPaidPartial(f)
         and f.paidLastRaiseM>=0.003 and f.paidLastRaiseM<=q+0.000000001
         and math.abs(f.paidLastRaiseM-q)<=0.000001
 end
+-- Completed paid references are fixed terrain neighbors, never a
+-- recovered-depth budget or automatic permission for new damage.
+function Journal.validPaidCompleted(f)
+    return type(f)=="table" and f.trusted==true and f.accounted==true
+        and f.completed==true and f.pendingProof~=true
+        and finite(f.originalY) and f.originalY==f.observedHeightM
+        and finite(f.paidQuantumM) and f.paidQuantumM>=0.003 and f.paidQuantumM<=0.012
+        and f.paidRemainingM==0 and finite(f.paidLastRaiseM) and f.paidLastRaiseM>=0.003
+        and f.paidLastRaiseM<=f.paidQuantumM+0.000000001
+        and math.abs(f.paidLastRaiseM-f.paidQuantumM)<=0.000001
+end
+function Journal.validPaidFence(f)
+    return Journal.validPaidPartial(f) or Journal.validPaidCompleted(f)
+end
 local function clearPartial(f)
     f.paidQuantumM=nil;f.paidRemainingM=nil;f.paidLastRaiseM=nil
 end
@@ -980,8 +994,10 @@ function Journal:exportSnapshot()
     for key,f in pairs(self.recoveryFences) do
         self:getRecoveryFence(key)
         local owner=self.observations[key]
-        if not Journal.validPaidPartial(f) or not owner or owner.owned~=true
-            or owner.preREHeightM~=f.originalY or owner.observedHeightM~=f.observedHeightM
+        local validOwner=(f.completed and owner==nil)
+            or (not f.completed and owner and owner.owned==true
+                and owner.preREHeightM==f.originalY and owner.observedHeightM==f.observedHeightM)
+        if not Journal.validPaidFence(f) or not validOwner
             or self:getHeight(f.x,f.z)~=f.observedHeightM or self.recoveryProofs[key] then
             clearPartial(f)
         end
@@ -1159,11 +1175,12 @@ function Journal:importSnapshot(snapshot)
                         accounted=accounted==true,pendingProof=false
                     }
                     if strict and (f.paidQuantumM~=nil or f.paidRemainingM~=nil or f.paidLastRaiseM~=nil) then
-                        if not Journal.validPaidPartial(f) then
+                        if not Journal.validPaidFence(f) then
                             return self:quarantine("GEOMETRY_PAID_PARTIAL_MALFORMED")
                         end
-                        if accounted and y==f.observedHeightM and e and e.owned
-                            and e.preREHeightM==f.originalY and e.observedHeightM==y then
+                        if accounted and y==f.observedHeightM
+                            and ((f.completed and e==nil) or (not f.completed and e and e.owned
+                                and e.preREHeightM==f.originalY and e.observedHeightM==y)) then
                             fences[key].paidQuantumM=f.paidQuantumM
                             fences[key].paidRemainingM=f.paidRemainingM
                             fences[key].paidLastRaiseM=f.paidLastRaiseM

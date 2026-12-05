@@ -374,7 +374,8 @@ function P.new(o)
                 local p=self.activeVertex
                 local verified
                 if p.y==p.original then
-                    verified=self.work.confirmCompleted(self.j,p.key,self.b,self.sequence)
+                    verified=self.b:sealSettledCompleted(self.j,p.key,self.sequence)
+                        and self.work.confirmCompleted(self.j,p.key,self.b,self.sequence)
                 else
                     verified=self.b:sealSettledPartial(self.j,p.key,self.sequence)
                 end

@@ -178,7 +178,7 @@ local function payloads(h,g)
         for _,k in ipairs(F_BOOL) do a[k]=f[k]==true end
         for _,field in ipairs(F_PAID) do if f[field]~=nil then numberText(f[field]);a[field]=f[field] end end
         if a.paidQuantumM~=nil or a.paidRemainingM~=nil or a.paidLastRaiseM~=nil then
-            if not RealismExtensionsTerrainGeometryJournal.validPaidPartial(a) then error("PAIR_PAID_PARTIAL_INVALID") end
+            if not RealismExtensionsTerrainGeometryJournal.validPaidFence(a) then error("PAIR_PAID_PARTIAL_INVALID") end
         end
         gs.fences[#gs.fences+1]=a
     end
@@ -288,7 +288,7 @@ local function readExactMember(path,root,id,geometry)
                 for _,field in ipairs(F_BOOL) do a[field]=exactBool(xml,k.."#"..field) end
                 for _,field in ipairs(F_PAID) do a[field]=exactNumber(xml,k.."#"..field,true) end
                 if a.paidQuantumM~=nil or a.paidRemainingM~=nil or a.paidLastRaiseM~=nil then
-                    if not RealismExtensionsTerrainGeometryJournal.validPaidPartial(a) then error("PAIR_PAID_PARTIAL_INVALID") end
+                    if not RealismExtensionsTerrainGeometryJournal.validPaidFence(a) then error("PAIR_PAID_PARTIAL_INVALID") end
                 end
                 snap.fences[#snap.fences+1]=a
             end)

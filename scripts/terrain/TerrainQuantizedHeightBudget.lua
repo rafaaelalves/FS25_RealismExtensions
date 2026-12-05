@@ -339,6 +339,61 @@ function Model:sealSettledPartial(journal,key,seq)
     return true,"PAID_PARTIAL_SEALED"
 end
 
+-- The terminal receipt must close the original height exactly, after
+-- collision settlement, and originate from a previously paid reference.
+function Model:sealSettledCompleted(journal,key,seq)
+    local S,J=RealismExtensionsTerrainMainSettledSequence,RealismExtensionsTerrainGeometryJournal
+    if self.quarantined or not S or not J or not journal or journal.quarantined
+        or journal.pendingCount~=0 or journal.reservedObservationSlots~=0
+        or journal.recoveryProofs[key] or type(seq)~="table" or not getmetatable(seq)
+        or getmetatable(seq).__index~=S or seq.state~="COMPLETE"
+        or seq.q~=self.quantumM or seq.unit~=journal.unitM
+        or #seq.steps~=1 or #seq.receipts~=1 or seq.settled~=1 or seq.verified~=1 or seq.attempts~=1 then
+        return false,"PAID_COMPLETED_SETTLEMENT_REQUIRED"
+    end
+    local s,r=seq.steps[1],seq.receipts[1]
+    local c=r.candidateReceipt
+    local f,item=journal.recoveryFences[key],self.entries[key]
+    local a=item and item.recoveryAnchor
+    if s.key~=key or s.direction~="UP" or r.collisionSettled~=true
+        or not finite(r.confirmedMs) or r.confirmedMs<100
+        or not c or c.verified~=true or c.paidPrior~=true or c.completed~=true
+        or c.paidJournal~=journal or c.paidBudget~=self or c.paidFence~=f or c.paidAnchor~=a
+        or journal.observations[key]~=nil or not f or not item or not a
+        or f.trusted~=true or f.accounted~=true or f.completed~=true or f.pendingProof
+        or f.originalY~=f.observedHeightM or journal:getHeight(f.x,f.z)~=f.originalY
+        or s.x~=f.x or s.z~=f.z or r.beforeY~=s.beforeY or r.afterY~=s.afterY
+        or c.beforeY~=r.beforeY or c.afterY~=r.afterY or r.afterY~=f.originalY
+        or c.actualRaiseM~=r.afterY-r.beforeY
+        or item.mode~="TARGET" or item.pending or item.epochTicket or not item.recoveryEpochPending
+        or item.debtM~=0 or item.authorizedTargetM~=nil or item.committedM~=0 or item.demandTargetM~=0
+        or a.journal~=journal or a.key~=key or a.afterY~=f.originalY or a.originalY~=f.originalY
+        or a.recoveredDepthM~=0 or a.completed~=true or a.x~=f.x or a.z~=f.z then
+        return false,"PAID_COMPLETED_REFERENCE_UNVERIFIED"
+    end
+    f.paidQuantumM=self.quantumM;f.paidRemainingM=0;f.paidLastRaiseM=c.actualRaiseM
+    if not J.validPaidCompleted(f) then
+        f.paidQuantumM=nil;f.paidRemainingM=nil;f.paidLastRaiseM=nil
+        return false,"PAID_COMPLETED_INVALID"
+    end
+    return true,"PAID_COMPLETED_SEALED"
+end
+
+function Model:seedSettledCompleted(journal,key)
+    local J=RealismExtensionsTerrainGeometryJournal
+    if self.quarantined or not J or not journal or journal.quarantined
+        or journal.paidPairVerified~=true or journal.pendingCount~=0
+        or journal.reservedObservationSlots~=0 or journal.recoveryProofs[key]
+        or self.entries[key] or journal.observations[key] then return false,"PAID_COMPLETED_PAIR_REQUIRED" end
+    local f=journal.recoveryFences[key]
+    if not J.validPaidCompleted(f) or f.paidQuantumM~=self.quantumM
+        or journal:getHeight(f.x,f.z)~=f.originalY then return false,"PAID_COMPLETED_REFERENCE_UNVERIFIED" end
+    local ok,why=self:seedPersistedRecovery(journal,key)
+    if not ok then return false,why end
+    self.entries[key].restoredRecoveryOnly=true
+    return true,"PAID_COMPLETED_RESTORED"
+end
+
 function Model:seedSettledPartial(journal,key)
     local J=RealismExtensionsTerrainGeometryJournal
     if self.quarantined or not J or not journal or journal.quarantined
