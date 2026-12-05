@@ -63,6 +63,7 @@ function RealismExtensionsCore:loadMap()
     self.terrainHealthSnapshot=nil
     self.terrainHealthLast=nil
     self.terrainHealthFull=false
+    self.terrainCareerAdmissionFailed=false
     if RealismExtensionsTerrainCareerMainAdmission then RealismExtensionsTerrainCareerMainAdmission.reset() end
     self.terrainDiagPrevious = nil
     self.nativeSpatialProbeElapsedMs = 1000
@@ -397,7 +398,14 @@ function RealismExtensionsCore:update(dt)
 
         local brushes, jobs = RealismExtensionsTerrainRuntime.flush()
         local career=RealismExtensionsTerrainCareerMainAdmission
-        if career then career.update(RealismExtensionsTerrainRuntime,self.geometryJournalLoadAttempted==true) end
+        if career and not self.terrainCareerAdmissionFailed then
+            local ok,why=pcall(career.update,RealismExtensionsTerrainRuntime,self.geometryJournalLoadAttempted==true)
+            if not ok then
+                self.terrainCareerAdmissionFailed=true
+                career.reset()
+                RealismExtensionsDiagnostics.warn("TerrainCareerAdmission | disabled for this mission: "..tostring(why))
+            end
+        end
 
         -- Capture detailed diagnostic lines but emit only a changed compact
         -- summary by default. Full snapshot available via terrain trial health.

@@ -99,7 +99,8 @@ local function nextSavedRegion(s)
         s.cursor=k
         local f=s.j.recoveryFences[k]
         local J=RealismExtensionsTerrainGeometryJournal
-        if (not f and J.validPaidDown(o)) or J.validPaidPartial(f) then
+        if type(o)=="table" and finite(o.x) and finite(o.z)
+            and ((not f and J.validPaidDown(o)) or J.validPaidPartial(f)) then
             local x,z=math.floor(o.x/s.j.unitM+0.5),math.floor(o.z/s.j.unitM+0.5)
             local ix,iz=math.floor(x/3)*3+1,math.floor(z/3)*3+1
             if integer(ix) and integer(iz) then
@@ -120,7 +121,11 @@ function A.update(rt,loaded)
     if g_server==nil or not loaded or not m or not m.missionInfo or m.missionInfo.isValid~=true
         or type(m.missionInfo.mapId)~="string" or not finite(m.time)
         or not cfg or cfg.TerrainDeformation~=true or cfg.TerrainPermanentActuator~="SHADOW"
-        or not j or not planner or j.terrain~=m.terrainRootNode or planner.unitM~=j.unitM then
+        or (m.missionDynamicInfo and m.missionDynamicInfo.isMultiplayer==true)
+        or m.missionInfo.isMultiplayer==true
+        or not j or not planner or not finite(j.unitM) or j.unitM<=0
+        or type(planner.regionalQueue)~="table" or j.terrain~=m.terrainRootNode
+        or planner.unitM~=j.unitM then
         A.reset();return nil
     end
     if not same(A.current,rt,m,j,planner) then
@@ -153,7 +158,7 @@ function A.update(rt,loaded)
         report=planner:regionalReport(j,passes)
         ix,iz=report.regionIx,report.regionIz
         s.lastReport=report;s.lastPreflight=nil
-    elseif not ix then ix,iz=nextSavedRegion(s) end
+    elseif not ix and not s.savedTurn then ix,iz=nextSavedRegion(s) end
     if not ix then return s end
     local ok,result=pcall(A.inspectRegion,j,ix,iz,m.time)
     if not ok then result={state="BLOCKED",reason="LOCAL_INSPECTION_EXCEPTION",region=key(ix,iz)} end

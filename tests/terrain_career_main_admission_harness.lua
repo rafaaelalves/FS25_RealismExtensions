@@ -27,5 +27,10 @@ assert(not j.quarantined and #p.regionalQueue==0)
 assert(A.inspectRegion(j,100,100,5000).state=="FRESH_MODEL_REGION")
 g_currentMission={terrainRootNode=42,missionInfo={isValid=true,mapId="new"},time=0}
 assert(A.update(rt,true)~=s)
+g_currentMission.missionInfo.isMultiplayer=true
+assert(A.update(rt,true)==nil and A.current==nil)
+g_currentMission.missionInfo.isMultiplayer=false
+g_currentMission.missionDynamicInfo={isMultiplayer=true}
+assert(A.update(rt,true)==nil and A.current==nil)
 g_server=nil;assert(A.update(rt,true)==nil and A.current==nil)
 print("terrain_career_main_admission_harness: OK")
