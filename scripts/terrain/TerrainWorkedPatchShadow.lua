@@ -9,6 +9,8 @@ local function newObserver(options)
 local W={}
 local privateContinuation=type(options)=="table" and options.privateContinuation==true
 local continuations={}
+local closed={}
+local multiContinuation=privateContinuation and options.multiContinuation==true
 local boundaryMs=nil
 W.VERSION=5
 W.SAMPLES=8
@@ -25,7 +27,7 @@ end
 function W.reset()
     W.byVehicle=setmetatable({}, {__mode="k"})
     W.credits={};W.creditCount=0;W.creditJournal=nil
-    continuations={};boundaryMs=nil
+    continuations={};closed={};boundaryMs=nil
     W.stats={creditedPassVertices=0,creditRejected=0,creditInvalidated=0,
         creditCapacity=0,creditOverlap=0,creditAddedM=0,
         events=0,rejected=0,bboxRefused=0,noReference=0,
@@ -52,7 +54,7 @@ end
 local function bindJournal(j)
     if W.creditJournal~=j then
         W.credits={};W.creditCount=0;W.creditJournal=j
-        continuations={};boundaryMs=nil
+        continuations={};closed={};boundaryMs=nil
     end
 end
 -- A partial recovery fence is never a fresh wheel epoch. Only this
@@ -122,6 +124,46 @@ function W.persistedPartialReference(j,k,b)
         and J.validPaidPartial(c.fence) and c.fence.paidQuantumM==c.budget.quantumM
         and c.fence.paidRemainingM==c.depthM and c.fence.paidLastRaiseM==c.lastRaiseM
         and j:getHeight(c.x,c.z)==c.afterY and W.partialReference(j,k,b)
+end
+-- Closed vertices may be fixed neighbors in this SAME private regional
+-- lifecycle, never new paid/work targets. An immediate UP receipt alone
+-- does not grant this capability; require the separate settled sequence.
+function W.completedReference(j,k,b)
+    local c=closed[k]
+    if not multiContinuation or not c or not c.settled or j~=W.creditJournal
+        or j.quarantined or j.pendingByVertex[k] or j.recoveryProofs[k]
+        or (b and b~=c.budget) or c.budget.quarantined then return false end
+    local f=j.recoveryFences[k]
+    local item=c.budget.entries[k]
+    local a=item and item.recoveryAnchor
+    return f==c.fence and f.trusted==true and f.accounted==true and f.completed==true
+        and not f.pendingProof and f.originalY==c.y and f.observedHeightM==c.y
+        and f.x==c.x and f.z==c.z and j:getHeight(c.x,c.z)==c.y
+        and j.observations[k]==nil and item==c.item and a==c.anchor
+        and item.mode=="TARGET" and item.committedM==0 and item.demandTargetM==0
+        and item.debtM==0 and item.recoveryEpochPending==true and not item.pending
+        and not item.epochTicket and not item.authorizedTargetM
+        and a.journal==j and a.key==k and a.completed==true and a.originalY==c.y
+        and a.afterY==c.y and a.recoveredDepthM==0 and a.x==c.x and a.z==c.z
+end
+function W.confirmCompleted(j,k,b,seq)
+    local c=closed[k]
+    local S=RealismExtensionsTerrainMainSettledSequence
+    if not multiContinuation or not c or c.settled or not S or type(seq)~="table"
+        or not getmetatable(seq) or getmetatable(seq).__index~=S
+        or seq.state~="COMPLETE" or seq.settled~=1 or seq.verified~=1 or seq.attempts~=1
+        or seq.q~=b.quantumM or seq.unit~=j.unitM or #seq.steps~=1 or #seq.receipts~=1 then return false end
+    local step,v=seq.steps[1],seq.receipts[1]
+    local a=v.candidateReceipt
+    if step.key~=k or step.direction~="UP" or v.collisionSettled~=true
+        or not finite(v.confirmedMs) or v.confirmedMs<100
+        or not a or a.verified~=true or a.completed~=true or a.paidPrior~=true
+        or a.paidJournal~=j or a.paidBudget~=b or a.paidFence~=c.fence
+        or a.paidAnchor~=c.anchor or a.afterY~=c.y or v.afterY~=c.y
+        or step.afterY~=c.y then return false end
+    c.settled=true
+    if not W.completedReference(j,k,b) then c.settled=false;return false end
+    return true
 end
 local function currentReference(j,k,row)
     if not j or j.quarantined or j.pendingByVertex[k]~=nil
@@ -460,6 +502,10 @@ function W.transferVerifiedPrefix(j,b,receipts,nowMs)
         local c=s.old
         if s.completed then
             continuations[k]=nil
+            if multiContinuation then
+                closed[k]={fence=s.fence,item=s.item,anchor=s.anchor,budget=b,
+                    x=s.fence.x,z=s.fence.z,y=s.y,settled=false}
+            end
             W.credits[k]=nil;W.creditCount=W.creditCount-1
         else
             local f=s.fence

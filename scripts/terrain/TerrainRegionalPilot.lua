@@ -5,7 +5,7 @@
 RealismExtensionsTerrainRegionalPilot =
     RealismExtensionsTerrainRegionalPilot or {}
 local P=RealismExtensionsTerrainRegionalPilot
-P.VERSION=3
+P.VERSION=4
 local function finite(n)return type(n)=="number" and n==n and math.abs(n)~=math.huge end
 local function key(x,z)return tostring(x)..":"..tostring(z) end
 local function yes(fn,...)
@@ -68,7 +68,7 @@ function P.new(o)
     -- no summing fine-wheel samples, no expanding to unfunded neighbors.
     local best=nil
     for _,p in ipairs(f.snapshot.patch.points) do
-        if p.steps>0 and (not best or p.steps>best.steps
+        if p.steps>=(multi and 2 or 1) and (not best or p.steps>best.steps
             or (p.steps==best.steps and p.key<best.key)) then best=p end
     end
     if not best then return nil,"PILOT_NO_FUNDED_VERTEX" end
@@ -84,7 +84,7 @@ function P.new(o)
         while #targets<4 do
             local nextTarget
             for _,p in ipairs(f.snapshot.patch.points) do
-                if p.steps>0 and not included[p.key] then
+                if p.steps>=2 and not included[p.key] then
                     local touches=false
                     for _,a in ipairs(targets) do
                         if math.abs(a.ix-p.ix)+math.abs(a.iz-p.iz)==1 then touches=true;break end
@@ -165,7 +165,7 @@ function P.new(o)
     self.j=J.new(self.terrain,{unitM=u,maxObservations=81,maxRecoveryFences=multi and 4 or 1,
         sample=function(x,z)return live:getHeight(x,z) end})
     self.b=assert(B.new({quantumM=q,toleranceM=0.00005}))
-    local function context()
+    local function context(allowed,after)
         local c=o.getContext()
         if type(c)~="table" or c.mapId~=self.mapId or c.terrain~=self.terrain
             or not finite(c.nowMs) or c.nowMs<self.started or c.nowMs-self.started>self.maxDurationMs
@@ -183,7 +183,8 @@ function P.new(o)
         for _,p in ipairs(self.points) do
             if live.observations[p.key]~=nil or live.recoveryFences[p.key]~=nil
                 or live.pendingByVertex[p.key]~=nil or live.recoveryProofs[p.key]~=nil
-                or live:getHeight(p.x,p.z)~=p.y then return false end
+                or (live:getHeight(p.x,p.z)~=p.y
+                    and (p~=allowed or live:getHeight(p.x,p.z)~=after)) then return false end
         end
         return true
     end
@@ -282,6 +283,155 @@ function P.new(o)
     end
     self.idle=idle
     self.shape=function(y)return shape(v,y) end
+
+    -- Same private ledger, no transfer to the authoritative runtime.
+    -- Work may occur while contacts overlap. Only arming/applying/
+    -- settling native UP requires idle work and clear contacts.
+    function self:beginMultiRecovery(now)
+        local W,Plan,Exec=RealismExtensionsTerrainWorkedPatchShadow,
+            RealismExtensionsTerrainWorkedRecoveryPlanner,RealismExtensionsTerrainWorkedRecoveryExecutor
+        if not multi or self.state~="READY_FOR_WORK" or not W or not Plan or not Exec
+            or not finite(now) or now~=self.lastClock or not idle() then
+            return false,"MULTI_RECOVERY_CONTEXT"
+        end
+        for _,p in ipairs(self.selected) do
+            if p.settled~=2 or not J.validPaidDown(p.owner) then return false,"MULTI_RECOVERY_PAID_REFERENCE" end
+        end
+        self.work=W.newObserver({privateContinuation=true,multiContinuation=true})
+        self.workBoundary=now;self.recoveryCalls=0;self.recoverySettled=0
+        self.preDamage={}
+        for _,p in ipairs(self.points) do self.preDamage[p.key]=p.original end
+        self.maxDurationMs=600000
+        self.state="WAIT_WORK"
+        return true,self.state
+    end
+    function self:observeMultiWork(op,passId)
+        if self.state~="WAIT_WORK" or not finite(op and op.nowMs)
+            or op.nowMs<=self.workBoundary then return nil,"MULTI_WORK_BOUNDARY" end
+        return self.work.observe(op,passId,self.j)
+    end
+    function self:closeMultiWork(vehicle,kind,summary)
+        if self.state~="WAIT_WORK" or not finite(summary and summary.startedMs)
+            or summary.startedMs<=self.workBoundary then return 0 end
+        return self.work.closePass(vehicle,kind,summary)
+    end
+    local function recoveryLedger()
+        if self.j.quarantined or self.b.quarantined or self.j.pendingCount~=0
+            or self.j.reservedObservationSlots~=0 or next(self.j.recoveryProofs)~=nil
+            or next(self.j.pendingByVertex)~=nil then return false end
+        local n=0
+        for _,p in ipairs(self.points) do
+            local owner,item,fence=self.j.observations[p.key],self.b.entries[p.key],self.j.recoveryFences[p.key]
+            if not included[p.key] then
+                if owner or item or fence then return false end
+            else
+                if item~=p.item or item.pending or item.epochTicket
+                    or item.committedM~=p.original-p.y
+                    or owner~=p.owner or fence~=p.fence then return false end
+                if p.y==p.original then
+                    if owner or not fence or not fence.completed or not fence.trusted or not fence.accounted
+                        or fence.observedHeightM~=p.y or fence.originalY~=p.original then return false end
+                    if p~=self.activeVertex and not self.work.completedReference(self.j,p.key,self.b) then return false end
+                else
+                    n=n+1
+                    if not owner or not owner.owned or owner.preREHeightM~=p.original
+                        or owner.observedHeightM~=p.y then return false end
+                    if fence then
+                        if not self.work.partialReference(self.j,p.key,self.b)
+                            or (p~=self.activeVertex and not J.validPaidPartial(fence)) then return false end
+                    elseif not J.validPaidDown(owner) then return false end
+                end
+            end
+        end
+        if n~=self.j.observationCount then return false end
+        for k in pairs(self.j.observations) do if not included[k] then return false end end
+        for k in pairs(self.b.entries) do if not included[k] then return false end end
+        for k in pairs(self.j.recoveryFences) do if not included[k] then return false end end
+        return true
+    end
+    function self:advanceMultiRecovery(now)
+        if not finite(now) or now<self.lastClock or now-self.started>self.maxDurationMs then
+            return self:abort("MULTI_RECOVERY_CLOCK")
+        end
+        if now==self.lastClock then return true,"SAME_UPDATE" end
+        self.lastClock=now
+        if not recoveryLedger() then return self:abort("MULTI_RECOVERY_LEDGER_CHANGED") end
+        -- Work/contact activity is a waiting condition before arming.
+        -- During settlement it is an actual exclusivity violation.
+        if not context() then
+            if self.sequence then return self:abort("MULTI_RECOVERY_CONTEXT_CHANGED") end
+            for _,p in ipairs(self.points) do
+                if live:getHeight(p.x,p.z)~=p.y or live.observations[p.key]
+                    or live.recoveryFences[p.key] or live.pendingByVertex[p.key]
+                    or live.recoveryProofs[p.key] then return self:abort("MULTI_RECOVERY_HALO_CHANGED") end
+            end
+            return true,"WAIT_WORK_IDLE"
+        end
+        if self.sequence then
+            local ok,why=self.sequence:update(now)
+            if not ok then return self:abort(why) end
+            if self.sequence.state=="COMPLETE" then
+                local p=self.activeVertex
+                local verified
+                if p.y==p.original then
+                    verified=self.work.confirmCompleted(self.j,p.key,self.b,self.sequence)
+                else
+                    verified=self.b:sealSettledPartial(self.j,p.key,self.sequence)
+                end
+                if not verified then return self:abort("MULTI_RECOVERY_SEAL_FAILED") end
+                self.recoverySettled=self.recoverySettled+1
+                self.sequence=nil;self.activeVertex=nil
+                self.workBoundary=now
+                self.state="WAIT_WORK"
+                if self.j.observationCount==0 then self.state="COMPLETE" end
+            end
+            return true,self.state
+        end
+        local Plan,Exec=RealismExtensionsTerrainWorkedRecoveryPlanner,RealismExtensionsTerrainWorkedRecoveryExecutor
+        local ix,iz=region.regionIx,region.regionIz
+        local plan,why=Plan.plan(self.j,ix,iz,1,q,0.02,1,self.work,self.preDamage,true)
+        if not plan then return self:abort(why) end
+        if #plan.steps==0 then return true,"WAIT_FUNDED_PASS" end
+        local step=plan.steps[1]
+        local p=self.grid[step.key]
+        if not p or not included[p.key] or self.recoveryCalls>=self.limit or not p.measured then
+            return self:abort("MULTI_RECOVERY_TARGET_UNVERIFIED")
+        end
+        local before=p.y
+        local after=step.measuredTerminal and p.original or before+p.measured
+        local function guard()return context() and recoveryLedger() end
+        local seq,err=S.new({unitM=u,quantumM=q,
+            steps={{x=p.x,z=p.z,beforeY=before,afterY=after,direction="UP"}},
+            explicitResearchPermission=true,disposableSaveConfirmed=true,privateLedgerConfirmed=true,
+            verifyExclusive=guard,readHeight=function(x,z)return live:getHeight(x,z) end,
+            scanRay=o.scanRay,applyVerifiedStep=function()
+                if not guard() then return nil,"MULTI_RECOVERY_GUARD" end
+                local exec,why=Exec.new({journal=self.j,budget=self.b,quantumM=q,ix=ix,iz=iz,radius=1,
+                    gradient=0.02,maxCalls=1,observer=self.work,preDamage=self.preDamage,
+                    allowMeasuredTerminal=true,continuationClock=function()return self.lastClock end,
+                    explicitResearchPermission=true,disposableSaveConfirmed=true,privateLedgerConfirmed=true,
+                    verifyExclusive=function()return context(p,after) end,
+                    writeHeight=function(x,z,target)
+                        if x~=p.x or z~=p.z or live:getHeight(x,z)~=before
+                            or not context() then return false end
+                        self.recoveryCalls=self.recoveryCalls+1
+                        return o.writeHeight(x,z,target)
+                    end})
+                if not exec then return nil,why end
+                local out=exec:run()
+                local receipt=out and out.receipts[1]
+                if not out or out.state~="VERIFIED_PREFIX" or out.calls~=1 or not receipt
+                    or receipt.key~=p.key or receipt.beforeY~=before or receipt.afterY~=after then
+                    return nil,"MULTI_RECOVERY_RECEIPT_UNVERIFIED"
+                end
+                p.y=after;p.owner=self.j.observations[p.key];p.fence=self.j.recoveryFences[p.key]
+                if not guard() then return nil,"MULTI_RECOVERY_POST_GUARD" end
+                return receipt.candidateReceipt
+            end})
+        if not seq then return self:abort(err) end
+        self.sequence=seq;self.activeVertex=p;self.state="RECOVERING"
+        return true,self.state
+    end
     if not idle() then return nil,"PILOT_FRESH_REFERENCE_CHANGED" end
     return self
 end
@@ -294,7 +444,12 @@ function P:abort(why)
     return false,why
 end
 function P:update(now)
-    if self.state=="BLOCKED" or self.state=="READY_FOR_WORK" then return false,self.state end
+    if self.state=="BLOCKED" or self.state=="READY_FOR_WORK" or self.state=="COMPLETE" then return false,self.state end
+    if self.state=="WAIT_WORK" or self.state=="RECOVERING" then
+        local ok,accepted,why=pcall(self.advanceMultiRecovery,self,now)
+        if not ok then return self:abort(tostring(accepted)) end
+        return accepted,why
+    end
     local function advance()
         if not finite(now) or (self.lastClock and now<self.lastClock)
             or now<self.started or now-self.started>self.maxDurationMs then return false,"PILOT_CLOCK_INVALID" end
@@ -334,6 +489,7 @@ function P:status()
     end
     return {state=self.state,reason=self.reason,key=self.vertex.key,
         selectedVertices=#vertices,vertices=vertices,
+        recoveryCalls=self.recoveryCalls or 0,recoverySettled=self.recoverySettled or 0,
         nativeCalls=self.calls,settled=self.settled,plannedCalls=self.limit,
         measuredDepthM=self.vertex.original-self.vertex.y,
         authorizesProductionWrite=false,discardCopy=true}

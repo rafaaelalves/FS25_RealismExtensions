@@ -103,6 +103,10 @@ function E:run()
         for _,p in ipairs(plan.points) do
             local o=j.observations[p.key]
             local v={p=p,y=p.beforeY,owner=o,fence=j.recoveryFences[p.key],paid=nil,applied=0}
+            if p.completedReference and (not W.completedReference
+                or not W.completedReference(j,p.key,b)) then
+                return stop("REFUSED","WORK_EXECUTOR_COMPLETED_NEIGHBOR_UNBOUND")
+            end
             if p.partialRecovery and (not self.continuationClock
                 or not W.partialReference(j,p.key,b)) then
                 return stop("REFUSED","WORK_EXECUTOR_PARTIAL_EPOCH_UNBOUND")

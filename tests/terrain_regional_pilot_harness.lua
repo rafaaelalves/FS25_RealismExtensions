@@ -127,3 +127,66 @@ assert(a:update(0));ctx.nowMs=16;assert(a:update(16))
 heights["4:3"]=100
 ctx.nowMs=32;assert(not a:update(32) and calls()==1 and a.j.quarantined)
 print("connected real-demand multi-vertex settled pilot: OK")
+
+-- Multi-rut recovery: complete one vertex before touching the others.
+-- The completed fence must remain a fixed, validated neighbor, not a
+-- blocker or a new recovery target. Work is genuine observer input.
+dofile("scripts/terrain/TerrainAbsoluteRecoveryCandidate.lua")
+dofile("scripts/terrain/TerrainWorkedPatchShadow.lua")
+dofile("scripts/terrain/TerrainWorkedRecoveryPlanner.lua")
+dofile("scripts/terrain/TerrainWorkedRecoveryExecutor.lua")
+o,ctx,sync,calls,heights=multiFixture();a=assert(P.new(o))
+local now=0
+local function tick()
+    now=now+16;ctx.nowMs=now
+    local ok,why=a:update(now);assert(ok,why);sync()
+end
+while a.state~="READY_FOR_WORK" and now<5000 do tick() end
+assert(a.state=="READY_FOR_WORK" and calls()==6)
+assert(a:beginMultiRecovery(now))
+tick();assert(calls()==6)
+local vehicle={rootNode=1}
+local travel=0
+local oldTranslation=getWorldTranslation
+getWorldTranslation=function()return travel,0,0 end
+local passId=0
+local function pass(p)
+    passId=passId+1
+    local start=now+300
+    ctx.workIdle=false
+    local op={vehicle=vehicle,physicallyWorking=true,processedArea=1,speedKph=5,
+        operationKind="CULTIVATOR",geometry={xs=p.x-0.5,zs=p.z-0.5,ux=1,uz=0,vx=0,vz=1},
+        toolProfile={id="TEST",surfaceRegrade01=1}}
+    for i=0,2 do
+        now=start+i*300;ctx.nowMs=now;op.nowMs=now;travel=travel+0.5
+        assert(a:observeMultiWork(op,passId))
+        assert(a:update(now));assert(a.state=="WAIT_WORK")
+    end
+    assert(a:closeMultiWork(vehicle,"CULTIVATOR",{passId=passId,reason="INACTIVE",
+        startedMs=start,lastActiveMs=now,distanceM=1.2})==1)
+    ctx.workIdle=true
+end
+local function settleOne()
+    local goal=a.recoverySettled+1
+    local deadline=now+2000
+    while a.recoverySettled<goal and now<deadline do tick() end
+    assert(a.recoverySettled==goal)
+end
+for i,p in ipairs(a.selected) do
+    pass(p);settleOne()
+    assert(p.original-p.y==measured)
+    for j=i+1,#a.selected do
+        local other=a.selected[j];assert(other.original-other.y==2*measured)
+    end
+    local n=calls()
+    for _=1,10 do tick() end
+    assert(calls()==n) -- residual credit alone cannot finish the vertex
+    pass(p);settleOne()
+    assert(p.y==p.original and a.j.recoveryFences[p.key].completed)
+    assert(a.work.completedReference(a.j,p.key,a.b))
+end
+assert(a.state=="COMPLETE" and a.recoverySettled==6 and calls()==12)
+assert(a.j.observationCount==0 and a.j.recoveryFenceCount==3 and o.liveJournal.observationCount==0)
+for _,p in ipairs(a.points) do assert(o.liveJournal:getHeight(p.x,p.z)==p.original) end
+getWorldTranslation=oldTranslation
+print("multi-vertex work recovery with completed neighbors: OK")
