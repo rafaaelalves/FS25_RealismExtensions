@@ -777,6 +777,22 @@ local admission=A.inspectRegion(mixedJ,11,20,9000)
 assert(admission.state=="RECOVERY_REFERENCE_READY" and admission.partial==1
     and admission.completed==1 and admission.depthSumM==measured)
 assert(admission.savedQuantumM==q and admission.authorizesMainWrite==false)
+-- Save interrupted native 3x3 footprint as unknown next to a separate
+-- certified partial/completed region. The exact pair must still load.
+local uncertain={}
+for x=99,101 do for z=99,101 do
+    uncertain[#uncertain+1]={key=x..":"..z,x=x,z=z,beforeY=get(x,z)}
+end end
+heights["100:100"]=py-measured
+assert(mixedJ:denyUnsettledAbsolute(uncertain,"SAVE_INTERRUPTED_TEST"))
+begin(files[sh],files[sg]);assert(P.saveSession(dest,empty,mixedJ,true));promote()
+local interruptedJ=geoApi.new(42,{unitM=1,sample=get})
+assert(P.loadGeometryJournal(owner,interruptedJ,true))
+assert(interruptedJ.paidPairVerified and not interruptedJ.quarantined)
+assert(A.inspectRegion(interruptedJ,100,100,9000).reason=="LOCAL_UNCERTIFIED_REFERENCE")
+assert(A.inspectRegion(interruptedJ,11,20,9000).state=="RECOVERY_REFERENCE_READY")
+assert(A.inspectRegion(interruptedJ,200,200,9000).state=="FRESH_MODEL_REGION")
+for _,v in ipairs(uncertain) do assert(interruptedJ.observations[v.key].owned==false) end
 heights["11:20"]=get(11,20)+0.00000006
 assert(A.inspectRegion(mixedJ,11,20,9000).reason=="LOCAL_HEIGHT_CHANGED")
 assert(not mixedJ.quarantined)

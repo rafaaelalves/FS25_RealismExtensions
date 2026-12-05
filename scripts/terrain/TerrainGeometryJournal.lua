@@ -677,6 +677,7 @@ function Journal:denyUnsettledAbsolute(points,reason)
         return self:quarantine("UNSETTLED_FOOTPRINT_NOT_IDLE")
     end
     local staged,seen,missing={},{},0
+    local loX,hiX,loZ,hiZ
     for _,p in ipairs(points) do
         if type(p)~="table" or not finite(p.x) or not finite(p.z) or not finite(p.beforeY) then
             return self:quarantine("UNSETTLED_FOOTPRINT_INVALID")
@@ -686,12 +687,15 @@ function Journal:denyUnsettledAbsolute(points,reason)
         if p.key~=k or seen[k] or ix*self.unitM~=p.x or iz*self.unitM~=p.z
             or self.pendingByVertex[k] then return self:quarantine("UNSETTLED_FOOTPRINT_INVALID") end
         seen[k]=true
+        loX=loX and math.min(loX,ix) or ix;hiX=hiX and math.max(hiX,ix) or ix
+        loZ=loZ and math.min(loZ,iz) or iz;hiZ=hiZ and math.max(hiZ,iz) or iz
         local y=self:getHeight(p.x,p.z)
         if not finite(y) then return self:quarantine("UNSETTLED_HEIGHT_UNAVAILABLE") end
         local e=self.observations[k]
         if not e then missing=missing+1 end
         staged[#staged+1]={p=p,k=k,y=y,entry=e}
     end
+    if hiX-loX~=2 or hiZ-loZ~=2 then return self:quarantine("UNSETTLED_FOOTPRINT_NOT_3X3") end
     if self.observationCount+missing>self.maxObservations then
         return self:quarantine("UNSETTLED_DENY_CAPACITY")
     end

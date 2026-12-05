@@ -110,7 +110,9 @@ function A.startAuthoritative(rt,loaded,report,quantum,confirmation)
     local setter=setTerrainHeightAtWorldPos
     if confirmation~="COPY" or not loaded or A.transaction or not F or not P
         or rt~=RealismExtensionsTerrainRuntime or not j or not p or not info
-        or info.isValid~=true or type(info.mapId)~="string" or type(info.savegameDirectory)~="string"
+        or info.isValid~=true or type(info.mapId)~="string" or info.mapId==""
+        or type(info.savegameDirectory)~="string" or info.savegameDirectory==""
+        or (m.missionDynamicInfo and m.missionDynamicInfo.isMultiplayer==true) or info.isMultiplayer==true
         or not cfg or cfg.TerrainDeformation~=true or cfg.TerrainPermanentActuator~="SHADOW"
         or not tracker or not qp or not sp or not qp.owner or not sp.owner
         or not qp.stats or not sp.stats or not ray or type(ray.scanMainRay)~="function"
@@ -123,7 +125,9 @@ function A.startAuthoritative(rt,loaded,report,quantum,confirmation)
     local qo,so,qs,ss=qp.owner,sp.owner,qp.stats,sp.stats
     local starts,sub,direct,queued=tracker.started,qs.submissions,ss.directSubmissions,ss.queueSubmissions
     local scan=ray.scanMainRay
-    if not finite(starts) or not finite(sub) or not finite(direct) or not finite(queued) then
+    local contacts=RealismExtensionsLoadedContactRegistry
+    local overlap=contacts and contacts.overlapsCircle
+    if type(overlap)~="function" or not finite(starts) or not finite(sub) or not finite(direct) or not finite(queued) then
         return false,"CAREER_OBSERVER_COUNTS_UNAVAILABLE"
     end
     local function context()return F.runtimeContext(rt,tracker.getDiagnostics()) end
@@ -141,6 +145,10 @@ function A.startAuthoritative(rt,loaded,report,quantum,confirmation)
             and qp.owner==qo and sp.owner==so and qp.stats==qs and sp.stats==ss
             and qs.submissions==sub and ss.directSubmissions==direct and ss.queueSubmissions==queued
             and RealismExtensionsTerrainPassTracker==tracker and tracker.started==starts
+            and RealismExtensionsLoadedContactRegistry==contacts and contacts.overlapsCircle==overlap
+            and RealismExtensionsTerrainControlledWriteTrial==tr
+            and RealismExtensionsTerrainAbsoluteSetterCalibration==cal
+            and RealismExtensionsTerrainRegionalSession==regional
             and RealismExtensionsTerrainWheelCollisionProbe==ray and ray.scanMainRay==scan
             and setTerrainHeightAtWorldPos==setter
     end

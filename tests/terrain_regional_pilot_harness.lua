@@ -198,7 +198,8 @@ local A=RealismExtensionsTerrainCareerMainAdmission
 local function careerFixture()
     local o,ctx,sync,calls,heights=multiFixture()
     local j=o.liveJournal
-    j.observations["100:100"]={x=100,z=100,preREHeightM=100,observedHeightM=99.99,owned=true}
+    local y=j:getHeight(100,100)
+    j.observations["100:100"]={x=100,z=100,preREHeightM=y+0.01,observedHeightM=y,owned=true}
     j.observationCount=1
     local rt={geometryJournal=j,absoluteShadow=o.planner}
     RealismExtensionsTerrainRuntime=rt;g_server={}
@@ -238,11 +239,69 @@ assert(#snapshot.cells==10)
 local reloaded=J.new(999,{unitM=1,sample=function(x,z)return ca.j:getHeight(x,z)end})
 assert(reloaded:importSnapshot(snapshot))
 assert(not reloaded.observations[ca.vertex.key].owned)
+assert(reloaded.observations["100:100"].owned)
 assert(reloaded:getLoweringBudget(ca.vertex.x,ca.vertex.z,0.7,0.1,0.12)==0)
 ca,co,cc,cs,cn,ch,crt=careerFixture()
 careerTick(ca,cc,cs,0);careerTick(ca,cc,cs,16)
 cc.contactClear=function()return false end;cc.nowMs=32
 assert(not ca:update(32) and not ca.j.quarantined and cn()==1)
 assert(ca.j.observations["100:100"].owned and ca.j.observationCount==10)
+-- Drive the actual mission adapter, not just a direct pilot constructor.
+local function runtimeFixture()
+    local o,ctx,sync,calls,heights=multiFixture()
+    local rt={geometryJournal=o.liveJournal,absoluteShadow=o.planner,
+        writer={getQueueSize=function()return 0 end}}
+    g_server={};g_currentMission={terrainRootNode=999,time=0,
+        missionInfo={isValid=true,mapId="map-test",savegameDirectory="copy"}}
+    RealismExtensionsTerrainRuntime=rt
+    RealismExtensionsConfig={modules={TerrainDeformation=true,TerrainPermanentActuator="SHADOW"}}
+    RealismExtensionsTerrainPassTracker={started=0,getDiagnostics=function()
+        return {passActive=0,shadowCloseErrors=0} end}
+    RealismExtensionsTerrainNativeQueueProbe={owner={},stats={submissions=0},pollIntegrity=function()return true end}
+    RealismExtensionsTerrainNativeSpatialProbe={owner={},stats={directSubmissions=0,queueSubmissions=0},
+        checkIntegrity=function()return true end}
+    RealismExtensionsLoadedContactRegistry={overlapsCircle=function()return false end}
+    RealismExtensionsTerrainControlledWriteTrial={isSinglePlayer=function()return true end}
+    RealismExtensionsTerrainAbsoluteSetterCalibration={}
+    RealismExtensionsTerrainRegionalSession={isSearching=function()return false end}
+    RealismExtensionsTerrainWheelCollisionProbe={scanMainRay=o.scanRay}
+    setTerrainHeightAtWorldPos=function(node,x,y,z,target)
+        assert(node==999 and y==0)
+        return o.writeHeight(x,z,target)
+    end
+    A.reset()
+    return rt,o,sync,calls
+end
+local rt,o,sync,calls=runtimeFixture()
+assert(not A.startAuthoritative(rt,true,o.region,q,"NO"))
+assert(not A.startAuthoritative(rt,false,o.region,q,"COPY"))
+g_currentMission.missionInfo.isMultiplayer=true
+assert(not A.startAuthoritative(rt,true,o.region,q,"COPY"))
+g_currentMission.missionInfo.isMultiplayer=false
+assert(A.startAuthoritative(rt,true,o.region,q,"COPY"))
+assert(calls()==0 and A.active())
+for tm=0,5000,16 do
+    g_currentMission.time=tm
+    A.update(rt,true);sync()
+    if not A.active() then break end
+end
+assert(not A.active() and A.lastTransaction.state=="READY_FOR_WORK" and calls()==6)
+assert(rt.geometryJournal.observationCount==3)
+for _,owner in pairs(rt.geometryJournal.observations) do assert(J.validPaidDown(owner)) end
+rt,o,sync,calls=runtimeFixture()
+assert(A.startAuthoritative(rt,true,o.region,q,"COPY"))
+A.update(rt,true);g_currentMission.time=16;A.update(rt,true)
+assert(calls()==1)
+RealismExtensionsTerrainNativeQueueProbe.stats.submissions=1
+g_currentMission.time=32;A.update(rt,true)
+assert(not A.active() and A.lastTransaction.state=="BLOCKED" and calls()==1)
+assert(rt.geometryJournal.observationCount==9 and not rt.geometryJournal.quarantined)
+rt,o,sync,calls=runtimeFixture()
+assert(A.startAuthoritative(rt,true,o.region,q,"COPY"))
+A.update(rt,true)
+RealismExtensionsLoadedContactRegistry={overlapsCircle=function()return false end}
+g_currentMission.time=16;A.update(rt,true)
+assert(not A.active() and calls()==0 and rt.geometryJournal.observationCount==0)
+A.reset()
 RealismExtensionsTerrainRuntime=nil;g_server=nil
-print("authoritative connected DOWN and save interruption: OK")
+print("authoritative connected DOWN, actual runtime adapter, and save interruption: OK")
