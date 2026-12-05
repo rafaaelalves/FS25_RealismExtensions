@@ -19,6 +19,21 @@ local function finite(v)
         and v ~= math.huge and v ~= -math.huge
 end
 
+-- Optional exact-pair proof of collision-settled DOWN chain.
+function Journal.validPaidDown(e)
+    if type(e)~="table" or e.owned~=true or not finite(e.paidQuantumM)
+        or not finite(e.paidDepthM) or not finite(e.paidSteps)
+        or not finite(e.preREHeightM) or not finite(e.observedHeightM) then return false end
+    local q,n=e.paidQuantumM,e.paidSteps
+    return q>=0.003 and q<=0.012 and n>=1 and n<=34 and n==math.floor(n)
+        and e.paidDepthM>0 and e.paidDepthM<=0.10
+        and e.paidDepthM==e.preREHeightM-e.observedHeightM
+        and math.abs(e.paidDepthM-n*q)<=n*0.000001
+end
+local function clearPaid(e)
+    e.paidQuantumM=nil;e.paidDepthM=nil;e.paidSteps=nil
+end
+
 local function unitForTerrain(terrain, fallback)
     local v
     -- C++/Luau bindings emit a script error even inside pcall when given nil.
@@ -497,6 +512,7 @@ function Journal:complete(token,successful,maxChangeIgnoreM)
             if self.observations[p.key]==nil then
                 self.observationCount=self.observationCount+1
             end
+            clearPaid(entry)
             self.observations[p.key]=entry
             local fence=self.recoveryFences[p.key]
             if fence~=nil then
@@ -747,6 +763,7 @@ function Journal:finishRecovery(token,success,maxChangeIgnoreM)
     local completed=safe and afterDeficit<=completedToleranceM
     local e=self.observations[token.targetKey]
     if e~=nil then
+        clearPaid(e)
         e.observedHeightM=target
         if not safe then
             -- Unsafe brush movement is not recovery evidence and
@@ -918,11 +935,14 @@ function Journal:exportSnapshot()
             unknown=unknown+1
             entry.owned=false
         end
+        if current~=entry.observedHeightM or not Journal.validPaidDown(entry)
+            or self.recoveryFences[key]~=nil then clearPaid(entry) end
         entry.observedHeightM=current
         cells[#cells+1]={
             key=key,x=entry.x,z=entry.z,
             preREHeightM=entry.preREHeightM,
-            observedHeightM=current,owned=entry.owned==true
+            observedHeightM=current,owned=entry.owned==true,
+            paidQuantumM=entry.paidQuantumM,paidDepthM=entry.paidDepthM,paidSteps=entry.paidSteps
         }
     end
     if #cells~=self.observationCount then
@@ -998,6 +1018,7 @@ function Journal:importSnapshot(snapshot)
         return self:quarantine("RECOVERY_FENCE_IMPORT_CAPACITY")
     end
     local loaded,fences={},{}
+    self.paidPairVerified=false
     local restored,rejected,legacyDowngraded,driftDowngraded=0,0,0,0
     local foreignDowngraded=0
     for _,cell in ipairs(snapshot.cells) do
@@ -1034,6 +1055,16 @@ function Journal:importSnapshot(snapshot)
                     owned=formerlyOwned and not legacyV1
                         and physicallyTrusted
                 }
+                if strict and (cell.paidQuantumM~=nil or cell.paidDepthM~=nil or cell.paidSteps~=nil) then
+                    if not Journal.validPaidDown(cell) then
+                        return self:quarantine("GEOMETRY_PAID_DOWN_MALFORMED")
+                    end
+                    if current==cell.observedHeightM and loaded[key].owned then
+                        loaded[key].paidQuantumM=cell.paidQuantumM
+                        loaded[key].paidDepthM=cell.paidDepthM
+                        loaded[key].paidSteps=cell.paidSteps
+                    end
+                end
                 if legacyV1 and formerlyOwned then
                     legacyDowngraded=legacyDowngraded+1
                 elseif formerlyOwned and not physicallyTrusted then
@@ -1117,6 +1148,9 @@ function Journal:importSnapshot(snapshot)
     for _ in pairs(loaded) do
         importedObservationCount=importedObservationCount+1
     end
+    for key in pairs(fences) do
+        if loaded[key] then clearPaid(loaded[key]) end
+    end
     self.observations=loaded
     self.observationCount=importedObservationCount
     self.recoveryFences=fences
@@ -1134,6 +1168,7 @@ function Journal:importSnapshot(snapshot)
 end
 
 function Journal:reset()
+    self.paidPairVerified=false
     self.quarantined=false
     self.quarantineReason=nil
     self.recoveryFenceCount=0

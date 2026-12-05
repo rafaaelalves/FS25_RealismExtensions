@@ -51,7 +51,7 @@ function P.new(o)
     -- The planner and executor must use the same exact canonical q.
     q=f.hypothesisQuantumM
     local self=setmetatable({state="READY",calls=0,settled=0,points={},grid={},
-        q=q,unit=u,live=live,planner=planner,region=region,
+        q=q,unit=u,live=live,planner=planner,region=region,settledDownSequences={},
         terrain=live.terrain,mapId=cal.mapId,started=ctx.nowMs,
         maxDurationMs=60000,authorizesProductionWrite=false,discardCopy=true},
         {__index=P})
@@ -233,6 +233,9 @@ function P:update(now)
         local ok,why=self.sequence:update(now)
         if not ok then return false,why end
         if self.sequence.state=="COMPLETE" then
+            self.settledDownSequences[#self.settledDownSequences+1]=self.sequence
+            local sealed,err=self.b:sealSettledDown(self.j,self.vertex.key,self.settledDownSequences)
+            if not sealed then return false,err end
             self.settled=self.settled+1
             self.sequence=nil
             if self.calls==self.limit then self.state="READY_FOR_WORK"

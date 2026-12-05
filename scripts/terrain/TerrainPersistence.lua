@@ -77,6 +77,7 @@ local H_FLOAT={"preDeformHeightM","rutDepthM","longitudinalShearDistanceM",
     "lateralShearDistanceM","slipExcavationDistanceM","deformationExposure"}
 local H_INT={"passCount","maintenanceAgePeriods"}
 local C_NUM={"x","z","preREHeightM","observedHeightM"}
+local C_PAID={"paidQuantumM","paidDepthM","paidSteps"}
 local F_NUM={"x","z","originalY","observedHeightM"}
 local F_BOOL={"completed","trusted","accounted"}
 local MAX_ROWS=500000
@@ -163,6 +164,12 @@ local function payloads(h,g)
     for _,c in ipairs(g.cells) do
         local a=copyNumbers(c,C_NUM)
         a.owned=c.owned==true
+        for _,field in ipairs(C_PAID) do
+            if c[field]~=nil then numberText(c[field]);a[field]=c[field] end
+        end
+        if a.paidQuantumM~=nil or a.paidDepthM~=nil or a.paidSteps~=nil then
+            if not RealismExtensionsTerrainGeometryJournal.validPaidDown(a) then error("PAIR_PAID_DOWN_INVALID") end
+        end
         gs.cells[#gs.cells+1]=a
     end
     for _,f in ipairs(g.fences) do
@@ -201,6 +208,7 @@ local function writeExactMember(path,root,id,map,snapshot,geometry)
             for i,c in ipairs(snapshot.cells) do
                 local k=string.format("%s.cells.cell(%d)",root,i-1)
                 for _,field in ipairs(C_NUM) do n(k.."#"..field,c[field]) end
+                for _,field in ipairs(C_PAID) do if c[field]~=nil then n(k.."#"..field,c[field]) end end
                 b(k.."#owned",c.owned)
             end
             for i,f in ipairs(snapshot.fences) do
@@ -260,7 +268,12 @@ local function readExactMember(path,root,id,geometry)
                 if #snap.cells>=count then error("PAIR_CELL_COUNT_MISMATCH") end
                 local a={}
                 for _,field in ipairs(C_NUM) do a[field]=exactNumber(xml,k.."#"..field) end
-                a.owned=exactBool(xml,k.."#owned");snap.cells[#snap.cells+1]=a
+                a.owned=exactBool(xml,k.."#owned")
+                for _,field in ipairs(C_PAID) do a[field]=exactNumber(xml,k.."#"..field,true) end
+                if a.paidQuantumM~=nil or a.paidDepthM~=nil or a.paidSteps~=nil then
+                    if not RealismExtensionsTerrainGeometryJournal.validPaidDown(a) then error("PAIR_PAID_DOWN_INVALID") end
+                end
+                snap.cells[#snap.cells+1]=a
             end)
             xml:iterate(root..".recoveryFences.fence",function(_,k)
                 if #snap.fences>=fc then error("PAIR_FENCE_COUNT_MISMATCH") end
@@ -935,7 +948,9 @@ function Persistence.loadGeometryJournal(missionInfo,journal,geometryExpected)
             journal:quarantine("GEOMETRY_MAP_ID_MISMATCH")
             return false,"geometry journal map identity mismatch"
         end
-        return journal:importSnapshot(pair.geometry)
+        local ok,n,rejected=journal:importSnapshot(pair.geometry)
+        journal.paidPairVerified=ok==true and not journal.quarantined
+        return ok,n,rejected
     end
     local path=Persistence.getGeometryPath(missionInfo)
     if path==nil or fileExists(path)~=true then

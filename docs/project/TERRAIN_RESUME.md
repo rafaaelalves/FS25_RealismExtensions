@@ -2,6 +2,10 @@
 
 This is a navigation and decision checkpoint, not a replacement for the chronological evidence in [CURRENT_HANDOFF.md](CURRENT_HANDOFF.md). Read both before changing terrain code. Recheck live GitHub head, CI and PR status; historical build IDs below are not promises that they remain latest.
 
+## 05-Dec-2026 — settled DOWN paid-depth persistence (CI pending)
+
+Add optional exact-pair fingerprint-bound paidQuantumM/paidDepthM/paidSteps to existing geometry rows; no new file or change to old empty/legacy pair hash. Only complete actual collision-settled DOWN sequence chain from immutable original height and matching committed ledger can seal. Regional private pilot seals each prefix, remains private/non-persistable by runtime save guard. Generic movement/recovery removes seal; export/import exact native height and no fence required. Reconstruct explicit recovery-only budget from exact matched pair and exact height/map/q, no old demand/debt or tickets; no runtime installation or live production authority. Bare/legacy snapshots cannot bootstrap. Harness stages real candidate + settled sequence, promotes and reloads pair, verifies exact paid depth, refusal before collision settlement, tamper, foreign edit, mismatched q and replay. Partial UP durable continuation still pending; do not promote private trial ledger or ask for gameplay yet. RC/main unchanged.
+
 ## 04-Dec-2026 — swept contact through the integrated research lifecycle (CI PASS)
 
 Functional head 2c885a17e70b94add43dd0b38fb16cf49f70a72b, [CI #1963](https://github.com/rafaaelalves/FS25_RealismExtensions/actions/runs/47413442309) completed SUCCESS (all harnesses and ZIP). PR CI #1964 also PASS. [Artifact](https://github.com/rafaaelalves/FS25_RealismExtensions/actions/runs/47413442309/artifacts/15882473679). No live proof. User continues ordinary #1955 SHADOW gameplay, no testing requested or need to upgrade now. Next focus paid native geometry persistence/reconciliation and realistic depth envelope, not repeating synthetic cycle. Do not transfer private pilot ownership into career.

@@ -528,6 +528,71 @@ assert(files[sm]==savedMarker and files[dm] and P.inspectSavePair(dest)=="CONFLI
 P.resetSaveSession()
 assert(not P.saveSession(dest,h,journal,true))
 g_currentMission={missionInfo=info}
+-- Exact staged pair must carry ONLY collision-settled paid geometry.
+dofile("scripts/terrain/TerrainQuantizedHeightBudget.lua")
+dofile("scripts/terrain/TerrainAbsoluteVertexCandidate.lua")
+dofile("scripts/terrain/TerrainMainSettledSequence.lua")
+local B=RealismExtensionsTerrainQuantizedHeightBudget
+local D=RealismExtensionsTerrainAbsoluteVertexCandidate
+local S=RealismExtensionsTerrainMainSettledSequence
+local q=255/65535
+local measured=0.0038909912109375
+local py=140
+local heights={}
+local function get(x,z) return heights[tostring(x)..":"..tostring(z)] or py end
+local paidJ=geoApi.new(42,{unitM=1,sample=get})
+local paidB=assert(B.new({quantumM=q,clock=function()return 1000 end}))
+local candidate=assert(D.new({journal=paidJ,budget=paidB,explicitWrite=true,
+    verifyExclusive=function()return true end,writeHeight=function(x,z,target)
+        heights[tostring(x)..":"..tostring(z)]=get(x,z)-measured;return true end}))
+local seq=assert(S.new({unitM=1,quantumM=q,explicitResearchPermission=true,
+    disposableSaveConfirmed=true,privateLedgerConfirmed=true,measuredSingleDown=true,
+    steps={{x=10,z=20,beforeY=py,afterY=py-q,direction="DOWN"}},
+    verifyExclusive=function()return true end,readHeight=get,
+    scanRay=function(x,z,u)
+        local out={x=x,z=z,unitM=u,valid=9,state="OBSERVED",points={}}
+        for dx=-1,1 do for dz=-1,1 do
+            local a,b=x+dx,z+dz
+            out.points[#out.points+1]={x=a,z=b,mainY=get(a,b),rayY=get(a,b),spanM=0}
+        end end
+        return out
+    end,applyVerifiedStep=function()return candidate:applyOne(10,20,q,"CUMULATIVE") end}))
+assert(seq:update(1000))
+assert(not paidB:sealSettledDown(paidJ,"10:20",{seq}))
+for _,ms in ipairs({1016,1066,1116,1132}) do assert(seq:update(ms)) end
+assert(seq.state=="COMPLETE")
+assert(paidB:sealSettledDown(paidJ,"10:20",{seq}))
+assert(paidJ.observations["10:20"].paidDepthM==measured)
+-- Stage and promote as GIANTS would; reconstruct only from exact pair.
+begin(nil,nil)
+assert(P.saveSession(dest,empty,paidJ,true))
+promote()
+local loadedPaid=geoApi.new(42,{unitM=1,sample=get})
+assert(P.loadGeometryJournal(owner,loadedPaid,true))
+local restoredPaid=assert(B.new({quantumM=q}))
+assert(restoredPaid:seedSettledPersisted(loadedPaid,"10:20"))
+local item=restoredPaid.entries["10:20"]
+assert(item.committedM==measured and item.debtM==0 and item.demandTargetM==measured)
+assert(not restoredPaid:requestTarget("10:20",2*q,0.1))
+assert(restoredPaid:preflightRecovery("10:20",measured,q))
+assert(not restoredPaid:seedSettledPersisted(loadedPaid,"10:20"))
+assert(not assert(B.new({quantumM=0.004})):seedSettledPersisted(loadedPaid,"10:20"))
+local bare=geoApi.new(42,{unitM=1,sample=get})
+assert(bare:importSnapshot(assert(loadedPaid:exportSnapshot())))
+assert(not assert(B.new({quantumM=q})):seedSettledPersisted(bare,"10:20"))
+local paidField=P.GEOMETRY_ROOT..".cells.cell(0)#paidDepthM"
+local oldPaid=files[sg][paidField]
+assert(oldPaid~=nil)
+files[sg][paidField]=nil
+assert(P.inspectSavePair(owner)=="CONFLICT")
+files[sg][paidField]=oldPaid
+assert(P.inspectSavePair(owner)=="MATCHED")
+heights["10:20"]=get(10,20)+0.00000006
+local drifted=geoApi.new(42,{unitM=1,sample=get})
+assert(P.loadGeometryJournal(owner,drifted,true))
+assert(not assert(B.new({quantumM=q})):seedSettledPersisted(drifted,"10:20"))
+assert(drifted.observations["10:20"].paidDepthM==nil)
+g_currentMission={missionInfo=info}
 -- Clients never write authoritative history or geometry journal.
 g_server=nil
 local clientOk=RealismExtensionsTerrainPersistence.save(g_currentMission.missionInfo,h)

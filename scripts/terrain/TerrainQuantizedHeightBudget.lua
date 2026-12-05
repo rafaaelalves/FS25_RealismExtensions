@@ -121,6 +121,7 @@ function Model:requestTarget(key,cumulativeDepthM,remainingGeometryBudgetM,epoch
         self.entries[key]=item
     end
     if item.mode~="TARGET" then return nil,"MIXED_DEBT_CONTRACT" end
+    if item.restoredRecoveryOnly then return nil,"PERSISTED_PAID_DOWN_RECOVERY_ONLY" end
     if item.pending~=nil then return nil,"VERTEX_PENDING" end
     if item.recoveryEpochPending then
         -- Old wheel/model demand remains invalid, even if it asks for
@@ -216,6 +217,77 @@ function Model:seedOwnedTarget(key,committedDepthM)
     self.stats.ownedTargetSeededM=
         (self.stats.ownedTargetSeededM or 0)+committedDepthM
     return true,"OWNED_GEOMETRY_SEEDED"
+end
+
+-- Seal a continuous chain of actual completed collision-settled DOWN
+-- sequences from immutable original height. No actuator authorization.
+function Model:sealSettledDown(journal,key,sequences)
+    local S=RealismExtensionsTerrainMainSettledSequence
+    local J=RealismExtensionsTerrainGeometryJournal
+    if self.quarantined or not S or not J or type(journal)~="table"
+        or journal.quarantined or journal.pendingCount~=0 or journal.reservedObservationSlots~=0
+        or type(key)~="string" or type(sequences)~="table" or #sequences<1 or #sequences>34
+        or journal.recoveryFences[key] or journal.recoveryProofs[key] then
+        return false,"PAID_SEAL_CONTEXT_INVALID"
+    end
+    local e,item=journal.observations[key],self.entries[key]
+    if not e or e.owned~=true or not item or item.mode~="TARGET"
+        or item.pending or item.recoveryEpochPending or item.epochTicket
+        or item.restoredRecoveryOnly or journal:getHeight(e.x,e.z)~=e.observedHeightM then
+        return false,"PAID_SEAL_REFERENCE_UNVERIFIED"
+    end
+    local y=e.preREHeightM
+    local count=0
+    for _,seq in ipairs(sequences) do
+        if getmetatable(seq)==nil or getmetatable(seq).__index~=S or seq.state~="COMPLETE"
+            or seq.q~=self.quantumM or seq.unit~=journal.unitM or #seq.steps~=#seq.receipts
+            or seq.settled~=#seq.steps or seq.verified~=#seq.steps or seq.attempts~=#seq.steps then
+            return false,"PAID_SEAL_SETTLEMENT_REQUIRED"
+        end
+        for i,step in ipairs(seq.steps) do
+            local receipt=seq.receipts[i]
+            if step.direction~="DOWN" or step.key~=key or step.x~=e.x or step.z~=e.z
+                or not receipt or receipt.collisionSettled~=true or receipt.beforeY~=y
+                or receipt.afterY~=step.afterY or receipt.beforeY~=step.beforeY
+                or not finite(receipt.confirmedMs) or receipt.confirmedMs<100
+                or not finite(receipt.afterY) or receipt.afterY>=y
+                or math.abs(y-receipt.afterY-self.quantumM)>0.000001
+                or y-receipt.afterY>self.quantumM+0.000000001 then
+                return false,"PAID_SEAL_CHAIN_MISMATCH"
+            end
+            y=receipt.afterY;count=count+1
+        end
+    end
+    local depth=e.preREHeightM-y
+    if y~=e.observedHeightM or item.committedM~=depth or count>34
+        or not finite(depth) or depth<=0 or depth>math.min(0.10,self.maxDebtM) then
+        return false,"PAID_SEAL_LEDGER_MISMATCH"
+    end
+    e.paidQuantumM=self.quantumM;e.paidDepthM=depth;e.paidSteps=count
+    if not J.validPaidDown(e) then
+        e.paidQuantumM=nil;e.paidDepthM=nil;e.paidSteps=nil
+        return false,"PAID_SEAL_INVALID"
+    end
+    return true,"PAID_DOWN_SEALED"
+end
+
+-- Restore only measured depth from exact paired import. No old debt,
+-- tickets, or pass credit. This budget is explicitly recovery-only.
+function Model:seedSettledPersisted(journal,key)
+    local J=RealismExtensionsTerrainGeometryJournal
+    if self.quarantined or not J or type(journal)~="table"
+        or journal.quarantined or journal.paidPairVerified~=true
+        or journal.pendingCount~=0 or journal.reservedObservationSlots~=0
+        or type(key)~="string" or self.entries[key] or journal.recoveryFences[key]
+        or journal.recoveryProofs[key] then return false,"PERSISTED_PAID_CONTEXT_UNVERIFIED" end
+    local e=journal.observations[key]
+    if not J.validPaidDown(e) or e.paidQuantumM~=self.quantumM
+        or journal:getHeight(e.x,e.z)~=e.observedHeightM
+        or e.paidDepthM>self.maxDebtM then return false,"PERSISTED_PAID_REFERENCE_UNVERIFIED" end
+    local ok,why=self:seedOwnedTarget(key,e.paidDepthM)
+    if not ok then return false,why end
+    self.entries[key].restoredRecoveryOnly=true
+    return true,"PERSISTED_PAID_DOWN_RESTORED"
 end
 
 -- Apply only a ONE-SHOT receipt issued by the geometry journal from
