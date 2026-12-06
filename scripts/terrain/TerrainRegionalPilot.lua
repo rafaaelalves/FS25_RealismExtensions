@@ -5,7 +5,8 @@
 RealismExtensionsTerrainRegionalPilot =
     RealismExtensionsTerrainRegionalPilot or {}
 local P=RealismExtensionsTerrainRegionalPilot
-P.VERSION=6
+P.VERSION=7
+P.CAREER_RECOVERY_WAIT_MS=1800000
 local function finite(n)return type(n)=="number" and n==n and math.abs(n)~=math.huge end
 local function key(x,z)return tostring(x)..":"..tostring(z) end
 local function yes(fn,...)
@@ -433,19 +434,39 @@ local function newPilot(o,careerRuntime)
         self.workBoundary=now;self.recoveryCalls=0;self.recoverySettled=0
         self.preDamage={}
         for _,p in ipairs(self.points) do self.preDamage[p.key]=p.original end
-        self.maxDurationMs=600000
+        self.maxDurationMs=authoritative and P.CAREER_RECOVERY_WAIT_MS or 600000
+        if authoritative then self.started=now end
         self.state="WAIT_WORK"
         return true,self.state
     end
     function self:observeMultiWork(op,passId)
         if self.state~="WAIT_WORK" or not finite(op and op.nowMs)
             or op.nowMs<=self.workBoundary then return nil,"MULTI_WORK_BOUNDARY" end
-        return self.work.observe(op,passId,self.j)
+        local updates,why=self.work.observe(op,passId,self.j)
+        self.workEvents=(self.workEvents or 0)+1
+        if not updates then
+            self.workRefusals=(self.workRefusals or 0)+1
+            self.lastWorkRefusal=why
+        else
+            local hit=false
+            for _,v in ipairs(updates) do
+                local point=self.grid[v.key]
+                if workKeys[v.key] and point and finite(v.coverage01) then
+                    point.peakWorkCoverage=math.max(point.peakWorkCoverage or 0,v.coverage01)
+                    hit=true
+                end
+            end
+            if hit then self.workHitEvents=(self.workHitEvents or 0)+1 end
+        end
+        return updates,why
     end
     function self:closeMultiWork(vehicle,kind,summary)
         if self.state~="WAIT_WORK" or not finite(summary and summary.startedMs)
             or summary.startedMs<=self.workBoundary then return 0 end
-        return self.work.closePass(vehicle,kind,summary)
+        local count=self.work.closePass(vehicle,kind,summary)
+        self.workClosedPasses=(self.workClosedPasses or 0)+1
+        self.workCreditedVertices=(self.workCreditedVertices or 0)+count
+        return count
     end
     local function recoveryLedger()
         if self.j.quarantined or self.b.quarantined or self.j.pendingCount~=0
@@ -602,7 +623,7 @@ local function newPilot(o,careerRuntime)
         end
         self.workBoundary=ctx.nowMs;self.lastClock=ctx.nowMs
         self.recoveryCalls=0;self.recoverySettled=0
-        self.maxDurationMs=600000
+        self.maxDurationMs=P.CAREER_RECOVERY_WAIT_MS
         self.state="WAIT_WORK"
         -- No historical halo snapshot is synthesized on reload.
         if not recoveryLedger() or not context() then return nil,"PILOT_RESUME_REFERENCE_CHANGED" end
@@ -644,6 +665,7 @@ function P:update(now)
     if self.state=="WAIT_WORK" or self.state=="RECOVERING" then
         local ok,accepted,why=pcall(self.advanceMultiRecovery,self,now)
         if not ok then return self:abort(tostring(accepted)) end
+        self.recoveryGate=why
         return accepted,why
     end
     local function advance()
@@ -681,14 +703,24 @@ end
 function P:status()
     local vertices={}
     for _,p in ipairs(self.selected) do
-        vertices[#vertices+1]={key=p.key,calls=p.calls,settled=p.settled,
-            plannedCalls=p.cap,depthM=p.original-p.y}
+        local credit
+        if self.work and p.y~=p.original then credit=self.work.previewCredit(self.j,p.key,self.q) end
+        vertices[#vertices+1]={key=p.key,x=p.x,z=p.z,calls=p.calls,settled=p.settled,
+            plannedCalls=p.cap,depthM=p.original-p.y,
+            peakWorkCoverage=p.peakWorkCoverage or 0,creditM=credit and credit.creditM or 0,
+            creditPasses=credit and credit.passes or 0}
     end
     return {state=self.state,reason=self.reason,key=self.vertex.key,
         selectedVertices=#vertices,vertices=vertices,
         recoveryCalls=self.recoveryCalls or 0,recoverySettled=self.recoverySettled or 0,
         nativeCalls=self.calls,settled=self.settled,plannedCalls=self.limit,
         measuredDepthM=self.vertex.original-self.vertex.y,
+        recoveryGate=self.recoveryGate,workEvents=self.workEvents or 0,
+        workHitEvents=self.workHitEvents or 0,workRefusals=self.workRefusals or 0,
+        lastWorkRefusal=self.lastWorkRefusal,workClosedPasses=self.workClosedPasses or 0,
+        workCreditedVertices=self.workCreditedVertices or 0,
+        workRejectedCredits=self.work and self.work.stats.creditRejected or 0,
+        remainingMs=math.max(0,self.maxDurationMs-((self.lastClock or self.started)-self.started)),
         authorizesProductionWrite=false,discardCopy=true}
 end
 return P

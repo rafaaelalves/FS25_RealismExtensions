@@ -112,7 +112,7 @@ function A.beforeSave()
     return not t.pilot.j.quarantined
 end
 function A.reset()
-    if A.transaction then A.beforeSave() end
+    if A.transaction or A.copySession then A.beforeSave() end
     A.current=nil;A.lastTransaction=nil;A.lastCopy=nil
 end
 local function startAuthoritative(rt,loaded,report,quantum,confirmation,resume)
@@ -246,6 +246,10 @@ function A.advanceAuthoritative()
             or s.reportedDown~=v.settled or s.reportedUp~=v.recoverySettled then
             logCopy(s,gate)
             s.reportedDown=v.settled;s.reportedUp=v.recoverySettled
+        end
+        if v.state=="WAIT_WORK" and (not s.lastWorkReportMs or t.mission.time-s.lastWorkReportMs>=30000) then
+            s.lastWorkReportMs=t.mission.time
+            print("RE Terrain Career COPY | "..A.copyStatus())
         end
     end
     if not ok or not accepted or t.pilot.state=="COMPLETE" then
@@ -455,17 +459,47 @@ function A.copyStatus()
     local last=A.lastCopy
     local v=t and t.pilot:status() or A.lastTransaction
     local targets={}
-    if t then
-        for _,p in ipairs(t.pilot.selected) do
-            targets[#targets+1]=string.format("(%.2f,%.2f depth=%.2fmm)",p.x,p.z,(p.original-p.y)*1000)
+    local m=g_currentMission
+    local vehicle,x,z
+    if t and m==t.mission then
+        -- Diagnostics only: never use this position to authorize writes.
+        -- Some HUD mods display different coordinates; world displacement
+        -- is independent of the minimap's coordinate convention.
+        if type(m.getControlledVehicle)=="function" then
+            local ok,v=pcall(m.getControlledVehicle,m)
+            if ok then vehicle=v end
+        end
+        vehicle=vehicle or m.controlledVehicle
+        if type(vehicle)=="table" and vehicle.rootNode and type(getWorldTranslation)=="function" then
+            local ok,vx,vy,vz=pcall(getWorldTranslation,vehicle.rootNode)
+            if ok and finite(vx) and finite(vz) then x,z=vx,vz end
         end
     end
-    return string.format("CAREER COPY state=%s gate=%s checked=%d refused=%d region=%s transaction=%s DOWN=%d/%d UP=%d/%d targets_world_m=%s",
+    local half
+    if m and m.terrainRootNode and type(getTerrainSize)=="function" then
+        local ok,size=pcall(getTerrainSize,m.terrainRootNode)
+        if ok and finite(size) and size>0 then half=size/2 end
+    end
+    for _,p in ipairs(v and v.vertices or {}) do
+        local label=string.format("(%.2f,%.2f depth=%.2fmm peakCoverage=%.0f%% credit=%.3fmm passes=%d",
+            p.x,p.z,p.depthM*1000,(p.peakWorkCoverage or 0)*100,(p.creditM or 0)*1000,p.creditPasses or 0)
+        if half then label=label..string.format(" standardMap=%.2f,%.2f",p.x+half,p.z+half) end
+        if x then
+            local dx,dz=p.x-x,p.z-z
+            label=label..string.format(" distance=%.1fm deltaX=%+.1f deltaZ=%+.1f",math.sqrt(dx*dx+dz*dz),dx,dz)
+        end
+        targets[#targets+1]=label..")"
+    end
+    return string.format("CAREER COPY state=%s gate=%s checked=%d refused=%d region=%s transaction=%s DOWN=%d/%d UP=%d/%d targets_world_m=%s workGate=%s workEvents=%d localHitEvents=%d refusedWork=%d lastRefusal=%s closedPasses=%d creditedVertices=%d rejectedCredits=%d remainingSec=%.0f",
         s and s.phase or last and last.state or "OFF",s and s.gate or last and last.reason or "-",
         s and s.checked or last and last.checked or 0,s and s.refused or last and last.refused or 0,
         s and s.region or last and last.region or "-",v and v.state or "-",
         v and v.settled or 0,v and v.nativeCalls or 0,v and v.recoverySettled or 0,v and v.recoveryCalls or 0,
-        #targets>0 and table.concat(targets,",") or "-")
+        #targets>0 and table.concat(targets,",") or "-",
+        v and v.recoveryGate or "-",v and v.workEvents or 0,v and v.workHitEvents or 0,
+        v and v.workRefusals or 0,v and v.lastWorkRefusal or "-",v and v.workClosedPasses or 0,
+        v and v.workCreditedVertices or 0,v and v.workRejectedCredits or 0,
+        (v and v.remainingMs or 0)/1000)
 end
 function A.update(rt,loaded)
     if A.copySession and A.transaction then

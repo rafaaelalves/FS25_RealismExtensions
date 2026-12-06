@@ -307,6 +307,19 @@ for _,owner in pairs(rt.geometryJournal.observations) do assert(J.validPaidDown(
     local now=g_currentMission.time
     local active=0
     local tracker=RealismExtensionsTerrainPassTracker
+    -- The COPY recovery window must survive ordinary field preparation,
+    -- without permitting any writes merely because time has elapsed.
+    now=now+601000;g_currentMission.time=now
+    A.update(rt,true)
+    assert(A.active() and p.state=="WAIT_WORK" and calls()==6)
+    g_currentMission.controlledVehicle={rootNode=1}
+    local oldSize=getTerrainSize
+    getTerrainSize=function()return 2048 end
+    local diagnostic=A.copyStatus()
+    assert(diagnostic:find("standardMap=",1,true) and diagnostic:find("distance=",1,true))
+    assert(diagnostic:find("localHitEvents=0",1,true))
+    getTerrainSize=oldSize
+    g_currentMission.controlledVehicle=nil
     tracker.getDiagnostics=function()return {passActive=active,shadowCloseErrors=0} end
     local id=0
     local function tick()
@@ -328,6 +341,9 @@ for _,owner in pairs(rt.geometryJournal.observations) do assert(J.validPaidDown(
         assert(A.closeWork(vehicle,"CULTIVATOR",{passId=id,reason="INACTIVE",
             startedMs=start,lastActiveMs=now,distanceM=1.2})==1)
         active=0
+        local s=p:status()
+        assert(s.workEvents>0 and s.workHitEvents>0 and s.workCreditedVertices>0)
+        assert(A.copyStatus():find("peakCoverage=100%",1,true))
     end
     local function settle()
         local goal=p.recoverySettled+1
