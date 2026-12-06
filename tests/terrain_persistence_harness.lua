@@ -814,7 +814,7 @@ heights["11:20"]=py-measured
     local oneB=assert(B.new({quantumM=q,clock=function()return 9500 end}))
     local oneD=assert(D.new({journal=oneJ,budget=oneB,explicitWrite=true,
         verifyExclusive=function()return true end,
-        writeHeight=function(x,z,target)heights["12:20"]=get(x,z)-measured;return true end}))
+        writeHeight=function(x,z,target)heights[x..":"..z]=get(x,z)-measured;return true end}))
     local one=assert(S.new({unitM=1,quantumM=q,explicitResearchPermission=true,
         disposableSaveConfirmed=true,privateLedgerConfirmed=true,measuredSingleDown=true,
         steps={{x=12,z=20,beforeY=py,afterY=py-q,direction="DOWN"}},
@@ -822,6 +822,18 @@ heights["11:20"]=py-measured
         applyVerifiedStep=function()return oneD:applyOne(12,20,q,"CUMULATIVE") end}))
     for _,dt in ipairs({0,16,66,116,132}) do assert(one:update(9500+dt)) end
     assert(oneB:sealSettledDown(oneJ,"12:20",{one}))
+    -- Also persist a full two-step DOWN that has never been cultivated.
+    local chain={}
+    for n=1,2 do
+        local y=get(11,21)
+        local s=assert(S.new({unitM=1,quantumM=q,explicitResearchPermission=true,
+            disposableSaveConfirmed=true,privateLedgerConfirmed=true,measuredSingleDown=true,
+            steps={{x=11,z=21,beforeY=y,afterY=y-q,direction="DOWN"}},
+            verifyExclusive=function()return true end,readHeight=get,scanRay=seq.scanRay,
+            applyVerifiedStep=function()return oneD:applyOne(11,21,n*q,"CUMULATIVE") end}))
+        for _,dt in ipairs({0,16,66,116,132}) do assert(s:update(9800+n*200+dt)) end
+        chain[#chain+1]=s;assert(oneB:sealSettledDown(oneJ,"11:21",chain))
+    end
     begin(files[sh],files[sg]);assert(P.saveSession(dest,empty,oneJ,true));promote()
     local loaded=geoApi.new(42,{unitM=1,sample=get})
     assert(P.loadGeometryJournal(owner,loaded,true))
@@ -851,7 +863,7 @@ heights["11:20"]=py-measured
     local ok,why=A.resumeAuthoritative(rt,true,11,20,q,"COPY")
     assert(ok,why)
     local pilot=A.transaction.pilot
-    assert(pilot.resumed and pilot.j==loaded and pilot.state=="WAIT_WORK" and #pilot.selected==2)
+    assert(pilot.resumed and pilot.j==loaded and pilot.state=="WAIT_WORK" and #pilot.selected==3)
     assert(not pilot.work.previewCredit(loaded,"11:20",q))
     assert(not pilot.work.previewCredit(loaded,"12:20",q))
     assert(not pilot.b:requestTarget("12:20",2*q,0.1))
@@ -859,10 +871,12 @@ heights["11:20"]=py-measured
     assert(calls==0)
     local now=g_currentMission.time
     getWorldTranslation=function()return travel,0,0 end
-    for id,x in ipairs({11,12}) do
+    for id,point in ipairs({{11,20},{12,20},{11,21},{11,21}}) do
+        local x,z=point[1],point[2]
+        local k=x..":"..z
         RealismExtensionsTerrainPassTracker.started=id
         local start=now+300
-        op.geometry.xs=x-0.5
+        op.geometry.xs=x-0.5;op.geometry.zs=z-0.5
         for i=0,2 do now=start+i*300;g_currentMission.time=now;op.nowMs=now;travel=travel+0.5
             assert(A.observeWork(op,id)) end
         assert(A.closeWork(vehicle,"CULTIVATOR",{passId=id,reason="INACTIVE",
@@ -875,9 +889,17 @@ heights["11:20"]=py-measured
             now=now+16;g_currentMission.time=now;A.update(rt,true)
         end
         assert(pilot.recoverySettled==id,pilot.reason or pilot.state)
-        assert(get(x,20)==py and geoApi.validPaidCompleted(loaded.recoveryFences[x..":20"]))
+        if id==3 then
+            assert(get(x,z)==py-measured and geoApi.validPaidPartial(loaded.recoveryFences[k]))
+            assert(pilot.work.persistedPartialReference(loaded,k,pilot.b))
+            -- An idle tick may not spend the rest of the same pass.
+            for _=1,50 do now=now+16;g_currentMission.time=now;A.update(rt,true) end
+            assert(calls==3 and A.active())
+        else
+            assert(get(x,z)==py and geoApi.validPaidCompleted(loaded.recoveryFences[k]))
+        end
     end
-    assert(not A.active() and calls==2 and A.lastTransaction.state=="COMPLETE")
+    assert(not A.active() and calls==4 and A.lastTransaction.state=="COMPLETE")
     assert(not loaded.quarantined and loaded.observations["100:100"].owned==false)
     getWorldTranslation=previousTranslation
     RealismExtensionsTerrainRuntime=nil;A.reset()
@@ -886,7 +908,8 @@ heights["11:20"]=py-measured
     local done=geoApi.new(42,{unitM=1,sample=get})
     assert(P.loadGeometryJournal(owner,done,true))
     for x=10,12 do assert(geoApi.validPaidCompleted(done.recoveryFences[x..":20"])) end
-    print("authoritative mixed paired restart: exact terminal recovery PASS")
+    assert(geoApi.validPaidCompleted(done.recoveryFences["11:21"]))
+    print("authoritative mixed paired restart: exact terminal and resumed two-step recovery PASS")
 end)()
 g_currentMission={missionInfo=info}
 -- Clients never write authoritative history or geometry journal.

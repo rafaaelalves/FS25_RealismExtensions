@@ -248,7 +248,10 @@ local function newPilot(o,careerRuntime)
     self.j=authoritative and live or J.new(self.terrain,{unitM=u,maxObservations=81,maxRecoveryFences=multi and 4 or 1,
         sample=function(x,z)return live:getHeight(x,z) end})
     self.b=assert(B.new({quantumM=q,toleranceM=0.00005,
-        clock=resume and function()return ctx.nowMs end or nil}))
+        clock=resume and function()
+            local current=o.getContext()
+            return current.nowMs
+        end or nil}))
     if resume then
         for _,point in ipairs(self.points) do
             if included[point.key] then

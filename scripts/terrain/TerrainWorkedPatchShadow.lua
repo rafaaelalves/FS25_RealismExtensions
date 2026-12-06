@@ -568,7 +568,12 @@ function W.transferVerifiedPrefix(j,b,receipts,nowMs)
             local f=s.fence
             continuations[k]={fence=f,owner=c.owner,budget=b,item=s.item,
                 anchor=s.anchor,x=f.x,z=f.z,originalY=c.originalY,
-                afterY=s.y,depthM=s.depth,lastRaiseM=s.lastRaiseM,passesAtTransfer=c.passes}
+                afterY=s.y,depthM=s.depth,lastRaiseM=s.lastRaiseM,passesAtTransfer=c.passes,
+                -- A resumed DOWN may now become partial in this session.
+                -- No historical halo snapshot: use the new settled seal
+                -- together with the original matched-pair budget binding.
+                restoredPair=careerBound(j,b) and j.paidPairVerified==true
+                    and s.item.restoredRecoveryOnly==true}
             c.beforeY=s.y;c.depthM=s.depth;c.creditM=math.min(s.balance,s.depth)
             c.lastEndMs=nowMs
         end
