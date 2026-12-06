@@ -229,6 +229,18 @@ function A.advanceAuthoritative()
         local began,reason=t.pilot:beginMultiRecovery(t.mission.time)
         if not began then t.pilot:abort(reason);accepted=false end
     end
+    local s=A.copySession
+    if s then
+        local v=t.pilot:status()
+        local gate=string.format("%s region=%s DOWN=%d/%d UP=%d/%d",
+            v.state,s.region or "-",v.settled,v.nativeCalls,v.recoverySettled,v.recoveryCalls)
+        -- Only emit confirmed progress or phase changes, not every frame.
+        if v.state=="WAIT_WORK" or v.state=="COMPLETE" or v.state=="BLOCKED"
+            or s.reportedDown~=v.settled or s.reportedUp~=v.recoverySettled then
+            logCopy(s,gate)
+            s.reportedDown=v.settled;s.reportedUp=v.recoverySettled
+        end
+    end
     if not ok or not accepted or t.pilot.state=="COMPLETE" then
         A.lastTransaction=t.pilot:status()
         A.transaction=nil
@@ -423,18 +435,30 @@ local function copySearch(s,rt,loaded)
     if not ok then copyDrop(s,why);return end
     s.phase="TRANSACTION";s.mode=c.resume and "RECOVERY" or "DOWN_AND_RECOVERY"
     s.candidate=nil
-    logCopy(s,"SELECTED "..s.region.." "..s.mode.."; no second region will be armed")
+    local targets={}
+    for _,v in ipairs(A.transaction.pilot.selected) do
+        targets[#targets+1]=string.format("(x=%.2f,z=%.2f)",v.x,v.z)
+    end
+    logCopy(s,"SELECTED "..s.region.." "..s.mode.." targets_world_m="..table.concat(targets,",")
+        .."; no second region will be armed")
 end
 function A.copyStatus()
     local s=A.copySession
     local t=A.transaction
     local last=A.lastCopy
     local v=t and t.pilot:status() or A.lastTransaction
-    return string.format("CAREER COPY state=%s gate=%s checked=%d refused=%d region=%s transaction=%s DOWN=%d/%d UP=%d/%d",
+    local targets={}
+    if t then
+        for _,p in ipairs(t.pilot.selected) do
+            targets[#targets+1]=string.format("(%.2f,%.2f depth=%.2fmm)",p.x,p.z,(p.original-p.y)*1000)
+        end
+    end
+    return string.format("CAREER COPY state=%s gate=%s checked=%d refused=%d region=%s transaction=%s DOWN=%d/%d UP=%d/%d targets_world_m=%s",
         s and s.phase or last and last.state or "OFF",s and s.gate or last and last.reason or "-",
         s and s.checked or last and last.checked or 0,s and s.refused or last and last.refused or 0,
         s and s.region or last and last.region or "-",v and v.state or "-",
-        v and v.settled or 0,v and v.nativeCalls or 0,v and v.recoverySettled or 0,v and v.recoveryCalls or 0)
+        v and v.settled or 0,v and v.nativeCalls or 0,v and v.recoverySettled or 0,v and v.recoveryCalls or 0,
+        #targets>0 and table.concat(targets,",") or "-")
 end
 function A.update(rt,loaded)
     if A.copySession and A.transaction then

@@ -458,7 +458,12 @@ print("authoritative connected DOWN/UP, actual runtime adapter, and save interru
     assert(A.copyActive() and not A.active() and #o.planner.regionalQueue==0)
     assert(not A.armCopy(rt,true,q,"COPY"))
     A.update(rt,true);assert(calls()==0)
-    o.planner:noteRegion(o.region.regionIx,o.region.regionIz,true)
+    local wide={available=true,supportWidthM=0.85,footprintLengthM=0.30,
+        dirX=1,dirZ=0,pathContinuity=true,sweptContacts=true}
+    for i=-2,12 do
+        assert(o.planner:observe("post-arm:"..i,i*0.2,0,0.031,0,nil,wide))
+    end
+    assert(#o.planner.regionalQueue>0)
     for t=16,2000,16 do g_currentMission.time=t;A.update(rt,true) end
     assert(A.copyActive() and not A.active() and calls()==0)
     contact=false
@@ -472,6 +477,7 @@ print("authoritative connected DOWN/UP, actual runtime adapter, and save interru
         if A.transaction and A.transaction.pilot.state=="WAIT_WORK" then break end
     end
     assert(A.copyActive() and A.active() and calls()==6 and A.transaction.pilot.state=="WAIT_WORK")
+    assert(A.copyStatus():find("targets_world_m=",1,true) and A.copyStatus():find("WAIT_WORK",1,true))
     assert(A.beforeSave() and not A.active() and not A.copyActive())
     assert(j.observationCount==3 and not j.quarantined)
     for _,owner in pairs(j.observations) do assert(J.validPaidDown(owner)) end
