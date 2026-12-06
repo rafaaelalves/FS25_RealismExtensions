@@ -4,7 +4,11 @@
 -- permission. A prepared snapshot expires at the end of inspection.
 RealismExtensionsTerrainCareerMainAdmission=RealismExtensionsTerrainCareerMainAdmission or {}
 local A=RealismExtensionsTerrainCareerMainAdmission
-A.VERSION=1
+A.VERSION=2
+A.COPY_SEARCH_MS=1800000
+A.COPY_POLL_MS=1000
+A.COPY_CANDIDATE_MS=30000
+A.COPY_CLEAR_MS=500
 A.INTERVAL_MS=5000
 A.SCAN_LIMIT=32
 local function finite(v)return type(v)=="number" and v==v and math.abs(v)~=math.huge end
@@ -82,7 +86,24 @@ end
 -- automatic enable switch. No console command until career UP is wired.
 -- The existing private experiment remains independent.
 function A.active() return A.transaction~=nil end
+function A.copyActive() return A.copySession~=nil end
+local function logCopy(s,msg)
+    if s and s.gate~=msg then
+        s.gate=msg
+        if type(print)=="function" then print("RE Terrain Career COPY | "..msg) end
+    end
+end
+local function stopCopy(why)
+    local s=A.copySession
+    if s then
+        logCopy(s,"STOPPED "..tostring(why))
+        A.lastCopy={state="STOPPED",reason=why,checked=s.checked,refused=s.refused,
+            region=s.region,mode=s.mode}
+        A.copySession=nil
+    end
+end
 function A.beforeSave()
+    stopCopy("SAVE_OR_CANCEL_REARM_REQUIRED")
     local t=A.transaction
     if not t then return true end
     t.pilot:abort("CAREER_SAVE_INTERRUPTED_TRANSACTION")
@@ -92,7 +113,7 @@ function A.beforeSave()
 end
 function A.reset()
     if A.transaction then A.beforeSave() end
-    A.current=nil;A.lastTransaction=nil
+    A.current=nil;A.lastTransaction=nil;A.lastCopy=nil
 end
 local function startAuthoritative(rt,loaded,report,quantum,confirmation,resume)
     local m=g_currentMission
@@ -211,6 +232,7 @@ function A.advanceAuthoritative()
     if not ok or not accepted or t.pilot.state=="COMPLETE" then
         A.lastTransaction=t.pilot:status()
         A.transaction=nil
+        stopCopy(t.pilot.state=="COMPLETE" and "REGION_COMPLETE" or ("TRANSACTION_STOPPED:"..tostring(t.pilot.reason)))
     end
     return true,why
 end
@@ -265,9 +287,168 @@ local function nextSavedRegion(s)
         end
     end
 end
+-- Explicit one-region automatic COPY session. The operator's COPY is
+-- an assertion, not proof that this directory is a duplicate. No config
+-- enablement persists, and no stale authorization crosses a save/load.
+local function copyContext(s)
+    local m=g_currentMission
+    local rt=s.rt
+    local j=s.j
+    local cfg=RealismExtensionsConfig and RealismExtensionsConfig.modules
+    local tr,cal,regional=RealismExtensionsTerrainControlledWriteTrial,
+        RealismExtensionsTerrainAbsoluteSetterCalibration,RealismExtensionsTerrainRegionalSession
+    return m==s.mission and m.missionInfo==s.info and s.info.isValid==true
+        and s.info.mapId==s.map and s.info.savegameDirectory==s.directory
+        and m.terrainRootNode==s.terrain and finite(m.time) and m.time>=s.lastClock
+        and RealismExtensionsTerrainRuntime==rt and rt.geometryJournal==j
+        and rt.absoluteShadow==s.planner and rt.writer==s.writer and j.unitM==s.unit
+        and j.observations==s.observations and j.recoveryFences==s.fences
+        and j.paidPairVerified==true and not j.quarantined and not rt.nativeDamageQuarantined
+        and rt.absoluteHeightBudget==nil and g_server~=nil
+        and cfg==s.cfg and cfg.TerrainDeformation==true and cfg.TerrainPermanentActuator=="SHADOW"
+        and cfg.TerrainControlledWriteTrial==true and cfg.TerrainRecovery==true and cfg.TerrainCausalRecovery==true
+        and tr==s.tr and cal==s.cal and regional==s.regional and not cal.used
+        and not tr.armed and not tr.pending and not tr.reserved and tr.isSinglePlayer()
+        and not (regional and regional.isSearching())
+        and s.info.isMultiplayer~=true and not (m.missionDynamicInfo and m.missionDynamicInfo.isMultiplayer==true)
+        and RealismExtensionsTerrainPassTracker==s.tracker and s.tracker.shadowCloseErrors~=nil
+        and s.tracker.shadowCloseErrors==0
+        and RealismExtensionsTerrainNativeQueueProbe==s.qp and s.qp.owner==s.qOwner and s.qp.stats==s.qStats
+        and RealismExtensionsTerrainNativeSpatialProbe==s.sp and s.sp.owner==s.sOwner and s.sp.stats==s.sStats
+        and s.qp.pollIntegrity() and s.sp.checkIntegrity()
+        and RealismExtensionsLoadedContactRegistry==s.contacts and s.contacts.overlapsCircle==s.overlap
+        and RealismExtensionsTerrainWheelCollisionProbe==s.ray and s.ray.scanMainRay==s.scan
+        and setTerrainHeightAtWorldPos==s.setter
+end
+function A.armCopy(rt,loaded,quantum,confirmation)
+    local m=g_currentMission
+    local info=m and m.missionInfo
+    local j=rt and rt.geometryJournal
+    local p=rt and rt.absoluteShadow
+    local cfg=RealismExtensionsConfig and RealismExtensionsConfig.modules
+    local tr,cal,regional=RealismExtensionsTerrainControlledWriteTrial,
+        RealismExtensionsTerrainAbsoluteSetterCalibration,RealismExtensionsTerrainRegionalSession
+    local tracker=RealismExtensionsTerrainPassTracker
+    local qp,sp=RealismExtensionsTerrainNativeQueueProbe,RealismExtensionsTerrainNativeSpatialProbe
+    local contacts,ray=RealismExtensionsLoadedContactRegistry,RealismExtensionsTerrainWheelCollisionProbe
+    local q=tonumber(quantum)
+    if confirmation~="COPY" or loaded~=true or A.active() or A.copyActive()
+        or not finite(q) or q<0.003 or q>0.006 or not info
+        or type(info.mapId)~="string" or info.mapId=="" or type(info.savegameDirectory)~="string"
+        or info.savegameDirectory=="" or not finite(m.time) or not j or not p or not rt.writer
+        or not finite(j.unitM) or j.unitM<=0 or p.unitM~=j.unitM or j.terrain~=m.terrainRootNode
+        or type(p.regionalQueue)~="table" or type(p.regionalSeen)~="table"
+        or not cfg or not tr or not cal or not tracker or type(tracker.getDiagnostics)~="function"
+        or not qp or not qp.owner or not qp.stats or not sp or not sp.owner or not sp.stats
+        or not finite(tracker.started) or not finite(qp.stats.submissions)
+        or not finite(sp.stats.directSubmissions) or not finite(sp.stats.queueSubmissions)
+        or not contacts or type(contacts.overlapsCircle)~="function"
+        or not ray or type(ray.scanMainRay)~="function" or type(setTerrainHeightAtWorldPos)~="function"
+        or not RealismExtensionsTerrainRegionalPreflight or not RealismExtensionsTerrainRegionalPilot then
+        return false,"CAREER_AUTO_COPY_CONTEXT_REQUIRED"
+    end
+    local s={mission=m,info=info,map=info.mapId,directory=info.savegameDirectory,terrain=j.terrain,
+        unit=j.unitM,rt=rt,j=j,planner=p,writer=rt.writer,cfg=cfg,tr=tr,cal=cal,regional=regional,
+        tracker=tracker,qp=qp,sp=sp,qOwner=qp.owner,sOwner=sp.owner,qStats=qp.stats,sStats=sp.stats,
+        contacts=contacts,overlap=contacts.overlapsCircle,ray=ray,scan=ray.scanMainRay,
+        setter=setTerrainHeightAtWorldPos,q=q,observations=j.observations,fences=j.recoveryFences,
+        started=m.time,lastClock=m.time,lastPoll=m.time-A.COPY_POLL_MS,
+        seen={},seenCount=0,checked=0,refused=0,scanDone=false,phase="SEARCHING"}
+    local ok,valid=pcall(copyContext,s)
+    if not ok or not valid then return false,"CAREER_AUTO_COPY_GUARD_REFUSED (paired journal, SP, SHADOW, idle trial, recovery and intact probes required)" end
+    p.regionalQueue={};p.regionalSeen={}
+    A.copySession=s;A.lastCopy=nil;A.lastTransaction=nil
+    logCopy(s,"ARMED COPY ONE_REGION; existing paid ruts first; then drive for new wheel demand")
+    return true,"CAREER AUTO COPY ARMED; ONE REGION; save/cancel disarms; copy assertion is operator responsibility"
+end
+local function copyDrop(s,why)
+    s.refused=s.refused+1
+    s.candidate=nil;s.clearSince=nil;s.clearCounts=nil
+    logCopy(s,"REFUSED "..tostring(why))
+end
+local function copySearch(s,rt,loaded)
+    if loaded~=true or rt~=s.rt or not copyContext(s) then stopCopy("SEARCH_CONTEXT_CHANGED");return end
+    local now=s.mission.time
+    if now-s.started>A.COPY_SEARCH_MS then stopCopy("SEARCH_TIMEOUT");return end
+    if now==s.lastClock and s.polled then return end
+    s.lastClock=now
+    if s.candidate and now-s.selectedMs>A.COPY_CANDIDATE_MS then copyDrop(s,"CANDIDATE_EXPIRED") end
+    if not s.candidate then
+        if now-s.lastPoll<A.COPY_POLL_MS then return end
+        s.lastPoll=now;s.polled=true
+        local ix,iz,report
+        -- Exhaust bounded saved-row discovery BEFORE any fresh DOWN.
+        -- Search does not reserve or write a whole map.
+        if not s.scanDone then
+            ix,iz=nextSavedRegion(s)
+            if not ix and not s.scanDone then logCopy(s,"SCAN_SAVED_RUTS");return end
+        end
+        if ix then
+            s.candidate={regionIx=ix,regionIz=iz,region=key(ix,iz),resume=true}
+        elseif #s.planner.regionalQueue>0 then
+            report=s.planner:regionalReport(s.j,s.tracker.getDiagnostics())
+            if report.state=="SAMPLED_NOT_AUTHORIZED" and report.broad>0
+                and report.peakBroadM>=2*s.q then s.candidate=report
+            else logCopy(s,"WAIT_BROAD_TWO_QUANTA");return end
+        else logCopy(s,"WAIT_NEW_WHEEL_DEMAND");return end
+        s.selectedMs=now;s.checked=s.checked+1;s.clearSince=nil
+        s.region=s.candidate.region
+    end
+    local c=s.candidate
+    local F=RealismExtensionsTerrainRegionalPreflight
+    local ctx=F.runtimeContext(rt,s.tracker.getDiagnostics())
+    if not ctx.trialIdle or not ctx.writerIdle or not ctx.workIdle
+        or s.j.pendingCount~=0 or s.j.reservedObservationSlots~=0 then
+        s.clearSince=nil;logCopy(s,"WAIT_IDLE "..c.region);return
+    end
+    if not ctx.contactClear or not ctx.contactClear(c.regionIx*s.unit,c.regionIz*s.unit,6*s.unit,now) then
+        s.clearSince=nil;logCopy(s,"WAIT_CLEAR_CONTACTS "..c.region);return
+    end
+    local counts=table.concat({s.tracker.started,s.qStats.submissions,s.sStats.directSubmissions,s.sStats.queueSubmissions},":")
+    if not s.clearSince or counts~=s.clearCounts then
+        s.clearSince=now;s.clearCounts=counts;logCopy(s,"WAIT_CLEAR_INTERVAL "..c.region);return
+    end
+    if now-s.clearSince<A.COPY_CLEAR_MS then return end
+    local admission=A.inspectRegion(s.j,c.regionIx,c.regionIz,now)
+    local ok,why
+    if c.resume then
+        if admission.state~="RECOVERY_REFERENCE_READY" or math.abs(admission.savedQuantumM-s.q)>1e-12 then
+            copyDrop(s,admission.reason);return
+        end
+        ok,why=A.resumeAuthoritative(rt,loaded,c.regionIx,c.regionIz,s.q,"COPY")
+    else
+        if admission.state~="FRESH_MODEL_REGION" then copyDrop(s,admission.reason);return end
+        ok,why=A.startAuthoritative(rt,loaded,c,s.q,"COPY")
+    end
+    if not ok then copyDrop(s,why);return end
+    s.phase="TRANSACTION";s.mode=c.resume and "RECOVERY" or "DOWN_AND_RECOVERY"
+    s.candidate=nil
+    logCopy(s,"SELECTED "..s.region.." "..s.mode.."; no second region will be armed")
+end
+function A.copyStatus()
+    local s=A.copySession
+    local t=A.transaction
+    local last=A.lastCopy
+    local v=t and t.pilot:status() or A.lastTransaction
+    return string.format("CAREER COPY state=%s gate=%s checked=%d refused=%d region=%s transaction=%s DOWN=%d/%d UP=%d/%d",
+        s and s.phase or last and last.state or "OFF",s and s.gate or last and last.reason or "-",
+        s and s.checked or last and last.checked or 0,s and s.refused or last and last.refused or 0,
+        s and s.region or last and last.region or "-",v and v.state or "-",
+        v and v.settled or 0,v and v.nativeCalls or 0,v and v.recoverySettled or 0,v and v.recoveryCalls or 0)
+end
 function A.update(rt,loaded)
+    if A.copySession and A.transaction then
+        if loaded~=true or rt~=A.copySession.rt or not copyContext(A.copySession) then
+            A.beforeSave();return A.current
+        end
+        A.copySession.lastClock=g_currentMission.time
+    end
     if A.transaction then
         A.advanceAuthoritative()
+        return A.current
+    end
+    if A.copySession then
+        copySearch(A.copySession,rt,loaded)
         return A.current
     end
     local m=g_currentMission
