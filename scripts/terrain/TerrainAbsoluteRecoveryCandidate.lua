@@ -62,6 +62,7 @@ local function newCandidate(options,career,observer)
             or 0.00005),
         writeHeight=options.writeHeight,
         verifyExclusive=options.verifyExclusive,
+        careerObserver=career and observer or nil,
         consumed=false,quarantined=false,
         stats={attempts=0,verified=0,refused=0,
             unsafe=0,nativeCalls=0}
@@ -124,9 +125,16 @@ function Candidate:applyOnce(x,z)
         local item=self.budget.entries and self.budget.entries[point.key]
         local anchor=item and item.recoveryAnchor
         local f=journal.recoveryFences[point.key]
+        local direct=self.careerObserver and self.careerObserver.paidDownTerminal
+            and self.careerObserver.paidDownTerminal(journal,point.key,q,self.budget)
         if point.originalY~=self.terminalOriginalY
-            or point.deficitM>=q or q-point.deficitM>0.000001
-            or not f or f.trusted~=true or f.accounted~=true or f.completed~=false
+            or point.deficitM>=q or q-point.deficitM>0.000001 then
+            return nil,"RECOVERY_TERMINAL_REFERENCE_UNVERIFIED"
+        end
+        if direct then
+            if direct.beforeY~=point.beforeY or direct.originalY~=point.originalY
+                or direct.raiseM~=point.deficitM then return nil,"RECOVERY_TERMINAL_DIRECT_MISMATCH" end
+        elseif not f or f.trusted~=true or f.accounted~=true or f.completed~=false
             or f.pendingProof or f.originalY~=point.originalY
             or f.observedHeightM~=point.beforeY
             or not item or item.recoveryEpochPending~=true

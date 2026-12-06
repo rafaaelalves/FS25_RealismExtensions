@@ -86,7 +86,7 @@ function E:run()
         end
         if self.allowMeasuredTerminal and (not self.continuationClock
             or type(W.measuredTerminal)~="function"
-            or (type(self.preDamage)~="table" and (type(W.persistedPartialReference)~="function"
+            or (not self.career and type(self.preDamage)~="table" and (type(W.persistedPartialReference)~="function"
                 or not W.persistedPartialReference(j,key(self.ix,self.iz),b)))) then
             return stop("REFUSED","WORK_EXECUTOR_TERMINAL_PRIVATE_BASELINE_REQUIRED")
         end
@@ -231,7 +231,8 @@ function E:run()
             local expectedY=v.y+q
             local required=q
             if s.measuredTerminal then
-                if not self.preDamage and not W.persistedPartialReference(j,s.key,b) then
+                if not self.preDamage and not W.persistedPartialReference(j,s.key,b)
+                    and not (self.career and W.paidDownTerminal and W.paidDownTerminal(j,s.key,q,b)) then
                     return stop(out.calls>0 and "FAILED" or "REFUSED","WORK_EXECUTOR_PERSISTED_TERMINAL_CHANGED")
                 end
                 local terminal=W.measuredTerminal(j,s.key,q,b)

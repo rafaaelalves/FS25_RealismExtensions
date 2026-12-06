@@ -99,7 +99,8 @@ function P.plan(j,ix,iz,radius,q,gradient,maxSteps,observer,preDamage,allowMeasu
                     -- envelope. Do not fabricate an old neighbor snapshot.
                     local restored=not preDamage and W.persistedPartialReference
                         and W.persistedPartialReference(j,k)
-                    if allowMeasuredTerminal==true and (preDamage or restored) and partial
+                    local direct=W.paidDownTerminal and W.paidDownTerminal(j,k,q)
+                    if allowMeasuredTerminal==true and (((preDamage or restored) and partial) or direct)
                         and p.capSteps==0 and p.terminalMeasuredCandidate
                         and W.measuredTerminal then
                         local t=W.measuredTerminal(j,k,q)

@@ -801,6 +801,93 @@ assert(not mixedJ.quarantined)
 assert(A.inspectRegion(mixedJ,100,100,9000).reason=="LOCAL_UNCERTIFIED_REFERENCE")
 assert(A.inspectRegion(mixedJ,200,200,9000).state=="FRESH_MODEL_REGION")
 heights["11:20"]=py-measured
+-- Actual paired region restart through the authoritative mission adapter.
+;(function()
+    dofile("scripts/terrain/TerrainMainFootprintGate.lua")
+    dofile("scripts/terrain/TerrainAbsoluteHeightPlanner.lua")
+    dofile("scripts/terrain/TerrainRegionalPreflight.lua")
+    dofile("scripts/terrain/TerrainRegionalPilot.lua")
+    -- Save a one-step DOWN beside the already partial/completed pair.
+    heights["11:20"]=py-measured
+    local oneJ=geoApi.new(42,{unitM=1,sample=get})
+    assert(P.loadGeometryJournal(owner,oneJ,true))
+    local oneB=assert(B.new({quantumM=q,clock=function()return 9500 end}))
+    local oneD=assert(D.new({journal=oneJ,budget=oneB,explicitWrite=true,
+        verifyExclusive=function()return true end,
+        writeHeight=function(x,z,target)heights["12:20"]=get(x,z)-measured;return true end}))
+    local one=assert(S.new({unitM=1,quantumM=q,explicitResearchPermission=true,
+        disposableSaveConfirmed=true,privateLedgerConfirmed=true,measuredSingleDown=true,
+        steps={{x=12,z=20,beforeY=py,afterY=py-q,direction="DOWN"}},
+        verifyExclusive=function()return true end,readHeight=get,scanRay=seq.scanRay,
+        applyVerifiedStep=function()return oneD:applyOne(12,20,q,"CUMULATIVE") end}))
+    for _,dt in ipairs({0,16,66,116,132}) do assert(one:update(9500+dt)) end
+    assert(oneB:sealSettledDown(oneJ,"12:20",{one}))
+    begin(files[sh],files[sg]);assert(P.saveSession(dest,empty,oneJ,true));promote()
+    local loaded=geoApi.new(42,{unitM=1,sample=get})
+    assert(P.loadGeometryJournal(owner,loaded,true))
+    local rt={geometryJournal=loaded,absoluteShadow=assert(RealismExtensionsTerrainAbsoluteHeightPlanner.new({unitM=1})),
+        writer={getQueueSize=function()return 0 end}}
+    RealismExtensionsTerrainRuntime=rt
+    g_currentMission={terrainRootNode=42,time=0,missionInfo={isValid=true,mapId="test",savegameDirectory="copy"}}
+    RealismExtensionsConfig={modules={TerrainDeformation=true,TerrainPermanentActuator="SHADOW"}}
+    RealismExtensionsTerrainPassTracker={started=0,getDiagnostics=function()return {passActive=0,shadowCloseErrors=0} end}
+    RealismExtensionsTerrainNativeQueueProbe={owner={},stats={submissions=0},pollIntegrity=function()return true end}
+    RealismExtensionsTerrainNativeSpatialProbe={owner={},stats={directSubmissions=0,queueSubmissions=0},
+        checkIntegrity=function()return true end}
+    RealismExtensionsLoadedContactRegistry={overlapsCircle=function()return false end}
+    RealismExtensionsTerrainControlledWriteTrial={isSinglePlayer=function()return true end}
+    RealismExtensionsTerrainAbsoluteSetterCalibration={}
+    RealismExtensionsTerrainRegionalSession={isSearching=function()return false end}
+    RealismExtensionsTerrainWheelCollisionProbe={scanMainRay=seq.scanRay}
+    local calls=0
+    setTerrainHeightAtWorldPos=function(node,x,y,z,target)
+        assert(node==42 and y==0)
+        calls=calls+1;heights[x..":"..z]=get(x,z)+measured;return true
+    end
+    A.reset()
+    assert(not A.resumeAuthoritative(rt,true,11,20,q,"NO"))
+    assert(not A.resumeAuthoritative(rt,true,11,20,0.004,"COPY"))
+    assert(not A.resumeAuthoritative(rt,true,100,100,q,"COPY"))
+    local ok,why=A.resumeAuthoritative(rt,true,11,20,q,"COPY")
+    assert(ok,why)
+    local pilot=A.transaction.pilot
+    assert(pilot.resumed and pilot.j==loaded and pilot.state=="WAIT_WORK" and #pilot.selected==2)
+    assert(not pilot.work.previewCredit(loaded,"11:20",q))
+    assert(not pilot.work.previewCredit(loaded,"12:20",q))
+    assert(not pilot.b:requestTarget("12:20",2*q,0.1))
+    for tm=16,800,16 do g_currentMission.time=tm;A.update(rt,true) end
+    assert(calls==0)
+    local now=g_currentMission.time
+    getWorldTranslation=function()return travel,0,0 end
+    for id,x in ipairs({11,12}) do
+        RealismExtensionsTerrainPassTracker.started=id
+        local start=now+300
+        op.geometry.xs=x-0.5
+        for i=0,2 do now=start+i*300;g_currentMission.time=now;op.nowMs=now;travel=travel+0.5
+            assert(A.observeWork(op,id)) end
+        assert(A.closeWork(vehicle,"CULTIVATOR",{passId=id,reason="INACTIVE",
+            startedMs=start,lastActiveMs=now,distanceM=1.2})==1)
+        local deadline=now+3000
+        while A.active() and calls<id and now<deadline do
+            now=now+16;g_currentMission.time=now;A.update(rt,true)
+        end
+        while A.active() and pilot.recoverySettled<id and now<deadline do
+            now=now+16;g_currentMission.time=now;A.update(rt,true)
+        end
+        assert(pilot.recoverySettled==id,pilot.reason or pilot.state)
+        assert(get(x,20)==py and geoApi.validPaidCompleted(loaded.recoveryFences[x..":20"]))
+    end
+    assert(not A.active() and calls==2 and A.lastTransaction.state=="COMPLETE")
+    assert(not loaded.quarantined and loaded.observations["100:100"].owned==false)
+    getWorldTranslation=previousTranslation
+    RealismExtensionsTerrainRuntime=nil;A.reset()
+    g_currentMission={missionInfo=owner}
+    begin(files[sh],files[sg]);assert(P.saveSession(dest,empty,loaded,true));promote()
+    local done=geoApi.new(42,{unitM=1,sample=get})
+    assert(P.loadGeometryJournal(owner,done,true))
+    for x=10,12 do assert(geoApi.validPaidCompleted(done.recoveryFences[x..":20"])) end
+    print("authoritative mixed paired restart: exact terminal recovery PASS")
+end)()
 g_currentMission={missionInfo=info}
 -- Clients never write authoritative history or geometry journal.
 g_server=nil

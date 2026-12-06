@@ -5,7 +5,7 @@
 RealismExtensionsTerrainRegionalPilot =
     RealismExtensionsTerrainRegionalPilot or {}
 local P=RealismExtensionsTerrainRegionalPilot
-P.VERSION=5
+P.VERSION=6
 local function finite(n)return type(n)=="number" and n==n and math.abs(n)~=math.huge end
 local function key(x,z)return tostring(x)..":"..tostring(z) end
 local function yes(fn,...)
@@ -43,8 +43,11 @@ local function newPilot(o,careerRuntime)
     local ctx=o.getContext()
     if type(ctx)~="table" or ctx.mapId~=cal.mapId or ctx.terrain~=cal.terrain then
         return nil,"PILOT_MAP_CALIBRATION_MISMATCH" end
+    local resume=authoritative and o.resumePersisted==true
+    local f
+    if not resume then
     -- Re-run preflight now, not a previously logged snapshot.
-    local f=F.inspect(planner,region,live,ctx)
+    f=F.inspect(planner,region,live,ctx)
     if f.state~="RESEARCH_PLAN_ONLY" then
         return nil,"PILOT_PREFLIGHT_"..tostring(f.reason)
     end
@@ -55,6 +58,7 @@ local function newPilot(o,careerRuntime)
     end
     -- The planner and executor must use the same exact canonical q.
     q=f.hypothesisQuantumM
+    end
     local multi=o.multiVertex==true
     -- The existing single-rut agricultural handoff must not receive a
     -- multi-vertex ledger until its own admission contract is extended.
@@ -65,6 +69,74 @@ local function newPilot(o,careerRuntime)
         maxDurationMs=60000,authorizesProductionWrite=false,discardCopy=true,
         authoritative=authoritative,careerRuntime=careerRuntime,initialObservationCount=live.observationCount},
         {__index=P})
+    local included,workKeys,restoreFences={},{},{}
+    local v
+    if resume then
+        -- Read the authoritative paired state directly, not a cached
+        -- report, old contact masks or an experimental ledger.
+        local ix,iz=region.regionIx,region.regionIz
+        if not live.paidPairVerified or not finite(ix) or not finite(iz)
+            or ix~=math.floor(ix) or iz~=math.floor(iz)
+            or math.abs(ix)>999996 or math.abs(iz)>999996
+            or live.pendingCount~=0 or live.reservedObservationSlots~=0 then
+            return nil,"PILOT_RESUME_PAIR_REQUIRED"
+        end
+        self.limit=0
+        local count=0
+        local savedQ
+        for x=ix-3,ix+3 do for z=iz-3,iz+3 do
+            local k=key(x,z)
+            local y=live:getHeight(x*u,z*u)
+            local owner,fence=live.observations[k],live.recoveryFences[k]
+            if not finite(y) or live.pendingByVertex[k] or live.recoveryProofs[k] then
+                return nil,"PILOT_RESUME_HALO_UNAVAILABLE:"..k
+            end
+            local point={key=k,x=x*u,z=z*u,ix=x,iz=z,y=y,original=y,
+                owner=owner,fence=fence,calls=0,settled=0,cap=0}
+            if owner or fence then
+                local kind,row,steps,measured
+                if fence then
+                    if J.validPaidCompleted(fence) and not owner then
+                        kind="completed";steps=0
+                    elseif J.validPaidPartial(fence) and owner and owner.owned
+                        and owner.preREHeightM==fence.originalY and owner.observedHeightM==y
+                        and owner.x==point.x and owner.z==point.z
+                        and math.abs(fence.paidRemainingM-fence.paidLastRaiseM)<=1e-12 then
+                        kind="partial";steps=1;measured=fence.paidRemainingM
+                    end
+                    row=fence
+                elseif J.validPaidDown(owner) and owner.paidSteps<=2 then
+                    kind="down";steps=owner.paidSteps;measured=owner.paidDepthM/steps;row=owner
+                end
+                if not kind or row.x~=point.x or row.z~=point.z
+                    or row.observedHeightM~=y or math.abs(row.paidQuantumM-q)>1e-12
+                    or (savedQ and savedQ~=row.paidQuantumM)
+                    or (measured and (measured<0.003 or measured>row.paidQuantumM+1e-9
+                        or math.abs(measured-row.paidQuantumM)>1e-6)) then
+                    return nil,"PILOT_RESUME_UNCERTIFIED:"..k
+                end
+                savedQ=row.paidQuantumM
+                point.original=fence and fence.originalY or owner.preREHeightM
+                point.kind=kind;point.measured=measured;point.cap=steps
+                included[k]=true
+                if owner then count=count+1 end
+                if fence then restoreFences[#restoreFences+1]=k end
+                if steps>0 and math.abs(x-ix)<=1 and math.abs(z-iz)<=1 then
+                    workKeys[k]=true
+                    self.selected[#self.selected+1]=point
+                    self.limit=self.limit+steps
+                end
+            end
+            self.points[#self.points+1]=point;self.grid[k]=point
+        end end
+        if #self.selected<1 or #self.selected>4 or self.limit>8 then
+            return nil,"PILOT_RESUME_TARGET_LIMIT"
+        end
+        q=savedQ;self.q=q
+        self.initialObservationCount=live.observationCount-count
+        self.vertex=self.selected[1];v=self.vertex
+        self.resumed=true
+    else
     for _,p in ipairs(f.snapshot.points) do
         local v={key=p.key,x=p.x,z=p.z,original=p.y,y=p.y}
         self.points[#self.points+1]=v;self.grid[v.key]=v
@@ -78,14 +150,14 @@ local function newPilot(o,careerRuntime)
             or (p.steps==best.steps and p.key<best.key)) then best=p end
     end
     if not best then return nil,"PILOT_NO_FUNDED_VERTEX" end
-    local v=self.grid[best.key]
+    v=self.grid[best.key]
     if not v then return nil,"PILOT_VERTEX_OUTSIDE_HALO" end
     self.vertex=v
     -- Grow only an edge-connected set of genuinely funded targets.
     -- No interpolation into gaps, no arbitrary extra wheel width.
     -- Limit this explicit experiment to 4 vertices / 8 native steps.
     local targets={best}
-    local included={[best.key]=true}
+    included[best.key]=true
     if multi then
         while #targets<4 do
             local nextTarget
@@ -112,6 +184,7 @@ local function newPilot(o,careerRuntime)
         point.cap=math.min(2,target.steps);point.calls=0;point.settled=0;point.sequences={}
         self.limit=self.limit+point.cap
         self.selected[#self.selected+1]=point
+        workKeys[point.key]=true
         -- Capture entire union of agricultural 7x7 halos BEFORE writing.
         for ix=target.ix-3,target.ix+3 do for iz=target.iz-3,target.iz+3 do
             local k=key(ix,iz)
@@ -130,6 +203,7 @@ local function newPilot(o,careerRuntime)
     end
     if #self.points>(multi and 81 or 64) or self.limit>8 then return nil,"PILOT_UNION_HALO_LIMIT" end
     if o.requireTwoSteps==true and self.limit~=2 then return nil,"PILOT_TWO_FUNDED_STEPS_REQUIRED" end
+    end
     local function at(p,dx,dz)
         return self.grid[key(math.floor(p.x/u+0.5)+dx,math.floor(p.z/u+0.5)+dz)]
     end
@@ -173,7 +247,20 @@ local function newPilot(o,careerRuntime)
     -- journal from the first attempt; the temporary budget is session-local.
     self.j=authoritative and live or J.new(self.terrain,{unitM=u,maxObservations=81,maxRecoveryFences=multi and 4 or 1,
         sample=function(x,z)return live:getHeight(x,z) end})
-    self.b=assert(B.new({quantumM=q,toleranceM=0.00005}))
+    self.b=assert(B.new({quantumM=q,toleranceM=0.00005,
+        clock=resume and function()return ctx.nowMs end or nil}))
+    if resume then
+        for _,point in ipairs(self.points) do
+            if included[point.key] then
+                local ok,why
+                if point.kind=="down" then ok,why=self.b:seedSettledPersisted(live,point.key)
+                elseif point.kind=="partial" then ok,why=self.b:seedSettledPartial(live,point.key)
+                else ok,why=self.b:seedSettledCompleted(live,point.key) end
+                if not ok then return nil,why end
+                point.item=self.b.entries[point.key]
+            end
+        end
+    end
     local function context(allowed,after)
         local c=o.getContext()
         if type(c)~="table" or c.mapId~=self.mapId or c.terrain~=self.terrain
@@ -437,7 +524,11 @@ local function newPilot(o,careerRuntime)
                 self.sequence=nil;self.activeVertex=nil
                 self.workBoundary=now
                 self.state="WAIT_WORK"
-                if self.j.observationCount==(authoritative and self.initialObservationCount or 0) then self.state="COMPLETE" end
+                local remaining=false
+                for _,target in ipairs(self.selected) do
+                    if target.y~=target.original then remaining=true;break end
+                end
+                if not remaining then self.state="COMPLETE" end
             end
             return true,self.state
         end
@@ -448,7 +539,7 @@ local function newPilot(o,careerRuntime)
         if #plan.steps==0 then return true,"WAIT_FUNDED_PASS" end
         local step=plan.steps[1]
         local p=self.grid[step.key]
-        if not p or not included[p.key] or self.recoveryCalls>=self.limit or not p.measured then
+        if not p or not workKeys[p.key] or self.recoveryCalls>=self.limit or not p.measured then
             return self:abort("MULTI_RECOVERY_TARGET_UNVERIFIED")
         end
         local before=p.y
@@ -497,15 +588,38 @@ local function newPilot(o,careerRuntime)
         self.sequence=seq;self.activeVertex=p;self.state="RECOVERING"
         return true,self.state
     end
-    if not idle() then return nil,"PILOT_FRESH_REFERENCE_CHANGED" end
+    if resume then
+        local W=RealismExtensionsTerrainWorkedPatchShadow
+        if not W then return nil,"PILOT_RESUME_WORK_UNAVAILABLE" end
+        self.work=W.newCareerObserver(careerRuntime,live,self.b,workKeys)
+        if not self.work then return nil,"PILOT_RESUME_OBSERVER_UNAVAILABLE" end
+        if #restoreFences>0 then
+            local ok,why=self.work.restorePersistedRegion(live,restoreFences,self.b,ctx.nowMs)
+            if not ok then return nil,why end
+        end
+        self.workBoundary=ctx.nowMs;self.lastClock=ctx.nowMs
+        self.recoveryCalls=0;self.recoverySettled=0
+        self.maxDurationMs=600000
+        self.state="WAIT_WORK"
+        -- No historical halo snapshot is synthesized on reload.
+        if not recoveryLedger() or not context() then return nil,"PILOT_RESUME_REFERENCE_CHANGED" end
+    elseif not idle() then return nil,"PILOT_FRESH_REFERENCE_CHANGED" end
     return self
 end
 function P.new(o)return newPilot(o,nil) end
 function P.newCareer(o,rt)
+    if type(o)=="table" and o.resumePersisted then return nil,"PILOT_RESUME_ENTRYPOINT_REQUIRED" end
     if not rt then return nil,"PILOT_AUTHORITATIVE_CONTEXT_REQUIRED" end
     return newPilot(o,rt)
 end
 
+function P.resumeCareer(o,rt)
+    if not rt or type(o)~="table" then return nil,"PILOT_RESUME_PAIR_REQUIRED" end
+    local opts={}
+    for k,v in pairs(o) do opts[k]=v end
+    opts.resumePersisted=true
+    return newPilot(opts,rt)
+end
 function P:abort(why)
     if self.state=="BLOCKED" then return false,self.state end
     self.state="BLOCKED";self.reason=why

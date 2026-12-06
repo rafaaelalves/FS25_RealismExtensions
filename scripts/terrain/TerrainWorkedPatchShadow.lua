@@ -582,9 +582,28 @@ end
 -- private observer and full credit of the remaining actual deficit.
 -- No generic rounding, no saved ownership bootstrap, no inference
 -- of a quantum from an arbitrary old depression.
+-- A settled one-step DOWN may survive a save before the second DOWN.
+-- Only a restored, bound career budget + full fresh credit can recover
+-- that exact measured sub-quantum remainder without a prior UP fence.
+function W.paidDownTerminal(j,k,q,b)
+    if not career or not careerBound(j,b) or not career.keys[k]
+        or j.paidPairVerified~=true or j.recoveryFences[k] or j.recoveryProofs[k]
+        or j.pendingByVertex[k] then return nil end
+    local J=RealismExtensionsTerrainGeometryJournal
+    local o,item,c=j.observations[k],career.b.entries[k],W.credits[k]
+    if not J.validPaidDown(o) or o.paidSteps~=1 or o.paidQuantumM~=q
+        or not item or not item.restoredRecoveryOnly or item.recoveryEpochPending
+        or item.pending or item.epochTicket or item.debtM~=0 or item.committedM~=o.paidDepthM
+        or not c or not currentReference(j,k,c) or c.passes<1
+        or c.depthM~=o.paidDepthM or c.creditM~=o.paidDepthM
+        or o.paidDepthM>=q or q-o.paidDepthM>0.000001
+        or j:getHeight(o.x,o.z)~=o.observedHeightM then return nil end
+    return {beforeY=o.observedHeightM,originalY=o.preREHeightM,raiseM=o.paidDepthM,
+        authorizesMainWrite=false}
+end
 function W.measuredTerminal(j,k,q,b)
-    if not finite(q) or q<0.003 or q>0.012
-        or not W.partialReference(j,k,b) then return nil end
+    if not finite(q) or q<0.003 or q>0.012 then return nil end
+    if not W.partialReference(j,k,b) then return W.paidDownTerminal(j,k,q,b) end
     local c=continuations[k]
     local credit=W.credits[k]
     if not credit or not currentReference(j,k,credit)

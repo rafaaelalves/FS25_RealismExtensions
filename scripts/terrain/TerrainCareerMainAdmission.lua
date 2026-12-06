@@ -94,7 +94,7 @@ function A.reset()
     if A.transaction then A.beforeSave() end
     A.current=nil;A.lastTransaction=nil
 end
-function A.startAuthoritative(rt,loaded,report,quantum,confirmation)
+local function startAuthoritative(rt,loaded,report,quantum,confirmation,resume)
     local m=g_currentMission
     local info=m and m.missionInfo
     local cfg=RealismExtensionsConfig and RealismExtensionsConfig.modules
@@ -118,7 +118,8 @@ function A.startAuthoritative(rt,loaded,report,quantum,confirmation)
         or not qp.stats or not sp.stats or not ray or type(ray.scanMainRay)~="function"
         or not tr or not cal or cal.used or (regional and regional.isSearching())
         or type(setter)~="function" or not finite(quantum) or quantum<0.003 or quantum>0.006
-        or type(report)~="table" or report.state~="SAMPLED_NOT_AUTHORIZED" then
+        or type(report)~="table" or not integer(report.regionIx) or not integer(report.regionIz)
+        or (not resume and report.state~="SAMPLED_NOT_AUTHORIZED") then
         return false,"CAREER_COPY_CONTEXT_REQUIRED"
     end
     local directory,map,terrain,writer=info.savegameDirectory,info.mapId,m.terrainRootNode,rt.writer
@@ -172,7 +173,16 @@ function A.startAuthoritative(rt,loaded,report,quantum,confirmation)
         starts,sub,direct,queued=tracker.started,qs.submissions,ss.directSubmissions,ss.queueSubmissions
         return true
     end
-    local pilot,why=P.newCareer({explicitResearchPermission=true,disposableSaveConfirmed=true,
+    if resume then
+        local verified=A.inspectRegion(j,report.regionIx,report.regionIz,m.time)
+        if verified.state~="RECOVERY_REFERENCE_READY"
+            or math.abs(verified.savedQuantumM-quantum)>1e-12 then
+            return false,"CAREER_RESUME_REFERENCE_REQUIRED"
+        end
+        quantum=verified.savedQuantumM
+    end
+    local makePilot=resume and P.resumeCareer or P.newCareer
+    local pilot,why=makePilot({explicitResearchPermission=true,disposableSaveConfirmed=true,
         multiVertex=true,liveJournal=j,planner=p,region=report,
         calibration={mapId=map,terrain=terrain,unitM=j.unitM,quantumM=quantum,
             evidenceId="EXPLICIT_CAREER_COPY_RESEARCH_Q"},
@@ -181,7 +191,13 @@ function A.startAuthoritative(rt,loaded,report,quantum,confirmation)
         writeHeight=function(x,z,y)return setter(terrain,x,0,z,y) end},rt)
     if not pilot then return false,why end
     A.transaction={pilot=pilot,mission=m,rt=rt}
-    return true,"CAREER_COPY_TRANSACTION_ARMED"
+    return true,resume and "CAREER_COPY_RECOVERY_RESTORED" or "CAREER_COPY_TRANSACTION_ARMED"
+end
+function A.startAuthoritative(rt,loaded,report,quantum,confirmation)
+    return startAuthoritative(rt,loaded,report,quantum,confirmation,false)
+end
+function A.resumeAuthoritative(rt,loaded,ix,iz,quantum,confirmation)
+    return startAuthoritative(rt,loaded,{regionIx=ix,regionIz=iz},quantum,confirmation,true)
 end
 function A.advanceAuthoritative()
     local t=A.transaction
