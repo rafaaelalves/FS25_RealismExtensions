@@ -265,7 +265,14 @@ local function runtimeFixture()
     RealismExtensionsTerrainControlledWriteTrial={isSinglePlayer=function()return true end}
     RealismExtensionsTerrainAbsoluteSetterCalibration={}
     RealismExtensionsTerrainRegionalSession={isSearching=function()return false end}
-    RealismExtensionsTerrainWheelCollisionProbe={scanMainRay=o.scanRay}
+    local mission=g_currentMission
+    RealismExtensionsTerrainWheelCollisionProbe={scanMainRay=function(m,x,z,u)
+        -- Match the actual Probe.scanMainRay signature, not the private
+        -- sequence callback signature. Regression: LIVE 06-Dec.
+        if m~=mission or m~=g_currentMission or type(x)~="number"
+            or type(z)~="number" or u~=1 then return nil,"RAY_CONTEXT_UNAVAILABLE" end
+        return o.scanRay(x,z,u)
+    end}
     setTerrainHeightAtWorldPos=function(node,x,y,z,target)
         assert(node==999 and y==0)
         return o.writeHeight(x,z,target)

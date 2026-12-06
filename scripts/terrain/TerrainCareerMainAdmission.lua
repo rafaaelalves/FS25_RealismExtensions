@@ -207,7 +207,14 @@ local function startAuthoritative(rt,loaded,report,quantum,confirmation,resume)
         multiVertex=true,liveJournal=j,planner=p,region=report,
         calibration={mapId=map,terrain=terrain,unitM=j.unitM,quantumM=quantum,
             evidenceId="EXPLICIT_CAREER_COPY_RESEARCH_Q"},
-        verifyExclusive=exclusive,getContext=context,scanRay=scan,
+        -- The native probe takes (mission,x,z,unit); settled sequence
+        -- takes (x,z,unit). Never pass the unbound native function.
+        verifyExclusive=exclusive,getContext=context,scanRay=function(x,z,u)
+            if g_currentMission~=m or ray.scanMainRay~=scan then
+                return nil,"RAY_CONTEXT_CHANGED"
+            end
+            return scan(m,x,z,u)
+        end,
         sessionValid=sessionValid,prepareRecovery=prepareRecovery,
         writeHeight=function(x,z,y)return setter(terrain,x,0,z,y) end},rt)
     if not pilot then return false,why end

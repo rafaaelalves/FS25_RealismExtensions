@@ -850,7 +850,12 @@ heights["11:20"]=py-measured
     RealismExtensionsTerrainControlledWriteTrial={isSinglePlayer=function()return true end}
     RealismExtensionsTerrainAbsoluteSetterCalibration={}
     RealismExtensionsTerrainRegionalSession={isSearching=function()return false end}
-    RealismExtensionsTerrainWheelCollisionProbe={scanMainRay=seq.scanRay}
+    local mission=g_currentMission
+    RealismExtensionsTerrainWheelCollisionProbe={scanMainRay=function(m,x,z,u)
+        if m~=mission or m~=g_currentMission or type(x)~="number"
+            or type(z)~="number" or u~=1 then return nil,"RAY_CONTEXT_UNAVAILABLE" end
+        return seq.scanRay(x,z,u)
+    end}
     local calls=0
     setTerrainHeightAtWorldPos=function(node,x,y,z,target)
         assert(node==42 and y==0)
