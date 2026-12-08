@@ -64,11 +64,17 @@ function A.scopeAllows(scope,ix,iz,u,positionOnly)
     if dx*dx+dz*dz>scope.radius*scope.radius then return false,"OUTSIDE_LOCAL_RADIUS" end
     if positionOnly then return true end
     if scope.mission~=g_currentMission or scope.manager~=g_farmlandManager then return false,"LOCAL_ACCESS_CONTEXT_CHANGED" end
-    -- Conservative sampled parcel test; no purchase, contract or ownership mutation.
-    for x=-4.5,4.5,0.5 do for z=-4.5,4.5,0.5 do
-        local farm,id=farmAt(scope.mission,scope.manager,(ix+x)*u,(iz+z)*u)
-        if farm~=scope.farm or id~=scope.farmland then return false,"LOCAL_PARCEL_BOUNDARY_OR_ACCESS" end
-    end end
+    -- Conservative sampled parcel test; one farm/owner lookup, then a
+    -- bounded grid of parcel IDs. Do not query the entire grid every frame.
+    local m,manager=scope.mission,scope.manager
+    local ok,allowed=pcall(function()
+        if m:getFarmId()~=scope.farm or manager:getFarmlandOwner(scope.farmland)~=scope.farm then return false end
+        for x=-4.5,4.5,0.5 do for z=-4.5,4.5,0.5 do
+            if manager:getFarmlandIdAtWorldPosition((ix+x)*u,(iz+z)*u)~=scope.farmland then return false end
+        end end
+        return true
+    end)
+    if not ok or not allowed then return false,"LOCAL_PARCEL_BOUNDARY_OR_ACCESS" end
     return true
 end
 
@@ -234,7 +240,10 @@ local function startAuthoritative(rt,loaded,report,quantum,confirmation,resume)
     end
     local scope=A.copySession and A.copySession.scope
     local function scopedAccess()
-        return A.scopeAllows(scope,report.regionIx,report.regionIz,j.unitM)
+        if not scope then return true end
+        if scope.mission~=g_currentMission or scope.manager~=g_farmlandManager then return false end
+        local farm,id=farmAt(scope.mission,scope.manager,scope.x,scope.z)
+        return farm==scope.farm and id==scope.farmland
     end
     local function exclusive()
         local x=context()
@@ -278,7 +287,12 @@ local function startAuthoritative(rt,loaded,report,quantum,confirmation,resume)
             return scan(m,x,z,u)
         end,
         sessionValid=sessionValid,prepareRecovery=prepareRecovery,
-        writeHeight=function(x,z,y)return setter(terrain,x,0,z,y) end},rt)
+        -- Full grid rechecked at actual native mutation boundary, and
+        -- periodically by update while waiting. No per-frame grid scans.
+        writeHeight=function(x,z,y)
+            if not A.scopeAllows(scope,report.regionIx,report.regionIz,j.unitM) then return false end
+            return setter(terrain,x,0,z,y)
+        end},rt)
     if not pilot then return false,why end
     A.transaction={pilot=pilot,mission=m,rt=rt}
     return true,resume and "CAREER_COPY_RECOVERY_RESTORED" or "CAREER_COPY_TRANSACTION_ARMED"
@@ -545,7 +559,7 @@ function A.copyStatus()
     local scopeLabel=scope and string.format(" LOCAL anchor=(%.2f,%.2f) radius=%.0fm farm=%d parcel=%d skipped=%d",scope.x,scope.z,scope.radius,scope.farm,scope.farmland,s and s.skipped or last and last.skipped or 0) or ""
     local m=g_currentMission
     local vehicle,x,z
-    if t and m==t.mission then
+    if (t and m==t.mission) or (s and m==s.mission) then
         -- Diagnostics only: never use this position to authorize writes.
         -- Some HUD mods display different coordinates; world displacement
         -- is independent of the minimap's coordinate convention.
@@ -563,6 +577,18 @@ function A.copyStatus()
     if m and m.terrainRootNode and type(getTerrainSize)=="function" then
         local ok,size=pcall(getTerrainSize,m.terrainRootNode)
         if ok and finite(size) and size>0 then half=size/2 end
+    end
+    if s and s.phase=="SEARCHING" then
+        scopeLabel=scopeLabel..string.format(" searchRemainingSec=%.0f",math.max(0,A.COPY_SEARCH_MS-(m.time-s.started))/1000)
+        local c=s.candidate
+        if c then
+            local cx,cz=c.regionIx*s.unit,c.regionIz*s.unit
+            scopeLabel=scopeLabel..string.format(" candidate_world_m=(%.2f,%.2f)",cx,cz)
+            if x then
+                local dx,dz=cx-x,cz-z
+                scopeLabel=scopeLabel..string.format(" candidateDistance=%.1fm deltaX=%+.1f deltaZ=%+.1f",math.sqrt(dx*dx+dz*dz),dx,dz)
+            end
+        end
     end
     for _,p in ipairs(v and v.vertices or {}) do
         local label=string.format("(%.2f,%.2f depth=%.2fmm peakCoverage=%.0f%% credit=%.3fmm passes=%d",

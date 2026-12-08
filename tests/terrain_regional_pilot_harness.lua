@@ -519,12 +519,12 @@ print("authoritative connected DOWN/UP, actual runtime adapter, and save interru
     assert(A.beforeSave() and not A.copyActive())
     -- Existing paid vertices at x~0 must not monopolize an owned test at x=40.
     local oldTranslation,oldManager=getWorldTranslation,g_farmlandManager
-    local owned=true
+    local owned,boundary=true,12
     g_currentMission.controlledVehicle={rootNode=1}
     g_currentMission.getFarmId=function()return 1 end
     getWorldTranslation=function()return 40,0,0 end
     g_farmlandManager={
-        getFarmlandIdAtWorldPosition=function(_,x,z)return x>12 and 7 or 8 end,
+        getFarmlandIdAtWorldPosition=function(_,x,z)return x>boundary and 7 or 8 end,
         getFarmlandOwner=function(_,id)return owned and id==7 and 1 or 2 end}
     owned=false
     assert(not A.armCopy(rt,true,q,"COPY",true))
@@ -535,6 +535,10 @@ print("authoritative connected DOWN/UP, actual runtime adapter, and save interru
     o.planner:noteRegion(100,100,true)
     assert(#o.planner.regionalQueue==0)
     assert(not A.scopeAllows(A.copySession.scope,13,1,1))
+    boundary=38
+    local permitted,reason=A.scopeAllows(A.copySession.scope,40,1,1)
+    assert(not permitted and reason=="LOCAL_PARCEL_BOUNDARY_OR_ACCESS")
+    boundary=12
     for i=-2,12 do
         assert(o.planner:observe("local:"..i,39+i*0.2,0,0.031,0,nil,wide))
     end
@@ -550,6 +554,63 @@ print("authoritative connected DOWN/UP, actual runtime adapter, and save interru
     owned=false;g_currentMission.time=g_currentMission.time+1100;A.update(rt,true)
     assert(not A.active() and not A.copyActive() and calls()==count and not o.planner.regionalScope)
     assert(j.observationCount>=3 and not j.quarantined)
+    -- Reacquire only the owned local paid ruts. Complete agricultural
+    -- recovery through real runtime callback boundaries, with old foreign
+    -- paid references still present and exactly preserved.
+    ;(function()
+        local remote={}
+        for k,v in pairs(j.observations) do
+            if v.x<12 then remote[k]={row=v,height=j:getHeight(v.x,v.z)} end
+        end
+        owned=true
+        local now=g_currentMission.time
+        local travel=0
+        getWorldTranslation=function(node)if node==1 then return 40,0,0 end;return travel,0,0 end
+        local active=0
+        tracker.getDiagnostics=function()return {passActive=active,shadowCloseErrors=0} end
+        assert(A.armCopy(rt,true,q,"COPY",true))
+        assert(A.copyStatus():find("searchRemainingSec=",1,true))
+        local function tick()
+            now=now+16;g_currentMission.time=now;A.update(rt,true);sync()
+        end
+        local deadline=now+5000
+        while not A.active() and now<deadline do tick() end
+        assert(A.active() and A.transaction.pilot.resumed and calls()==count)
+        local p=A.transaction.pilot
+        local vehicle={rootNode=2}
+        local id=0
+        local function work(v)
+            id=id+1;tracker.started=tracker.started+1;active=1
+            local start=now+300
+            local op={vehicle=vehicle,physicallyWorking=true,processedArea=1,speedKph=5,
+                operationKind="CULTIVATOR",geometry={xs=v.x-0.5,zs=v.z-0.5,ux=1,uz=0,vx=0,vz=1},
+                toolProfile={id="TEST",surfaceRegrade01=1}}
+            local before=calls()
+            for i=0,2 do
+                now=start+i*300;g_currentMission.time=now;op.nowMs=now;travel=travel+0.5
+                assert(A.observeWork(op,id))
+                A.update(rt,true);assert(calls()==before and p.state=="WAIT_WORK")
+            end
+            assert(A.closeWork(vehicle,"CULTIVATOR",{passId=id,reason="INACTIVE",
+                startedMs=start,lastActiveMs=now,distanceM=1.2})==1)
+            active=0
+            local goal=p.recoverySettled+1
+            local deadline=now+3000
+            while A.active() and p.recoverySettled<goal and now<deadline do tick() end
+            assert(p.recoverySettled==goal,p.reason or p.state)
+        end
+        for _,v in ipairs(p.selected) do
+            assert(v.x>30 and v.x<50)
+            work(v);work(v);assert(v.y==v.original)
+        end
+        assert(not A.active() and not A.copyActive() and A.lastTransaction.state=="COMPLETE")
+        assert(j.observationCount==3 and not j.quarantined)
+        for k,r in pairs(remote) do
+            assert(j.observations[k]==r.row and j:getHeight(r.row.x,r.row.z)==r.height)
+        end
+        assert(calls()==count+p.recoverySettled and not o.planner.regionalScope)
+        count=calls()
+    end)()
     getWorldTranslation=oldTranslation;g_farmlandManager=oldManager
     g_currentMission.controlledVehicle=nil
     assert(A.armCopy(rt,true,q,"COPY"))
