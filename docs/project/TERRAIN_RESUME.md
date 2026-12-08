@@ -2,6 +2,10 @@
 
 This is a navigation and decision checkpoint, not a replacement for the chronological evidence in [CURRENT_HANDOFF.md](CURRENT_HANDOFF.md). Read both before changing terrain code. Recheck live GitHub head, CI and PR status; historical build IDs below are not promises that they remain latest.
 
+## 08-Dec-2026 — owned-parcel local COPY candidate (CI pending)
+
+User's Dec 8 log and observation: outside owned field, rearm keeps selecting prior paid region, no live UP and no new settled DOWN. Preserve old journal; do not rebaseline or buy land. Console careerAuto now requires a controlled vehicle in an owned parcel and fixes a 30m radius at arm; local paid references first, distant refs skipped, fresh local queue filtered before saturation. Conservative sampled same-parcel halo gate, rechecked before admission, native operations and during transaction. Save/cancel disarms and releases queue scope. No global soil ownership change. Fine-only stationary slip remains unsupported for MAIN writes; no arbitrary widening or relaxed quantum/coverage threshold. Use natural repeated adjacent passes or a wide loaded tire, clear contacts before WAIT_WORK, then fresh authorized local agricultural work. CI and real engine ownership/recovery remain to be verified. No test request until CI green. RC/main unchanged.
+
 ## 06-Dec-2026 — LIVE recovery attempt expired; improve location and work diagnostics (CI PASS)
 
 Functional head da643395fd1ffa9c9ef20ae033bea7a57bf35f7c, [CI #2024](https://github.com/rafaaelalves/FS25_RealismExtensions/actions/runs/47677831627) SUCCESS, all harnesses and ZIP. PR CI #2025 SUCCESS. [Artifact](https://github.com/rafaaelalves/FS25_RealismExtensions/actions/runs/47677831627/artifacts/15999387410). Next test existing saved ruts only, no reset or extra DOWN: enter vehicle, rearm COPY, careerStatus reports target-relative distance if native vehicle API available, standardMap if terrain size available, remainingSec and local coverage/credit. If terrain belongs to another farm do not force work. Report local work diagnostics rather than repeat blind. No live UP success yet.

@@ -4,7 +4,8 @@
 -- permission. A prepared snapshot expires at the end of inspection.
 RealismExtensionsTerrainCareerMainAdmission=RealismExtensionsTerrainCareerMainAdmission or {}
 local A=RealismExtensionsTerrainCareerMainAdmission
-A.VERSION=2
+A.VERSION=3
+A.COPY_LOCAL_RADIUS_M=30
 A.COPY_SEARCH_MS=1800000
 A.COPY_POLL_MS=1000
 A.COPY_CANDIDATE_MS=30000
@@ -14,6 +15,62 @@ A.SCAN_LIMIT=32
 local function finite(v)return type(v)=="number" and v==v and math.abs(v)~=math.huge end
 local function key(x,z)return tostring(x)..":"..tostring(z) end
 local function integer(v)return finite(v) and v==math.floor(v) and math.abs(v)<=999996 end
+
+-- Local COPY scope is a test-only authorization, never a production soil rule.
+-- Use the same native farmland queries as TerrainMaintenancePolicy. An owned
+-- parcel is intentionally stricter than contract/access permissions.
+local function controlledPosition(m)
+    if not m then return nil end
+    local vehicle
+    if type(m.getControlledVehicle)=="function" then
+        local ok,v=pcall(m.getControlledVehicle,m)
+        if ok then vehicle=v end
+    end
+    vehicle=vehicle or m.controlledVehicle
+    if type(vehicle)~="table" or not vehicle.rootNode
+        or type(getWorldTranslation)~="function" then return nil end
+    local ok,x,_,z=pcall(getWorldTranslation,vehicle.rootNode)
+    if ok and finite(x) and finite(z) then return x,z end
+end
+local function farmAt(m,manager,x,z)
+    if not m or not manager or type(m.getFarmId)~="function"
+        or type(manager.getFarmlandIdAtWorldPosition)~="function"
+        or type(manager.getFarmlandOwner)~="function" then return nil end
+    local ok,farm,id,owner=pcall(function()
+        local f=m:getFarmId()
+        local i=manager:getFarmlandIdAtWorldPosition(x,z)
+        if not finite(i) or i<=0 then return f,i,nil end
+        return f,i,manager:getFarmlandOwner(i)
+    end)
+    local noOwner=FarmlandManager and FarmlandManager.NO_OWNER_FARM_ID or 0
+    if ok and finite(farm) and farm>0 and farm~=noOwner and owner==farm
+        and finite(id) and id>0 then return farm,id end
+end
+function A.makeLocalScope(m,radius)
+    local x,z=controlledPosition(m)
+    if not x then return nil,"LOCAL_CONTROLLED_VEHICLE_REQUIRED" end
+    local manager=g_farmlandManager
+    local farm,id=farmAt(m,manager,x,z)
+    if not farm then return nil,"LOCAL_OWNED_PARCEL_REQUIRED" end
+    return {mission=m,manager=manager,x=x,z=z,radius=radius,farm=farm,farmland=id}
+end
+function A.scopeAllows(scope,ix,iz,u,positionOnly)
+    if not scope then return true end
+    if not integer(ix) or not integer(iz) or not finite(u) or u<=0 then return false,"LOCAL_REGION_INVALID" end
+    -- Fresh targets are in the inner 3x3; their union of 7x7 halos
+    -- fits within center +/-4 vertices. Include half-cell outer margin.
+    local dx=math.abs(ix*u-scope.x)+4.5*u
+    local dz=math.abs(iz*u-scope.z)+4.5*u
+    if dx*dx+dz*dz>scope.radius*scope.radius then return false,"OUTSIDE_LOCAL_RADIUS" end
+    if positionOnly then return true end
+    if scope.mission~=g_currentMission or scope.manager~=g_farmlandManager then return false,"LOCAL_ACCESS_CONTEXT_CHANGED" end
+    -- Conservative sampled parcel test; no purchase, contract or ownership mutation.
+    for x=-4.5,4.5,0.5 do for z=-4.5,4.5,0.5 do
+        local farm,id=farmAt(scope.mission,scope.manager,(ix+x)*u,(iz+z)*u)
+        if farm~=scope.farm or id~=scope.farmland then return false,"LOCAL_PARCEL_BOUNDARY_OR_ACCESS" end
+    end end
+    return true
+end
 
 -- Existing physical debt and unknown references are intentionally
 -- separate from new virtual model demand. Reconstruct a recovery-only
@@ -98,7 +155,8 @@ local function stopCopy(why)
     if s then
         logCopy(s,"STOPPED "..tostring(why))
         A.lastCopy={state="STOPPED",reason=why,checked=s.checked,refused=s.refused,
-            region=s.region,mode=s.mode}
+            region=s.region,mode=s.mode,scope=s.scope,skipped=s.skipped or 0}
+        if s.scope and s.planner.regionalScope==s.scope then s.planner.regionalScope=nil end
         A.copySession=nil
     end
 end
@@ -174,15 +232,19 @@ local function startAuthoritative(rt,loaded,report,quantum,confirmation,resume)
             and RealismExtensionsTerrainWheelCollisionProbe==ray and ray.scanMainRay==scan
             and setTerrainHeightAtWorldPos==setter
     end
+    local scope=A.copySession and A.copySession.scope
+    local function scopedAccess()
+        return A.scopeAllows(scope,report.regionIx,report.regionIz,j.unitM)
+    end
     local function exclusive()
         local x=context()
-        return sessionValid() and x.server and x.shadow and x.trialIdle and x.workIdle and x.writerIdle
+        return sessionValid() and scopedAccess() and x.server and x.shadow and x.trialIdle and x.workIdle and x.writerIdle
             and x.observersIntact() and qs.submissions==sub and ss.directSubmissions==direct
             and ss.queueSubmissions==queued and tracker.started==starts
     end
     local clearSince,clearCounts
     local function prepareRecovery()
-        if not sessionValid() then return false end
+        if not sessionValid() or not scopedAccess() then return false end
         local x=context()
         if not x.trialIdle or not x.workIdle or not x.writerIdle or not x.observersIntact()
             or not x.contactClear or not x.contactClear(report.regionIx*j.unitM,report.regionIz*j.unitM,6*j.unitM,m.time) then
@@ -304,7 +366,9 @@ local function nextSavedRegion(s)
                 local region=key(ix,iz)
                 if not s.seen[region] then
                     if s.seenCount<256 then s.seen[region]=true;s.seenCount=s.seenCount+1 end
-                    return ix,iz
+                    local allowed=A.scopeAllows(s.scope,ix,iz,s.j.unitM)
+                    if allowed then return ix,iz end
+                    s.skipped=(s.skipped or 0)+1
                 end
             end
         end
@@ -343,7 +407,7 @@ local function copyContext(s)
         and RealismExtensionsTerrainWheelCollisionProbe==s.ray and s.ray.scanMainRay==s.scan
         and setTerrainHeightAtWorldPos==s.setter
 end
-function A.armCopy(rt,loaded,quantum,confirmation)
+function A.armCopy(rt,loaded,quantum,confirmation,localOnly)
     local m=g_currentMission
     local info=m and m.missionInfo
     local j=rt and rt.geometryJournal
@@ -377,11 +441,20 @@ function A.armCopy(rt,loaded,quantum,confirmation)
         setter=setTerrainHeightAtWorldPos,q=q,observations=j.observations,fences=j.recoveryFences,
         started=m.time,lastClock=m.time,lastPoll=m.time-A.COPY_POLL_MS,
         seen={},seenCount=0,checked=0,refused=0,scanDone=false,phase="SEARCHING"}
+    if localOnly then
+        local scope,why=A.makeLocalScope(m,A.COPY_LOCAL_RADIUS_M)
+        if not scope then return false,why end
+        s.scope=scope;s.skipped=0
+    end
     local ok,valid=pcall(copyContext,s)
     if not ok or not valid then return false,"CAREER_AUTO_COPY_GUARD_REFUSED (paired journal, SP, SHADOW, idle trial, recovery and intact probes required)" end
-    p.regionalQueue={};p.regionalSeen={}
+    p.regionalQueue={};p.regionalSeen={};p.regionalScope=s.scope
     A.copySession=s;A.lastCopy=nil;A.lastTransaction=nil
-    logCopy(s,"ARMED COPY ONE_REGION; existing paid ruts first; then drive for new wheel demand")
+    if s.scope then
+        logCopy(s,string.format("ARMED COPY LOCAL radius=%.0fm anchor=(%.2f,%.2f) farm=%d parcel=%d; local paid ruts first, then local fresh demand",s.scope.radius,s.scope.x,s.scope.z,s.scope.farm,s.scope.farmland))
+    else
+        logCopy(s,"ARMED COPY ONE_REGION; existing paid ruts first; then drive for new wheel demand")
+    end
     return true,"CAREER AUTO COPY ARMED; ONE REGION; save/cancel disarms; copy assertion is operator responsibility"
 end
 local function copyDrop(s,why)
@@ -410,9 +483,16 @@ local function copySearch(s,rt,loaded)
             s.candidate={regionIx=ix,regionIz=iz,region=key(ix,iz),resume=true}
         elseif #s.planner.regionalQueue>0 then
             report=s.planner:regionalReport(s.j,s.tracker.getDiagnostics())
+            if report.state=="SAMPLED_NOT_AUTHORIZED" then
+                local allowed,why=A.scopeAllows(s.scope,report.regionIx,report.regionIz,s.unit)
+                if not allowed then s.skipped=(s.skipped or 0)+1;logCopy(s,why);return end
+            end
             if report.state=="SAMPLED_NOT_AUTHORIZED" and report.broad>0
                 and report.peakBroadM>=2*s.q then s.candidate=report
-            else logCopy(s,"WAIT_BROAD_TWO_QUANTA");return end
+            else
+                logCopy(s,string.format("WAIT_BROAD_TWO_QUANTA region=%s fineOnly=%d insufficientBroad=%d broad=%d peakM=%.6f requiredM=%.6f",report.region or "-",report.fineOnly or 0,report.insufficientBroad or 0,report.broad or 0,report.peakBroadM or 0,2*s.q))
+                return
+            end
         else logCopy(s,"WAIT_NEW_WHEEL_DEMAND");return end
         s.selectedMs=now;s.checked=s.checked+1;s.clearSince=nil
         s.region=s.candidate.region
@@ -432,6 +512,8 @@ local function copySearch(s,rt,loaded)
         s.clearSince=now;s.clearCounts=counts;logCopy(s,"WAIT_CLEAR_INTERVAL "..c.region);return
     end
     if now-s.clearSince<A.COPY_CLEAR_MS then return end
+    local allowed,scopeWhy=A.scopeAllows(s.scope,c.regionIx,c.regionIz,s.unit)
+    if not allowed then copyDrop(s,scopeWhy);return end
     local admission=A.inspectRegion(s.j,c.regionIx,c.regionIz,now)
     local ok,why
     if c.resume then
@@ -459,6 +541,8 @@ function A.copyStatus()
     local last=A.lastCopy
     local v=t and t.pilot:status() or A.lastTransaction
     local targets={}
+    local scope=s and s.scope or last and last.scope
+    local scopeLabel=scope and string.format(" LOCAL anchor=(%.2f,%.2f) radius=%.0fm farm=%d parcel=%d skipped=%d",scope.x,scope.z,scope.radius,scope.farm,scope.farmland,s and s.skipped or last and last.skipped or 0) or ""
     local m=g_currentMission
     local vehicle,x,z
     if t and m==t.mission then
@@ -499,14 +583,26 @@ function A.copyStatus()
         v and v.recoveryGate or "-",v and v.workEvents or 0,v and v.workHitEvents or 0,
         v and v.workRefusals or 0,v and v.lastWorkRefusal or "-",v and v.workClosedPasses or 0,
         v and v.workCreditedVertices or 0,v and v.workRejectedCredits or 0,
-        (v and v.remainingMs or 0)/1000)
+        (v and v.remainingMs or 0)/1000)..scopeLabel
 end
 function A.update(rt,loaded)
     if A.copySession and A.transaction then
         if loaded~=true or rt~=A.copySession.rt or not copyContext(A.copySession) then
             A.beforeSave();return A.current
         end
-        A.copySession.lastClock=g_currentMission.time
+        local s=A.copySession
+        local now=g_currentMission.time
+        if s.scope and (not s.accessChecked or now-s.accessChecked>=1000) then
+            s.accessChecked=now
+            local r=A.transaction.pilot.region
+            local allowed,why=A.scopeAllows(s.scope,r.regionIx,r.regionIz,s.unit)
+            if not allowed then
+                A.transaction.pilot:abort(why)
+                A.lastTransaction=A.transaction.pilot:status()
+                A.transaction=nil;stopCopy(why);return A.current
+            end
+        end
+        A.copySession.lastClock=now
     end
     if A.transaction then
         A.advanceAuthoritative()

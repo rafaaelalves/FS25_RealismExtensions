@@ -517,9 +517,44 @@ print("authoritative connected DOWN/UP, actual runtime adapter, and save interru
     assert(A.active() and A.transaction.pilot.resumed and calls()==6)
     assert(#o.planner.regionalQueue>0)
     assert(A.beforeSave() and not A.copyActive())
+    -- Existing paid vertices at x~0 must not monopolize an owned test at x=40.
+    local oldTranslation,oldManager=getWorldTranslation,g_farmlandManager
+    local owned=true
+    g_currentMission.controlledVehicle={rootNode=1}
+    g_currentMission.getFarmId=function()return 1 end
+    getWorldTranslation=function()return 40,0,0 end
+    g_farmlandManager={
+        getFarmlandIdAtWorldPosition=function(_,x,z)return x>12 and 7 or 8 end,
+        getFarmlandOwner=function(_,id)return owned and id==7 and 1 or 2 end}
+    owned=false
+    assert(not A.armCopy(rt,true,q,"COPY",true))
+    owned=true
+    assert(A.armCopy(rt,true,q,"COPY",true))
+    assert(A.copySession.scope.x==40)
+    getWorldTranslation=function()return 100,0,0 end -- fixed anchor, not moving radius
+    o.planner:noteRegion(100,100,true)
+    assert(#o.planner.regionalQueue==0)
+    assert(not A.scopeAllows(A.copySession.scope,13,1,1))
+    for i=-2,12 do
+        assert(o.planner:observe("local:"..i,39+i*0.2,0,0.031,0,nil,wide))
+    end
+    assert(#o.planner.regionalQueue>0)
+    for tm=19016,30000,16 do
+        g_currentMission.time=tm;A.update(rt,true);sync()
+        if A.transaction and A.transaction.pilot.state=="WAIT_WORK" then break end
+    end
+    assert(A.active() and not A.transaction.pilot.resumed and A.transaction.pilot.state=="WAIT_WORK")
+    assert(A.copySession.skipped>0 and calls()>6)
+    for _,v in ipairs(A.transaction.pilot.selected) do assert(v.x>30 and v.x<50) end
+    local count=calls()
+    owned=false;g_currentMission.time=g_currentMission.time+1100;A.update(rt,true)
+    assert(not A.active() and not A.copyActive() and calls()==count and not o.planner.regionalScope)
+    assert(j.observationCount>=3 and not j.quarantined)
+    getWorldTranslation=oldTranslation;g_farmlandManager=oldManager
+    g_currentMission.controlledVehicle=nil
     assert(A.armCopy(rt,true,q,"COPY"))
     g_currentMission.missionInfo.savegameDirectory="different"
-    A.update(rt,true);assert(not A.copyActive() and calls()==6)
+    A.update(rt,true);assert(not A.copyActive() and calls()==count)
     A.reset()
     RealismExtensionsTerrainRuntime=nil;g_server=nil
 end)()
