@@ -4,7 +4,7 @@
 -- permission. A prepared snapshot expires at the end of inspection.
 RealismExtensionsTerrainCareerMainAdmission=RealismExtensionsTerrainCareerMainAdmission or {}
 local A=RealismExtensionsTerrainCareerMainAdmission
-A.VERSION=4
+A.VERSION=5
 A.COPY_LOCAL_RADIUS_M=30
 A.COPY_SEARCH_MS=1800000
 A.COPY_POLL_MS=1000
@@ -167,7 +167,7 @@ local function stopCopy(why)
     if s then
         logCopy(s,"STOPPED "..tostring(why))
         A.lastCopy={state="STOPPED",reason=why,checked=s.checked,refused=s.refused,
-            region=s.region,mode=s.mode,scope=s.scope,skipped=s.skipped or 0}
+            region=s.region,mode=s.mode,scope=s.scope,fixture=s.fixture,skipped=s.skipped or 0}
         if s.scope and s.planner.regionalScope==s.scope then s.planner.regionalScope=nil end
         A.copySession=nil
     end
@@ -199,6 +199,10 @@ local function startAuthoritative(rt,loaded,report,quantum,confirmation,resume)
     local cal=RealismExtensionsTerrainAbsoluteSetterCalibration
     local regional=RealismExtensionsTerrainRegionalSession
     local setter=setTerrainHeightAtWorldPos
+    local session=A.copySession
+    local fixture=not resume and session and session.fixture==true and session.scope~=nil
+        and session.rt==rt and session.candidate==report
+        and report.state=="RECOVERY_FIXTURE_ONLY"
     if confirmation~="COPY" or not loaded or A.transaction or not F or not P
         or rt~=RealismExtensionsTerrainRuntime or not j or not p or not info
         or info.isValid~=true or type(info.mapId)~="string" or info.mapId==""
@@ -210,7 +214,7 @@ local function startAuthoritative(rt,loaded,report,quantum,confirmation,resume)
         or not tr or not cal or cal.used or (regional and regional.isSearching())
         or type(setter)~="function" or not finite(quantum) or quantum<0.003 or quantum>0.006
         or type(report)~="table" or not integer(report.regionIx) or not integer(report.regionIz)
-        or (not resume and report.state~="SAMPLED_NOT_AUTHORIZED") then
+        or (not resume and not fixture and report.state~="SAMPLED_NOT_AUTHORIZED") then
         return false,"CAREER_COPY_CONTEXT_REQUIRED"
     end
     local directory,map,terrain,writer=info.savegameDirectory,info.mapId,m.terrainRootNode,rt.writer
@@ -281,9 +285,9 @@ local function startAuthoritative(rt,loaded,report,quantum,confirmation,resume)
     end
     local makePilot=resume and P.resumeCareer or P.newCareer
     local pilot,why=makePilot({explicitResearchPermission=true,disposableSaveConfirmed=true,
-        multiVertex=true,liveJournal=j,planner=p,region=report,
+        multiVertex=true,liveJournal=j,planner=p,region=report,recoveryFixture=fixture==true,
         calibration={mapId=map,terrain=terrain,unitM=j.unitM,quantumM=quantum,
-            evidenceId="EXPLICIT_CAREER_COPY_RESEARCH_Q"},
+            evidenceId=fixture and "EXPLICIT_SYNTHETIC_RECOVERY_FIXTURE_Q" or "EXPLICIT_CAREER_COPY_RESEARCH_Q"},
         -- The native probe takes (mission,x,z,unit); settled sequence
         -- takes (x,z,unit). Never pass the unbound native function.
         verifyExclusive=exclusive,getContext=context,scanRay=function(x,z,u)
@@ -427,7 +431,8 @@ local function copyContext(s)
         and RealismExtensionsTerrainWheelCollisionProbe==s.ray and s.ray.scanMainRay==s.scan
         and setTerrainHeightAtWorldPos==s.setter
 end
-function A.armCopy(rt,loaded,quantum,confirmation,localOnly)
+function A.armCopy(rt,loaded,quantum,confirmation,localOnly,fixture)
+    if fixture==true and localOnly~=true then return false,"FIXTURE_LOCAL_SCOPE_REQUIRED" end
     local m=g_currentMission
     local info=m and m.missionInfo
     local j=rt and rt.geometryJournal
@@ -468,9 +473,23 @@ function A.armCopy(rt,loaded,quantum,confirmation,localOnly)
     end
     local ok,valid=pcall(copyContext,s)
     if not ok or not valid then return false,"CAREER_AUTO_COPY_GUARD_REFUSED (paired journal, SP, SHADOW, idle trial, recovery and intact probes required)" end
+    if fixture==true then
+        local ix,iz=math.floor(s.scope.x/s.unit+0.5),math.floor(s.scope.z/s.unit+0.5)
+        local allowed,why=A.scopeAllows(s.scope,ix,iz,s.unit)
+        if not allowed then return false,why end
+        local inspected=A.inspectRegion(j,ix,iz,m.time)
+        if inspected.state~="FRESH_MODEL_REGION" then return false,"FIXTURE_FRESH_REGION_REQUIRED:"..inspected.reason end
+        local patch,reason=RealismExtensionsTerrainRegionalPreflight.fixturePatch(ix,iz,s.unit,q)
+        if not patch then return false,reason end
+        s.fixture=true;s.mode="SYNTHETIC_RECOVERY_FIXTURE";s.scanDone=true
+        s.candidate={regionIx=ix,regionIz=iz,region=key(ix,iz),state="RECOVERY_FIXTURE_ONLY"}
+        s.region=s.candidate.region;s.selectedMs=m.time;s.checked=1
+    end
     p.regionalQueue={};p.regionalSeen={};p.regionalScope=s.scope
     A.copySession=s;A.lastCopy=nil;A.lastTransaction=nil
-    if s.scope then
+    if s.fixture then
+        logCopy(s,string.format("ARMED COPY RECOVERY_FIXTURE_ONLY region=%s world=(%.2f,%.2f); two adjacent vertices, two quanta each; move wheels >=8m away; NOT wheel-demand evidence",s.region,s.candidate.regionIx*s.unit,s.candidate.regionIz*s.unit))
+    elseif s.scope then
         logCopy(s,string.format("ARMED COPY LOCAL radius=%.0fm anchor=(%.2f,%.2f) farm=%d parcel=%d; local paid ruts first, then local fresh demand",s.scope.radius,s.scope.x,s.scope.z,s.scope.farm,s.scope.farmland))
     else
         logCopy(s,"ARMED COPY ONE_REGION; existing paid ruts first; then drive for new wheel demand")
@@ -479,6 +498,7 @@ function A.armCopy(rt,loaded,quantum,confirmation,localOnly)
 end
 local function copyDrop(s,why)
     s.refused=s.refused+1
+    if s.fixture then stopCopy("FIXTURE_REFUSED:"..tostring(why));return end
     s.candidate=nil;s.clearSince=nil;s.clearCounts=nil
     logCopy(s,"REFUSED "..tostring(why))
 end
@@ -488,7 +508,10 @@ local function copySearch(s,rt,loaded)
     if now-s.started>A.COPY_SEARCH_MS then stopCopy("SEARCH_TIMEOUT");return end
     if now==s.lastClock and s.polled then return end
     s.lastClock=now
-    if s.candidate and now-s.selectedMs>A.COPY_CANDIDATE_MS then copyDrop(s,"CANDIDATE_EXPIRED") end
+    if s.candidate and now-s.selectedMs>(s.fixture and 120000 or A.COPY_CANDIDATE_MS) then
+        copyDrop(s,"CANDIDATE_EXPIRED")
+        if s.fixture then return end
+    end
     if not s.candidate then
         if now-s.lastPoll<A.COPY_POLL_MS then return end
         s.lastPoll=now;s.polled=true
@@ -510,7 +533,7 @@ local function copySearch(s,rt,loaded)
             if report.state=="SAMPLED_NOT_AUTHORIZED" and report.broad>0
                 and report.peakBroadM>=2*s.q then s.candidate=report
             else
-                logCopy(s,string.format("WAIT_BROAD_TWO_QUANTA region=%s fineOnly=%d insufficientBroad=%d broad=%d peakM=%.6f requiredM=%.6f",report.region or "-",report.fineOnly or 0,report.insufficientBroad or 0,report.broad or 0,report.peakBroadM or 0,2*s.q))
+                logCopy(s,string.format("WAIT_BROAD_TWO_QUANTA region=%s fineOnly=%d insufficientBroad=%d broad=%d peakM=%.6f requiredM=%.6f localCoverage=%.0f%% projectedM=%.6f projectionErrors=%d firstError=%s",report.region or "-",report.fineOnly or 0,report.insufficientBroad or 0,report.broad or 0,report.peakBroadM or 0,2*s.q,(report.peakLocalCoverage or 0)*100,report.peakLocalProjectedM or 0,report.projectionErrors or 0,report.firstError or "-"))
                 return
             end
         else logCopy(s,"WAIT_NEW_WHEEL_DEMAND");return end
@@ -546,7 +569,7 @@ local function copySearch(s,rt,loaded)
         ok,why=A.startAuthoritative(rt,loaded,c,s.q,"COPY")
     end
     if not ok then copyDrop(s,why);return end
-    s.phase="TRANSACTION";s.mode=c.resume and "RECOVERY" or "DOWN_AND_RECOVERY"
+    s.phase="TRANSACTION";s.mode=s.fixture and "SYNTHETIC_RECOVERY_FIXTURE" or c.resume and "RECOVERY" or "DOWN_AND_RECOVERY"
     s.candidate=nil
     local targets={}
     for _,v in ipairs(A.transaction.pilot.selected) do
@@ -563,6 +586,7 @@ function A.copyStatus()
     local targets={}
     local scope=s and s.scope or last and last.scope
     local scopeLabel=scope and string.format(" LOCAL anchor=(%.2f,%.2f) radius=%.0fm farm=%d parcel=%d skipped=%d",scope.x,scope.z,scope.radius,scope.farm,scope.farmland,s and s.skipped or last and last.skipped or 0) or ""
+    if (s and s.fixture) or (last and last.fixture) then scopeLabel=scopeLabel.." mode=SYNTHETIC_RECOVERY_FIXTURE NOT_WHEEL_DEMAND_EVIDENCE" end
     local m=g_currentMission
     local x,z,source=controlledPosition(m)
     -- Same resolver for arming and read-only status, including OFF.

@@ -5,7 +5,7 @@
 RealismExtensionsTerrainRegionalPreflight =
     RealismExtensionsTerrainRegionalPreflight or {}
 local F=RealismExtensionsTerrainRegionalPreflight
-F.VERSION=1
+F.VERSION=2
 local function finite(x)
     return type(x)=="number" and x==x and math.abs(x)~=math.huge
 end
@@ -16,7 +16,21 @@ local function checked(fn,...)
     return ok and v==true
 end
 
-function F.inspect(planner,report,journal,ctx)
+-- Fixed, explicitly synthetic recovery specimen. No wheel demand is
+-- created or promoted. Two adjacent MAIN vertices, two quanta each.
+-- Same added-gradient ceiling as the natural research envelope.
+function F.fixturePatch(ix,iz,u,q)
+    if not finite(ix) or not finite(iz) or ix~=math.floor(ix) or iz~=math.floor(iz)
+        or math.abs(ix)>999996 or math.abs(iz)>999996
+        or not finite(u) or u<=0 or not finite(q) or q<0.003 or q>0.006
+        or 2*q>0.02*u then return nil,"FIXTURE_GRID_OR_GRADIENT_REFUSED" end
+    return {points={
+        {ix=ix,iz=iz,key=key(ix,iz),steps=2,targetDepthM=2*q},
+        {ix=ix+1,iz=iz,key=key(ix+1,iz),steps=2,targetDepthM=2*q}},
+        candidateVertices=2,wholeSteps=4,peakDepthM=2*q,
+        state="SYNTHETIC_RECOVERY_FIXTURE_ONLY",doesNotWrite=true,authorizesMainWrite=false}
+end
+function F.inspect(planner,report,journal,ctx,fixture)
     local r={state="REFUSED",reason="NO_BROAD_REGION",region="-",map="-",
         heightSamples=0,lattice="NOT_CHECKED",hypothesisQuantumM=nil,
         candidateVertices=0,wholeSteps=0,peakDepthM=0,
@@ -27,7 +41,9 @@ function F.inspect(planner,report,journal,ctx)
     end
     if type(report)~="table" then return r end
     r.region=report.region or "-"
-    if report.state~="SAMPLED_NOT_AUTHORIZED" or not finite(report.broad)
+    if fixture==true then
+        if report.state~="RECOVERY_FIXTURE_ONLY" then return stop("FIXTURE_REPORT_REQUIRED") end
+    elseif report.state~="SAMPLED_NOT_AUTHORIZED" or not finite(report.broad)
         or report.broad<=0 then return r end
     local ix,iz=report.regionIx,report.regionIz
     local u=planner and planner.unitM
@@ -95,9 +111,11 @@ function F.inspect(planner,report,journal,ctx)
     if lattice.status~="ONE_LATTICE_CANDIDATE" or not finite(q)
         or q<0.00025 or q>0.05 then return stop("LOCAL_QUANTUM_UNRESOLVED") end
     r.hypothesisQuantumM=q
-    local patch,reason=planner:planMainPatch(ix,iz,1,q,0.02)
+    local patch,reason
+    if fixture==true then patch,reason=F.fixturePatch(ix,iz,u,q)
+    else patch,reason=planner:planMainPatch(ix,iz,1,q,0.02) end
     if not patch then return stop(reason or "MODEL_ENVELOPE_UNAVAILABLE") end
-    r.shape="MODEL_ENVELOPE_ONLY"
+    r.shape=fixture==true and "SYNTHETIC_FIXTURE_ONLY" or "MODEL_ENVELOPE_ONLY"
     r.candidateVertices=patch.candidateVertices
     r.wholeSteps=patch.wholeSteps
     r.peakDepthM=patch.peakDepthM

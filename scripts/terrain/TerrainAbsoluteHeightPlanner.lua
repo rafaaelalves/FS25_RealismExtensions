@@ -787,7 +787,7 @@ function Planner:regionalReport(journal,passes)
     local out={state="NO_NEW_REGION_SAMPLE",region="-",queued=#queue,
         dropped=self.regionalDropped,checked=0,empty=0,fineOnly=0,
         insufficientBroad=0,broad=0,quantumUnknown=0,subQuantum=0,
-        quantumReady=0,projectionErrors=0,firstError="-",peakBroadM=0,
+        quantumReady=0,projectionErrors=0,firstError="-",peakBroadM=0,peakLocalCoverage=0,peakLocalProjectedM=0,
         haloObserved=0,haloPending=0,haloFenced=0,haloProofs=0,
         journalState="UNAVAILABLE",passStarted=0,passCompleted=0,
         passActive=0,passCloseErrors=0,workedAreas=self.stats.workedAreas,
@@ -819,6 +819,10 @@ function Planner:regionalReport(journal,passes)
         for iz=r.iz-1,r.iz+1 do
             out.checked=out.checked+1
             local p,why=self:projectMain(ix,iz)
+            if p then
+                out.peakLocalCoverage=math.max(out.peakLocalCoverage,p.broadModeledCoverage01 or 0)
+                out.peakLocalProjectedM=math.max(out.peakLocalProjectedM,p.broadProjectedDepthM or 0)
+            end
             if not p then
                 out.projectionErrors=out.projectionErrors+1
                 if out.firstError=="-" then out.firstError=why or "UNKNOWN" end

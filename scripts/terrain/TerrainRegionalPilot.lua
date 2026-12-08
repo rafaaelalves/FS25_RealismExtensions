@@ -45,10 +45,20 @@ local function newPilot(o,careerRuntime)
     if type(ctx)~="table" or ctx.mapId~=cal.mapId or ctx.terrain~=cal.terrain then
         return nil,"PILOT_MAP_CALIBRATION_MISMATCH" end
     local resume=authoritative and o.resumePersisted==true
+    local fixture=o.recoveryFixture==true
+    if fixture then
+        local a=RealismExtensionsTerrainCareerMainAdmission
+        local session=a and a.copySession
+        if not authoritative or resume or not session or session.fixture~=true
+            or not session.scope or session.candidate~=region or session.rt~=careerRuntime
+            or not a.scopeAllows(session.scope,region.regionIx,region.regionIz,u) then
+            return nil,"PILOT_EXPLICIT_LOCAL_FIXTURE_REQUIRED"
+        end
+    end
     local f
     if not resume then
     -- Re-run preflight now, not a previously logged snapshot.
-    f=F.inspect(planner,region,live,ctx)
+    f=F.inspect(planner,region,live,ctx,fixture)
     if f.state~="RESEARCH_PLAN_ONLY" then
         return nil,"PILOT_PREFLIGHT_"..tostring(f.reason)
     end
@@ -68,7 +78,8 @@ local function newPilot(o,careerRuntime)
         q=q,unit=u,live=live,planner=planner,region=region,selected={},multi=multi,
         terrain=live.terrain,mapId=cal.mapId,started=ctx.nowMs,
         maxDurationMs=60000,authorizesProductionWrite=false,discardCopy=true,
-        authoritative=authoritative,careerRuntime=careerRuntime,initialObservationCount=live.observationCount},
+        authoritative=authoritative,careerRuntime=careerRuntime,initialObservationCount=live.observationCount,
+        recoveryFixture=fixture},
         {__index=P})
     local included,workKeys,restoreFences={},{},{}
     local v
@@ -334,7 +345,13 @@ local function newPilot(o,careerRuntime)
         return true
     end
     local function funded(p,i)
-        local patch=planner:planMainPatch(region.regionIx,region.regionIz,1,q,0.02)
+        local patch
+        if fixture then
+            local a=RealismExtensionsTerrainCareerMainAdmission
+            local session=a and a.copySession
+            if not session or not session.fixture or not session.scope or session.rt~=careerRuntime then return false end
+            patch=F.fixturePatch(region.regionIx,region.regionIz,u,q)
+        else patch=planner:planMainPatch(region.regionIx,region.regionIz,1,q,0.02) end
         if not patch then return false end
         for _,a in ipairs(patch.points) do
             if a.key==p.key then return a.steps>=i and a.targetDepthM>=i*q end
@@ -710,7 +727,7 @@ function P:status()
             peakWorkCoverage=p.peakWorkCoverage or 0,creditM=credit and credit.creditM or 0,
             creditPasses=credit and credit.passes or 0}
     end
-    return {state=self.state,reason=self.reason,key=self.vertex.key,
+    return {state=self.state,reason=self.reason,key=self.vertex.key,recoveryFixture=self.recoveryFixture,
         selectedVertices=#vertices,vertices=vertices,
         recoveryCalls=self.recoveryCalls or 0,recoverySettled=self.recoverySettled or 0,
         nativeCalls=self.calls,settled=self.settled,plannedCalls=self.limit,

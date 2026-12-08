@@ -637,3 +637,78 @@ print("authoritative connected DOWN/UP, actual runtime adapter, and save interru
     RealismExtensionsTerrainRuntime=nil;g_server=nil
 end)()
 print("automatic COPY selection, clear interval, saved-rut priority, and disarm: OK")
+
+-- Explicit synthetic recovery specimen. No wheel demand at x=40, no
+-- natural-path promotion, no writes with contact, no retries on refusal.
+;(function()
+    local rt,o,sync,calls=runtimeFixture()
+    local j=rt.geometryJournal
+    local cfg=RealismExtensionsConfig.modules
+    cfg.TerrainControlledWriteTrial=true;cfg.TerrainRecovery=true;cfg.TerrainCausalRecovery=true
+    j.paidPairVerified=true
+    local tracker=RealismExtensionsTerrainPassTracker;tracker.shadowCloseErrors=0
+    local oldPlayer,oldManager,oldTranslation=g_localPlayer,g_farmlandManager,getWorldTranslation
+    g_localPlayer={getCurrentVehicle=function()return {rootNode=1} end}
+    g_currentMission.getFarmId=function()return 1 end
+    local travel=0
+    getWorldTranslation=function(node)if node==1 then return 40,0,0 end;return travel,0,0 end
+    g_farmlandManager={getFarmlandIdAtWorldPosition=function(_,x,z)return x>20 and 7 or 8 end,
+        getFarmlandOwner=function(_,id)return id==7 and 1 or 2 end}
+    local contact=true
+    RealismExtensionsLoadedContactRegistry.overlapsCircle=function()return contact end
+    local remoteY=j:getHeight(100,100)
+    j.observations["100:100"]={x=100,z=100,preREHeightM=remoteY+0.01,observedHeightM=remoteY,owned=true}
+    j.observationCount=1
+    local before=o.planner.sourceCount
+    assert(not A.armCopy(rt,true,q,"COPY",false,true))
+    assert(not A.armCopy(rt,true,q,"NO",true,true))
+    assert(not A.startAuthoritative(rt,true,{regionIx=40,regionIz=0,region="40:0",state="RECOVERY_FIXTURE_ONLY"},q,"COPY"))
+    assert(A.armCopy(rt,true,q,"COPY",true,true))
+    assert(A.copyStatus():find("NOT_WHEEL_DEMAND_EVIDENCE",1,true))
+    for tm=0,1000,16 do g_currentMission.time=tm;A.update(rt,true) end
+    assert(A.copyActive() and not A.active() and calls()==0)
+    contact=false
+    local now=g_currentMission.time
+    local function tick()now=now+16;g_currentMission.time=now;A.update(rt,true);sync() end
+    local deadline=now+5000
+    while now<deadline do
+        tick()
+        if A.transaction and A.transaction.pilot.state=="WAIT_WORK" then break end
+    end
+    local p=assert(A.transaction).pilot
+    assert(p.recoveryFixture and p.state=="WAIT_WORK" and calls()==4 and #p.selected==2)
+    assert(o.planner.sourceCount==before and not o.planner:getVertex(40,0))
+    local active,id=0,0
+    tracker.getDiagnostics=function()return {passActive=active,shadowCloseErrors=0} end
+    local vehicle={rootNode=2}
+    for _,v in ipairs(p.selected) do
+        assert(v.x>=40 and v.x<=41 and J.validPaidDown(j.observations[v.key]))
+        for step=1,2 do
+            id=id+1;tracker.started=tracker.started+1;active=1
+            local start=now+300
+            local op={vehicle=vehicle,physicallyWorking=true,processedArea=1,speedKph=5,
+                operationKind="CULTIVATOR",geometry={xs=v.x-0.5,zs=v.z-0.5,ux=1,uz=0,vx=0,vz=1},
+                toolProfile={id="TEST",surfaceRegrade01=1}}
+            local n=calls()
+            for i=0,2 do
+                now=start+i*300;g_currentMission.time=now;op.nowMs=now;travel=travel+0.5
+                assert(A.observeWork(op,id));A.update(rt,true);assert(calls()==n)
+            end
+            assert(A.closeWork(vehicle,"CULTIVATOR",{passId=id,reason="INACTIVE",
+                startedMs=start,lastActiveMs=now,distanceM=1.2})==1)
+            active=0
+            local goal=p.recoverySettled+1
+            deadline=now+3000
+            while A.active() and p.recoverySettled<goal and now<deadline do tick() end
+            assert(p.recoverySettled==goal,p.reason or p.state)
+        end
+        assert(v.y==v.original)
+    end
+    assert(not A.active() and not A.copyActive() and calls()==8 and A.lastTransaction.state=="COMPLETE")
+    assert(j.observationCount==1 and j.observations["100:100"].owned and j:getHeight(100,100)==remoteY)
+    assert(o.planner.sourceCount==before and not j.quarantined)
+    assert(not A.armCopy(rt,true,q,"COPY",true,true)) -- completed local fences prohibit repeat
+    A.reset();g_localPlayer=oldPlayer;g_farmlandManager=oldManager;getWorldTranslation=oldTranslation
+    RealismExtensionsTerrainRuntime=nil;g_server=nil
+end)()
+print("explicit local synthetic fixture DOWN/UP without wheel demand: OK")
