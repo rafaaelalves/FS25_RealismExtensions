@@ -276,9 +276,36 @@ do
     local thin=assert(P.new({unitM=1}))
     for i=-2,2 do
         assert(thin:observe("n"..i,i*0.2,0,0.08,0,nil,narrow))
+    end
+    local before=assert(thin:projectMain(0,0))
+    assert(before.sweptCoverage01>0 and before.sweptCoverage01<=0.35 and not before.researchTargetM)
+    -- Repeated stationary or same-line damage cannot widen actual coverage.
+    for i=-2,2 do
+        assert(thin:observe("alias-n"..i,i*0.2,0,0.08,0,nil,narrow))
+    end
+    assert(thin:projectMain(0,0).sweptCoverage01==before.sweptCoverage01)
+    for i=-2,2 do
         assert(thin:observe("n"..i,i*0.2,0,0.081,0,nil,wide))
     end
-    assert(thin:projectMain(0,0).researchTargetM<0.001)
+    local after=assert(thin:projectMain(0,0))
+    assert(after.researchTargetM and after.sweptCoverage01>=0.75)
+    assert(after.sweptProjectedDepthM<=before.sweptProjectedDepthM+0.001+1e-9)
+    -- Adjacent genuine narrow passes, not aliases or extra depth, can
+    -- collectively cover MAIN support without inflating any tire width.
+    local adjacent=assert(P.new({unitM=1}))
+    for row,z in ipairs({-0.35,0,0.35}) do
+        for i=-2,2 do
+            assert(adjacent:observe("adj:"..row..":"..i,i*0.2,z,0.02,0,nil,narrow))
+        end
+    end
+    local union=assert(adjacent:projectMain(0,0))
+    assert(union.sweptCoverage01>=0.75 and union.sweptCoverage01<=1)
+    assert(union.researchTargetM>=0.015 and union.researchTargetM<=0.02)
+    local stationary=assert(P.new({unitM=1}))
+    local still={available=true,supportWidthM=0.35,footprintLengthM=0.30,
+        dirX=1,dirZ=0,pathContinuity=false,sweptContacts=true}
+    assert(stationary:observe("spin",0,0,0.08,0,nil,still))
+    assert(stationary.sweepTileCount==0 and not stationary:projectMain(0,0).researchTargetM)
     local unknown=assert(P.new({unitM=1}))
     wide.pathContinuity=false
     assert(unknown:observe("jump",0,0,0.08,0,nil,wide))

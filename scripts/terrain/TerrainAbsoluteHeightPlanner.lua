@@ -108,9 +108,10 @@ function Planner:getModelHistory(sourceKey,x,z,realHistory)
     return result
 end
 
--- Each tile stores only incremental depth from this source's own accepted
--- broad contact. MAX across sources at projection, never sum aliases.
--- A narrow/unknown prior sample cannot be promoted by a later wide one.
+-- Each tile stores only incremental depth from this source's own fully
+-- covered contact. MAX across sources at projection, never sum aliases.
+-- A narrow sample funds only its actual tiles; later wide contact cannot
+-- retroactively spread its depth. Unknown/stationary samples fund no tiles.
 function Planner:creditSweep(source,tiles,delta)
     local n,regions=0,{}
     source.sweepTiles=source.sweepTiles or {}

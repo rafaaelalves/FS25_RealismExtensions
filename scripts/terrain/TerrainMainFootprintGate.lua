@@ -7,7 +7,7 @@
 RealismExtensionsTerrainMainFootprintGate =
     RealismExtensionsTerrainMainFootprintGate or {}
 local Gate=RealismExtensionsTerrainMainFootprintGate
-Gate.VERSION=2
+Gate.VERSION=3
 
 local function finite(x)
     return type(x)=="number" and x==x
@@ -161,7 +161,11 @@ function Gate.coveredTiles(o)
     if u<=0 or w<=0 or l<=0 or w>2*u or l>2*u then
         return nil,"SWEEP_DIMENSIONS_UNSUPPORTED"
     end
-    if w<0.75*u then return nil,"SWEEP_NARROW_WHEEL" end
+    -- Do not confuse a single narrow contact with the union of genuinely
+    -- traveled contacts. Even narrow tires can fund their own fully covered
+    -- tiles. The planner still requires >=75% actual area and quantized
+    -- depth, and the connected patch/settlement guards still apply.
+    -- A stationary contact remains rejected by pathContinuity above.
     local n=math.sqrt(dx*dx+dz*dz)
     if not finite(n) or n<1e-6 then return nil,"SWEEP_DIRECTION_UNKNOWN" end
     dx,dz=dx/n,dz/n
