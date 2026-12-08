@@ -312,14 +312,15 @@ for _,owner in pairs(rt.geometryJournal.observations) do assert(J.validPaidDown(
     now=now+601000;g_currentMission.time=now
     A.update(rt,true)
     assert(A.active() and p.state=="WAIT_WORK" and calls()==6)
-    g_currentMission.controlledVehicle={rootNode=1}
+    local oldPlayer=g_localPlayer
+    g_localPlayer={getCurrentVehicle=function()return {rootNode=1} end}
     local oldSize=getTerrainSize
     getTerrainSize=function()return 2048 end
     local diagnostic=A.copyStatus()
     assert(diagnostic:find("standardMap=",1,true) and diagnostic:find("distance=",1,true))
     assert(diagnostic:find("localHitEvents=0",1,true))
     getTerrainSize=oldSize
-    g_currentMission.controlledVehicle=nil
+    g_localPlayer=oldPlayer
     tracker.getDiagnostics=function()return {passActive=active,shadowCloseErrors=0} end
     local id=0
     local function tick()
@@ -520,17 +521,32 @@ print("authoritative connected DOWN/UP, actual runtime adapter, and save interru
     -- Existing paid vertices at x~0 must not monopolize an owned test at x=40.
     local oldTranslation,oldManager=getWorldTranslation,g_farmlandManager
     local owned,boundary=true,12
-    g_currentMission.controlledVehicle={rootNode=1}
+    local oldPlayer=g_localPlayer
+    local occupied={rootNode=1}
+    local player={getCurrentVehicle=function(self)assert(self==g_localPlayer);return occupied end}
+    g_localPlayer=player
+    -- Actual FS25 player contract. Stale mission pointers are not evidence.
+    g_currentMission.controlledVehicle={rootNode=99}
+    g_currentMission.getControlledVehicle=nil
     g_currentMission.getFarmId=function()return 1 end
     getWorldTranslation=function()return 40,0,0 end
     g_farmlandManager={
         getFarmlandIdAtWorldPosition=function(_,x,z)return x>boundary and 7 or 8 end,
         getFarmlandOwner=function(_,id)return owned and id==7 and 1 or 2 end}
+    occupied=nil
+    local ok,why=A.armCopy(rt,true,q,"COPY",true)
+    assert(not ok and why=="LOCAL_CONTROLLED_VEHICLE_REQUIRED:PLAYER_NOT_IN_VEHICLE")
+    assert(A.copyStatus():find("PLAYER_NOT_IN_VEHICLE",1,true))
+    occupied={rootNode=0}
+    ok,why=A.armCopy(rt,true,q,"COPY",true)
+    assert(not ok and why=="LOCAL_CONTROLLED_VEHICLE_REQUIRED:VEHICLE_ROOT_UNAVAILABLE")
+    occupied={rootNode=1}
     owned=false
     assert(not A.armCopy(rt,true,q,"COPY",true))
     owned=true
+    assert(A.copyStatus():find("localPreflight=READY source=LOCAL_PLAYER_VEHICLE",1,true))
     assert(A.armCopy(rt,true,q,"COPY",true))
-    assert(A.copySession.scope.x==40)
+    assert(A.copySession.scope.x==40 and A.copySession.scope.source=="LOCAL_PLAYER_VEHICLE")
     getWorldTranslation=function()return 100,0,0 end -- fixed anchor, not moving radius
     o.planner:noteRegion(100,100,true)
     assert(#o.planner.regionalQueue==0)
@@ -612,6 +628,7 @@ print("authoritative connected DOWN/UP, actual runtime adapter, and save interru
         count=calls()
     end)()
     getWorldTranslation=oldTranslation;g_farmlandManager=oldManager
+    g_localPlayer=oldPlayer
     g_currentMission.controlledVehicle=nil
     assert(A.armCopy(rt,true,q,"COPY"))
     g_currentMission.missionInfo.savegameDirectory="different"

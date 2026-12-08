@@ -4,7 +4,7 @@
 -- permission. A prepared snapshot expires at the end of inspection.
 RealismExtensionsTerrainCareerMainAdmission=RealismExtensionsTerrainCareerMainAdmission or {}
 local A=RealismExtensionsTerrainCareerMainAdmission
-A.VERSION=3
+A.VERSION=4
 A.COPY_LOCAL_RADIUS_M=30
 A.COPY_SEARCH_MS=1800000
 A.COPY_POLL_MS=1000
@@ -20,17 +20,23 @@ local function integer(v)return finite(v) and v==math.floor(v) and math.abs(v)<=
 -- Use the same native farmland queries as TerrainMaintenancePolicy. An owned
 -- parcel is intentionally stricter than contract/access permissions.
 local function controlledPosition(m)
-    if not m then return nil end
-    local vehicle
-    if type(m.getControlledVehicle)=="function" then
-        local ok,v=pcall(m.getControlledVehicle,m)
-        if ok then vehicle=v end
+    -- FS25's local player owns vehicle occupancy, not BaseMission.
+    -- Never fall back to stale mission vehicle pointers or on-foot positions.
+    local player=g_localPlayer
+    if not m or not player then return nil,nil,"NO_LOCAL_PLAYER" end
+    if type(player.getCurrentVehicle)~="function" then return nil,nil,"PLAYER_VEHICLE_API_UNAVAILABLE" end
+    local ok,vehicle=pcall(player.getCurrentVehicle,player)
+    if not ok then return nil,nil,"PLAYER_VEHICLE_QUERY_FAILED" end
+    if not vehicle then return nil,nil,"PLAYER_NOT_IN_VEHICLE" end
+    local node=vehicle.rootNode
+    if not node or node==0 or type(getWorldTranslation)~="function" then
+        return nil,nil,"VEHICLE_ROOT_UNAVAILABLE"
     end
-    vehicle=vehicle or m.controlledVehicle
-    if type(vehicle)~="table" or not vehicle.rootNode
-        or type(getWorldTranslation)~="function" then return nil end
-    local ok,x,_,z=pcall(getWorldTranslation,vehicle.rootNode)
-    if ok and finite(x) and finite(z) then return x,z end
+    local translated,x,_,z=pcall(getWorldTranslation,node)
+    if not translated or not finite(x) or not finite(z) then
+        return nil,nil,"VEHICLE_POSITION_UNAVAILABLE"
+    end
+    return x,z,"LOCAL_PLAYER_VEHICLE"
 end
 local function farmAt(m,manager,x,z)
     if not m or not manager or type(m.getFarmId)~="function"
@@ -47,12 +53,12 @@ local function farmAt(m,manager,x,z)
         and finite(id) and id>0 then return farm,id end
 end
 function A.makeLocalScope(m,radius)
-    local x,z=controlledPosition(m)
-    if not x then return nil,"LOCAL_CONTROLLED_VEHICLE_REQUIRED" end
+    local x,z,source=controlledPosition(m)
+    if not x then return nil,"LOCAL_CONTROLLED_VEHICLE_REQUIRED:"..source end
     local manager=g_farmlandManager
     local farm,id=farmAt(m,manager,x,z)
-    if not farm then return nil,"LOCAL_OWNED_PARCEL_REQUIRED" end
-    return {mission=m,manager=manager,x=x,z=z,radius=radius,farm=farm,farmland=id}
+    if not farm then return nil,string.format("LOCAL_OWNED_PARCEL_REQUIRED vehicle=(%.2f,%.2f)",x,z) end
+    return {mission=m,manager=manager,x=x,z=z,radius=radius,farm=farm,farmland=id,source=source}
 end
 function A.scopeAllows(scope,ix,iz,u,positionOnly)
     if not scope then return true end
@@ -558,19 +564,14 @@ function A.copyStatus()
     local scope=s and s.scope or last and last.scope
     local scopeLabel=scope and string.format(" LOCAL anchor=(%.2f,%.2f) radius=%.0fm farm=%d parcel=%d skipped=%d",scope.x,scope.z,scope.radius,scope.farm,scope.farmland,s and s.skipped or last and last.skipped or 0) or ""
     local m=g_currentMission
-    local vehicle,x,z
-    if (t and m==t.mission) or (s and m==s.mission) then
-        -- Diagnostics only: never use this position to authorize writes.
-        -- Some HUD mods display different coordinates; world displacement
-        -- is independent of the minimap's coordinate convention.
-        if type(m.getControlledVehicle)=="function" then
-            local ok,v=pcall(m.getControlledVehicle,m)
-            if ok then vehicle=v end
-        end
-        vehicle=vehicle or m.controlledVehicle
-        if type(vehicle)=="table" and vehicle.rootNode and type(getWorldTranslation)=="function" then
-            local ok,vx,vy,vz=pcall(getWorldTranslation,vehicle.rootNode)
-            if ok and finite(vx) and finite(vz) then x,z=vx,vz end
+    local x,z,source=controlledPosition(m)
+    -- Same resolver for arming and read-only status, including OFF.
+    if not s and not t then
+        local preflight,why=A.makeLocalScope(m,A.COPY_LOCAL_RADIUS_M)
+        if preflight then
+            scopeLabel=scopeLabel..string.format(" localPreflight=READY source=%s vehicle=(%.2f,%.2f) farm=%d parcel=%d",source,x,z,preflight.farm,preflight.farmland)
+        else
+            scopeLabel=scopeLabel.." localPreflight="..tostring(why)
         end
     end
     local half
