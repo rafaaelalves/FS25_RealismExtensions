@@ -1092,7 +1092,8 @@ print("automatic local multi-COPY two-region lifecycle, fresh repeated DOWN/UP a
     assert(J.validPaidPartial(j.recoveryFences[first.key]) and first.original-first.y==4*measured)
     assert(A.beforeSave() and not A.active() and not A.copyActive())
     local snapshot=assert(j:exportSnapshot())
-    local loaded=J.new(999,{unitM=1,sample=function(x,z)return j:getHeight(x,z)end})
+    local oldJournal=j
+    local loaded=J.new(999,{unitM=1,sample=function(x,z)return oldJournal:getHeight(x,z)end})
     assert(loaded:importSnapshot(snapshot))
     -- Pair verification fixture: disk manifest/identity tested separately.
     loaded.paidPairVerified=true
