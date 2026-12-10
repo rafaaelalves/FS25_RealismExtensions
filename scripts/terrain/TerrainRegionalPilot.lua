@@ -784,7 +784,7 @@ function P:update(now)
             p.sequences[#p.sequences+1]=self.sequence
             local sealed,err=self.b:sealSettledDown(self.j,p.key,p.sequences)
             if not sealed then return false,err end
-            if reentry and p.fence then
+            if self.reentry and p.fence then
                 if self.j.recoveryFences[p.key]~=nil or p.item.epochTicket~=nil then
                     return false,"PILOT_REENTRY_SEAL_NOT_RETIRED"
                 end
