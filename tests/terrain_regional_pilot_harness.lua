@@ -677,6 +677,7 @@ print("automatic COPY selection, clear interval, saved-rut priority, and disarm:
     end
     local p=assert(A.transaction).pilot
     assert(p.recoveryFixture and p.state=="WAIT_WORK" and calls()==4 and #p.selected==2)
+    assert(j.stats.mainSettledDownSteps==4 and j.stats.mainFixtureDownSteps==4 and j.stats.mainSettledUpSteps==0)
     assert(o.planner.sourceCount==before and not o.planner:getVertex(40,0))
     local active,id=0,0
     tracker.getDiagnostics=function()return {passActive=active,shadowCloseErrors=0} end
@@ -701,12 +702,16 @@ print("automatic COPY selection, clear interval, saved-rut priority, and disarm:
             deadline=now+3000
             while A.active() and p.recoverySettled<goal and now<deadline do tick() end
             assert(p.recoverySettled==goal,p.reason or p.state)
+            assert(j.stats.mainSettledUpSteps==goal and j.stats.mainFixtureUpSteps==goal)
         end
         assert(v.y==v.original)
     end
     assert(not A.active() and not A.copyActive() and calls()==8 and A.lastTransaction.state=="COMPLETE")
     assert(j.observationCount==1 and j.observations["100:100"].owned and j:getHeight(100,100)==remoteY)
     assert(o.planner.sourceCount==before and not j.quarantined)
+    assert(j.stats.mainSettledDownSteps==4 and j.stats.mainSettledUpSteps==4)
+    assert(A.beforeSave())
+    assert(j.stats.mainSettledUpSteps==4) -- no double count on save/disarm
     assert(not A.armCopy(rt,true,q,"COPY",true,true)) -- completed local fences prohibit repeat
     A.reset();g_localPlayer=oldPlayer;g_farmlandManager=oldManager;getWorldTranslation=oldTranslation
     RealismExtensionsTerrainRuntime=nil;g_server=nil

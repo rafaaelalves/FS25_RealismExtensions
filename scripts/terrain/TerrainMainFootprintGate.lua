@@ -7,7 +7,7 @@
 RealismExtensionsTerrainMainFootprintGate =
     RealismExtensionsTerrainMainFootprintGate or {}
 local Gate=RealismExtensionsTerrainMainFootprintGate
-Gate.VERSION=3
+Gate.VERSION=4
 
 local function finite(x)
     return type(x)=="number" and x==x
@@ -149,7 +149,7 @@ end
 -- never extrapolate a chord, enlarge the width, or sum overlapping area.
 -- Global subcells align exactly with MAIN support boundaries, including
 -- negative coordinates. Only fully contained squares are credited.
-Gate.SWEEP_DIVISIONS=10
+Gate.SWEEP_DIVISIONS=20
 function Gate.coveredTiles(o)
     if type(o)~="table" or o.pathContinuity~=true or o.available~=true
         or o.isCrawler==true then return nil,"SWEEP_CONTEXT_UNKNOWN" end
@@ -170,7 +170,9 @@ function Gate.coveredTiles(o)
     if not finite(n) or n<1e-6 then return nil,"SWEEP_DIRECTION_UNKNOWN" end
     dx,dz=dx/n,dz/n
     local ax,az=-dz,dx
-    local size=u/Gate.SWEEP_DIVISIONS
+    local divisions=o.divisions or Gate.SWEEP_DIVISIONS
+    if divisions~=10 and divisions~=20 then return nil,"SWEEP_RESOLUTION_UNSUPPORTED" end
+    local size=u/divisions
     local half=size*0.5
     -- Center convention: tile i starts at i*size-u/2.
     local rx=math.abs(dx)*l*0.5+math.abs(ax)*w*0.5
@@ -178,7 +180,7 @@ function Gate.coveredTiles(o)
     local ix0,ix1=math.floor((x-rx+u*0.5)/size),math.floor((x+rx+u*0.5)/size)
     local iz0,iz1=math.floor((z-rz+u*0.5)/size),math.floor((z+rz+u*0.5)/size)
     if math.abs(ix0)>1e8 or math.abs(iz0)>1e8 or math.abs(ix1)>1e8 or math.abs(iz1)>1e8
-        or (ix1-ix0+1)*(iz1-iz0+1)>1024 then return nil,"SWEEP_BBOX_LIMIT" end
+        or (ix1-ix0+1)*(iz1-iz0+1)>4096 then return nil,"SWEEP_BBOX_LIMIT" end
     local along=l*0.5-half*(math.abs(dx)+math.abs(dz))
     local across=w*0.5-half*(math.abs(ax)+math.abs(az))
     local result={}

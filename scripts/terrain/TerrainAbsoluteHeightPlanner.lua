@@ -5,7 +5,7 @@
 RealismExtensionsTerrainAbsoluteHeightPlanner =
     RealismExtensionsTerrainAbsoluteHeightPlanner or {}
 local Planner=RealismExtensionsTerrainAbsoluteHeightPlanner
-Planner.VERSION=10
+Planner.VERSION=11
 local function finite(v)
     return type(v)=="number" and v==v
         and v~=math.huge and v~=-math.huge
@@ -24,7 +24,13 @@ function Planner.new(options)
         or quantum<0.00025 or quantum>0.05) then
         return nil,"QUANTUM_NOT_VERIFIED"
     end
+    -- Fixed resolution per volatile planner epoch. 10 remains available
+    -- for deterministic offline comparison; no persisted tiles migrate.
+    local divisions=options.sweepDivisions or 20
+    if divisions~=10 and divisions~=20 then return nil,"SWEEP_RESOLUTION_UNSUPPORTED" end
     return setmetatable({
+        sweepDivisions=divisions,
+        maxSweepTilesPerSource=128*(divisions/10)^2,
         unitM=u,verifiedQuantumM=quantum,
         logicalCellSizeM=math.max(0.05,tonumber(options.logicalCellSizeM) or 0.20),
         maxWorkedVertices=math.max(1,math.floor(tonumber(options.maxWorkedVertices) or 4096)), 
@@ -114,6 +120,7 @@ end
 -- retroactively spread its depth. Unknown/stationary samples fund no tiles.
 function Planner:creditSweep(source,tiles,delta)
     local n,regions=0,{}
+    local divisions=self.sweepDivisions
     source.sweepTiles=source.sweepTiles or {}
     source.sweepCount=source.sweepCount or 0
     for _,tile in ipairs(tiles) do
@@ -121,7 +128,7 @@ function Planner:creditSweep(source,tiles,delta)
         if old then
             old.depth=math.min(source.unappliedDemandM,old.depth+delta)
             n=n+1
-        elseif source.sweepCount<128 and self.sweepTileCount<self.maxSweepTiles then
+        elseif source.sweepCount<self.maxSweepTilesPerSource and self.sweepTileCount<self.maxSweepTiles then
             source.sweepTiles[tile.key]={ix=tile.ix,iz=tile.iz,depth=math.min(source.unappliedDemandM,delta)}
             source.sweepCount=source.sweepCount+1
             self.sweepTileCount=self.sweepTileCount+1;n=n+1
@@ -129,7 +136,7 @@ function Planner:creditSweep(source,tiles,delta)
             self.stats.sweepTileCapacity=self.stats.sweepTileCapacity+1
         end
         if source.sweepTiles[tile.key] then
-            local ix,iz=math.floor(tile.ix/10),math.floor(tile.iz/10)
+            local ix,iz=math.floor(tile.ix/divisions),math.floor(tile.iz/divisions)
             local k=tostring(ix)..":"..tostring(iz)
             if not regions[k] then
                 regions[k]=true
@@ -261,7 +268,7 @@ function Planner:observe(sourceKey,x,z,cumulativeTargetM,existingDepthM,nextHist
         tonumber(geometryScreen.coverage01) or 0)
     local swept=false
     if canonical and gate and type(gate.coveredTiles)=="function" then
-        local tiles=gate.coveredTiles({unitM=self.unitM,x=x,z=z,
+        local tiles=gate.coveredTiles({unitM=self.unitM,divisions=self.sweepDivisions,x=x,z=z,
             available=footprintEvidence.available,isCrawler=footprintEvidence.isCrawler,
             supportWidthM=footprintEvidence.supportWidthM,footprintLengthM=footprintEvidence.footprintLengthM,
             dirX=footprintEvidence.dirX,dirZ=footprintEvidence.dirZ,
@@ -446,7 +453,7 @@ function Planner:onWorkedArea(geometry)
                         -- Bbox is conservative for rotated implements.
                         if source.sweepTiles and source.x>=minX-2*u and source.x<=maxX+2*u
                             and source.z>=minZ-2*u and source.z<=maxZ+2*u then
-                            local size=u/10
+                            local size=u/self.sweepDivisions
                             for k,tile in pairs(source.sweepTiles) do
                                 local tx,tz=tile.ix*size-u*0.5,tile.iz*size-u*0.5
                                 if tx<=maxX and tx+size>=minX and tz<=maxZ and tz+size>=minZ then
@@ -523,6 +530,8 @@ function Planner:projectMain(ix,iz)
         return nil,"PROJECTION_GRID_UNAVAILABLE"
     end
     local x,z=ix*u,iz*u
+    local divisions=self.sweepDivisions
+    local tileCount=divisions*divisions
     local cells={}
     local tiles={}
     local inspected,tileInspected=0,0
@@ -538,8 +547,8 @@ function Planner:projectMain(ix,iz)
                     for _,tile in pairs(s.sweepTiles or {}) do
                         tileInspected=tileInspected+1
                         if tileInspected>32768 then return nil,"PROJECTION_SWEEP_LIMIT" end
-                        if math.floor(tile.ix/10)==ix and math.floor(tile.iz/10)==iz then
-                            local k=(tile.ix-ix*10)*10+(tile.iz-iz*10)
+                        if math.floor(tile.ix/divisions)==ix and math.floor(tile.iz/divisions)==iz then
+                            local k=(tile.ix-ix*divisions)*divisions+(tile.iz-iz*divisions)
                             tiles[k]=math.max(tiles[k] or 0,math.min(tile.depth,s.unappliedDemandM))
                         end
                     end
@@ -588,11 +597,11 @@ function Planner:projectMain(ix,iz)
     local projected=weighted/square
     local supported=broadWeighted/square
     local sweepArea,sweepDepth=0,0
-    for k=0,99 do
+    for k=0,tileCount-1 do
         if (tiles[k] or 0)>0 then sweepArea=sweepArea+1;sweepDepth=sweepDepth+tiles[k] end
     end
-    local sweepCoverage=sweepArea/100
-    local sweepProjected=sweepDepth/100
+    local sweepCoverage=sweepArea/tileCount
+    local sweepProjected=sweepDepth/tileCount
     self.stats.maxSweptCoverage01=math.max(self.stats.maxSweptCoverage01,sweepCoverage)
     -- Never combine the legacy and raster pathways; choose a supported
     -- projection, not the sum of potentially overlapping estimates.
@@ -605,7 +614,7 @@ function Planner:projectMain(ix,iz)
     if sweepArea>0 and count==0 then count=1 end
     return {x=x,z=z,cellCount=count,inspectedMembers=inspected,inspectedSweepTiles=tileInspected,
         modeledCoverage01=coverage,broadModeledCoverage01=broadCoverage,
-        sweptCoverage01=sweepCoverage,sweptProjectedDepthM=sweepProjected,sweptTiles=sweepArea,
+        sweptCoverage01=sweepCoverage,sweptProjectedDepthM=sweepProjected,sweptTiles=sweepArea,sweepDivisions=divisions,
         projectedNewDepthM=projected,maxSourceDepthM=maxDepth,
         broadProjectedDepthM=supported,
         -- A ceiling for comparison ONLY; neither area nor the 10cm
@@ -876,7 +885,7 @@ function Planner:summary()
         if v.sourceCount>=2 then supportedVertices=supportedVertices+1 end
     end
     return string.format(
-        "TerrainAbsoluteShadow | mode=NO_WRITE mapUnit=%.3fm quantum=%s sources=%d vertices=%d samples=%d targetIncreases=%d duplicates=%d sourceGrowthSumM=%.6f vertexDemandSumM=%.6f multiSourceVertices=%d quantumReadyVertices=%d recovered=%d recoveredDemandM=%.6f targetDropRefusals=%d virtualReads=%d virtualUpdates=%d virtualRejects=%d workedAreas=%d workedSourcesCleared=%d workedShadowClearedM=%.6f workedRejects=%d rejected=%d capacityRefusals=%d mainFootprintSamples=%d mainFineOnly=%d mainResearchCandidates=%d mainGeometryUnknown=%d maxMainCoverage=%.3f sweepSamples=%d sweepTiles=%d sweepCapacity=%d sweepInvalidated=%d maxSweptCoverage=%.3f",
+        "TerrainAbsoluteShadow | mode=NO_WRITE mapUnit=%.3fm quantum=%s sources=%d vertices=%d samples=%d targetIncreases=%d duplicates=%d sourceGrowthSumM=%.6f vertexDemandSumM=%.6f multiSourceVertices=%d quantumReadyVertices=%d recovered=%d recoveredDemandM=%.6f targetDropRefusals=%d virtualReads=%d virtualUpdates=%d virtualRejects=%d workedAreas=%d workedSourcesCleared=%d workedShadowClearedM=%.6f workedRejects=%d rejected=%d capacityRefusals=%d mainFootprintSamples=%d mainFineOnly=%d mainResearchCandidates=%d mainGeometryUnknown=%d maxMainCoverage=%.3f sweepSamples=%d sweepTiles=%d sweepCapacity=%d sweepInvalidated=%d maxSweptCoverage=%.3f sweepDivisions=%d",
         self.unitM,self.verifiedQuantumM~=nil
             and string.format("%.6fm",self.verifiedQuantumM) or "UNVERIFIED",
         self.sourceCount,vertices,self.stats.observations,
@@ -892,6 +901,6 @@ function Planner:summary()
         self.stats.mainFootprintSamples,self.stats.mainFineOnly,
         self.stats.mainResearchCandidates,self.stats.mainGeometryUnknown,
         self.stats.maxMainCellCoverage01,self.stats.sweepSamples,self.sweepTileCount,
-        self.stats.sweepTileCapacity,self.stats.sweepInvalidated,self.stats.maxSweptCoverage01)
+        self.stats.sweepTileCapacity,self.stats.sweepInvalidated,self.stats.maxSweptCoverage01,self.sweepDivisions)
 end
 return Planner

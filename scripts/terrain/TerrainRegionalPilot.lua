@@ -5,7 +5,7 @@
 RealismExtensionsTerrainRegionalPilot =
     RealismExtensionsTerrainRegionalPilot or {}
 local P=RealismExtensionsTerrainRegionalPilot
-P.VERSION=7
+P.VERSION=8
 P.CAREER_RECOVERY_WAIT_MS=1800000
 local function finite(n)return type(n)=="number" and n==n and math.abs(n)~=math.huge end
 local function key(x,z)return tostring(x)..":"..tostring(z) end
@@ -561,6 +561,12 @@ local function newPilot(o,careerRuntime)
                 end
                 if not verified then return self:abort("MULTI_RECOVERY_SEAL_FAILED") end
                 self.recoverySettled=self.recoverySettled+1
+                -- Mission-local telemetry after authoritative seal only.
+                if self.authoritative then
+                    local st=self.j.stats
+                    st.mainSettledUpSteps=(st.mainSettledUpSteps or 0)+1
+                    if self.recoveryFixture then st.mainFixtureUpSteps=(st.mainFixtureUpSteps or 0)+1 end
+                end
                 self.unsettledFootprint=nil
                 self.sequence=nil;self.activeVertex=nil
                 self.workBoundary=now
@@ -706,6 +712,11 @@ function P:update(now)
             if not sealed then return false,err end
             p.settled=p.settled+1
             self.settled=self.settled+1
+            if self.authoritative then
+                local st=self.j.stats
+                st.mainSettledDownSteps=(st.mainSettledDownSteps or 0)+1
+                if self.recoveryFixture then st.mainFixtureDownSteps=(st.mainFixtureDownSteps or 0)+1 end
+            end
             self.unsettledFootprint=nil
             self.sequence=nil;self.activeVertex=nil
             if self.calls==self.limit then self.state="READY_FOR_WORK"

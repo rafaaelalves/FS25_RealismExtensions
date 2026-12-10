@@ -545,14 +545,16 @@ function RealismExtensionsCore:update(dt)
             local shadow=runtime.absoluteShadow and runtime.absoluteShadow.stats or {}
             local tracker=RealismExtensionsTerrainPassTracker
             local passes=tracker and tracker.getDiagnostics and tracker.getDiagnostics() or {}
-            local summary=string.format("TerrainStatus | journal=%s frozenSamples=%d modelGrowth=%d fine=%d unknown=%d broadSamples=%d instantCoverage=%.3f sweptCoverage=%.3f sweepTiles=%d work=%d passes=%d/%d nativeLowered=%d nativeRecovered=%d",
+            local summary=string.format("TerrainStatus | journal=%s frozenSamples=%d modelGrowth=%d fine=%d unknown=%d broadSamples=%d instantCoverage=%.3f sweptCoverage=%.3f sweepTiles=%d work=%d passes=%d/%d nativeLowered=%d nativeRecovered=%d mainSettledDown=%d legacyRecovered=%d fixtureDown=%d fixtureUp=%d sweepDivisions=%d sweepCapacity=%d",
                 journal and (journal.quarantined and "QUARANTINED" or "READY") or "UNAVAILABLE",
                 d.freezeContextSamples or 0,shadow.sourceIncreases or 0,
                 shadow.mainFineOnly or 0,shadow.mainGeometryUnknown or 0,
                 shadow.mainResearchCandidates or 0,shadow.maxMainCellCoverage01 or 0,
                 shadow.maxSweptCoverage01 or 0,runtime.absoluteShadow and runtime.absoluteShadow.sweepTileCount or 0,
                 shadow.workedAreas or 0,passes.passCompleted or 0,passes.passStarted or 0,
-                js.loweredVertices or 0,cs.improved or 0)
+                js.loweredVertices or 0,js.mainSettledUpSteps or 0,js.mainSettledDownSteps or 0,
+                 cs.improved or 0,js.mainFixtureDownSteps or 0,js.mainFixtureUpSteps or 0,
+                 runtime.absoluteShadow and runtime.absoluteShadow.sweepDivisions or 0,shadow.sweepTileCapacity or 0)
             if cfg.verbose==true or cfg.profile=="development" or self.terrainHealthFull==true then
                 for _,line in ipairs(lines) do RealismExtensionsDiagnostics.info(line) end
             elseif cfg.profile~="minimal" and summary~=self.terrainHealthLast then

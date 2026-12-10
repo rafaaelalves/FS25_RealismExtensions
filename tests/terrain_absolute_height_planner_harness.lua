@@ -326,3 +326,27 @@ do
     assert(not cap:projectMain(0,0).researchTargetM)
 end
 print("runtime swept contact coverage: OK")
+
+-- Refined raster must recover actual lost boundary area, not widen tires.
+do
+    local function project(divisions,x0,z0,width)
+        local p=assert(P.new({unitM=1,sweepDivisions=divisions}))
+        local e={available=true,supportWidthM=width,footprintLengthM=0.30,
+            dirX=1,dirZ=0,pathContinuity=true,sweptContacts=true}
+        for i=-2,2 do assert(p:observe("r"..i,x0+i*0.2,z0+0.025,0.02,0,nil,e)) end
+        return p,assert(p:projectMain(x0,z0))
+    end
+    for _,origin in ipairs({0,-12,25}) do
+        local coarse,c=project(10,origin,origin,0.79)
+        local refined,a=project(20,origin,origin,0.79)
+        assert(math.abs(c.sweptCoverage01-0.70)<1e-9 and not c.researchTargetM)
+        assert(math.abs(a.sweptCoverage01-0.75)<1e-9 and a.researchTargetM)
+        assert(a.sweptCoverage01<=0.79 and a.sweptProjectedDepthM<=0.79*0.02+1e-9)
+        local _,thin=project(20,origin,origin,0.35)
+        assert(thin.sweptCoverage01<=0.35+1e-9 and not thin.researchTargetM)
+        refined:onWorkedArea({xs=origin-1,zs=origin-1,ux=2,uz=0,vx=0,vz=2})
+        assert(refined.sweepTileCount==0 and not refined:projectMain(origin,origin).researchTargetM)
+    end
+    assert(not P.new({unitM=1,sweepDivisions=40}))
+end
+print("refined conservative raster: boundary area without widening: OK")

@@ -125,6 +125,7 @@ function Journal.new(terrain, options)
             requested = 0,started = 0,overlapRejected = 0,
             unavailable = 0,aborted = 0,completed = 0,
             movedVertices = 0,loweredVertices = 0,raisedVertices = 0,
+            mainSettledDownSteps=0,mainSettledUpSteps=0,mainFixtureDownSteps=0,mainFixtureUpSteps=0,
             noEffect = 0,untrustedRise = 0,
             submitChecks = 0,submitDriftRejected = 0,
             submitHeightUnavailable = 0,submitMaxDriftM = 0,
