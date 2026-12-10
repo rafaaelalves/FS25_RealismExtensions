@@ -759,6 +759,11 @@ print("explicit local synthetic fixture DOWN/UP without wheel demand: OK")
     untilPark()
     assert(first.state=="WAIT_WORK" and calls()==6 and c.count==1)
     assert(not first:update(now+16))
+    -- Overlapping guard halos without an overlapping paid target.
+    for i=-2,12 do assert(o.planner:observe("overlap:"..i,6+i*0.2,0,0.03,0,nil,e)) end
+    local overlap,reason=c:start(options(o.planner:inspectRegionalRegion(7,1,j,{})))
+    assert(not overlap and reason=="REGIONAL_HALO_OVERLAP",reason)
+    assert(c.stats.overlaps==1 and calls()==6 and c.count==1)
     local second=assert(c:start(options(o.planner:inspectRegionalRegion(31,1,j,{}))))
     untilPark()
     assert(second.state=="WAIT_WORK" and calls()==12 and j.observationCount==6 and c.count==2)
@@ -806,3 +811,43 @@ print("explicit local synthetic fixture DOWN/UP without wheel demand: OK")
     getWorldTranslation=old;A.reset();RealismExtensionsTerrainRuntime=nil;g_server=nil
 end)()
 print("authoritative multi-region parked work and serialized DOWN/UP: OK")
+
+-- Save during the second region's unsealed DOWN: downgrade only that
+-- footprint, retaining the first region's sealed debt and references.
+;(function()
+    local rt,o,sync,calls=runtimeFixture()
+    local j=rt.geometryJournal;j.paidPairVerified=true
+    local ctx=o.getContext()
+    local e={available=true,supportWidthM=0.85,footprintLengthM=0.30,
+        dirX=1,dirZ=0,pathContinuity=true,sweptContacts=true}
+    for i=-2,12 do assert(o.planner:observe("second:"..i,30+i*0.2,0,0.03,0,nil,e)) end
+    local c=assert(P.newCoordinator(rt,"COPY",function()return true end))
+    local now=0
+    local function options(region)
+        local opts={}
+        for k,v in pairs(o) do opts[k]=v end
+        opts.region=region;opts.sessionValid=function()return true end
+        opts.prepareRecovery=function()return true end
+        return opts
+    end
+    local function tick()
+        now=now+16;ctx.nowMs=now;g_currentMission.time=now
+        A.update(rt,true);sync();assert(not c.closed,c.reason)
+    end
+    local first=assert(c:start(options(o.region)))
+    while c.lease and now<5000 do tick() end
+    assert(first.state=="WAIT_WORK" and calls()==6)
+    local preserved={}
+    for _,v in ipairs(first.selected) do preserved[v.key]=j.observations[v.key] end
+    local second=assert(c:start(options(o.planner:inspectRegionalRegion(31,1,j,{}))))
+    tick();tick()
+    assert(calls()==7 and second.unsettledFootprint)
+    assert(A.beforeSave() and not A.active() and not j.quarantined)
+    for _,v in ipairs(first.selected) do
+        assert(j.observations[v.key]==preserved[v.key] and J.validPaidDown(preserved[v.key]))
+    end
+    assert(j.observations[second.vertex.key] and not j.observations[second.vertex.key].owned)
+    assert(not second:update(now+16) and calls()==7)
+    A.reset();RealismExtensionsTerrainRuntime=nil;g_server=nil
+end)()
+print("multi-region interruption preserves remote settled debt: OK")

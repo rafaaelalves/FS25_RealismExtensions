@@ -805,12 +805,18 @@ function P.newCoordinator(rt,confirmation,guard)
         or j.pendingCount~=0 or j.reservedObservationSlots~=0
         or (A and (A.transaction or A.copySession))
         or not g_currentMission or not g_currentMission.missionInfo
+        or g_currentMission.missionInfo.isValid~=true
+        or type(g_currentMission.missionInfo.mapId)~="string"
+        or type(g_currentMission.missionInfo.savegameDirectory)~="string"
+        or j.terrain~=g_currentMission.terrainRootNode
         or g_currentMission.missionInfo.isMultiplayer==true
         or (g_currentMission.missionDynamicInfo and g_currentMission.missionDynamicInfo.isMultiplayer==true) then
         return nil,"REGIONAL_COPY_COORDINATOR_CONTEXT"
     end
     local c=setmetatable({rt=rt,j=j,mission=g_currentMission,info=g_currentMission.missionInfo,
         observations=j.observations,fences=j.recoveryFences,guard=guard,
+        map=g_currentMission.missionInfo.mapId,directory=g_currentMission.missionInfo.savegameDirectory,
+        terrain=j.terrain,planner=rt.absoluteShadow,writer=rt.writer,
         entries={},count=0,serial=0,expectedCount=j.observationCount,
         stats={started=0,parked=0,reacquired=0,completed=0,overlaps=0,refused=0}}, {__index=C})
     coordinator=c
@@ -819,10 +825,15 @@ end
 function C:valid()
     return coordinator==self and not self.closed and g_server~=nil
         and g_currentMission==self.mission and self.mission.missionInfo==self.info
+        and self.info.isValid==true and self.info.mapId==self.map
+        and self.info.savegameDirectory==self.directory and self.mission.terrainRootNode==self.terrain
         and self.info.isMultiplayer~=true
         and not (self.mission.missionDynamicInfo and self.mission.missionDynamicInfo.isMultiplayer==true)
         and RealismExtensionsTerrainRuntime==self.rt and self.rt.geometryJournal==self.j
-        and self.rt.absoluteHeightBudget==nil and self.j.observations==self.observations
+        and self.rt.absoluteHeightBudget==nil and self.rt.absoluteShadow==self.planner
+        and self.rt.writer==self.writer and not self.rt.nativeDamageQuarantined
+        and self.j.terrain==self.terrain and self.j.paidPairVerified==true
+        and self.j.observations==self.observations
         and self.j.recoveryFences==self.fences and not self.j.quarantined and yes(self.guard)
 end
 function C:owns(p)return self.lease~=nil and self.lease.pilot==p and self:valid() end
@@ -834,7 +845,10 @@ function C:close(why)
     if self.closed then return not self.j.quarantined end
     self.closed=true;self.reason=why
     for _,e in pairs(self.entries) do
-        if e.pilot.state~="COMPLETE" then e.pilot:abort(why or "REGIONAL_COPY_CANCELLED") end
+        if e.pilot.state~="COMPLETE" then
+            local ran=pcall(e.pilot.abort,e.pilot,why or "REGIONAL_COPY_CANCELLED")
+            if not ran then self.j:quarantine("REGIONAL_ABORT_EXCEPTION") end
+        end
     end
     self.entries={};self.count=0;self.lease=nil
     if coordinator==self then coordinator=nil end
@@ -854,6 +868,18 @@ function C:start(o,resume)
     opts.resumePersisted=resume==true
     opts.verifyExclusive=function()return self.lease==e and self:valid() and yes(o.verifyExclusive) end
     opts.sessionValid=function()return self:valid() and yes(o.sessionValid) end
+    -- A previous clear interval is not transferable across leases.
+    -- In addition to the caller's native counter/contact guard, require
+    -- a fresh interval in this lease, even if it is immediately ready.
+    opts.prepareRecovery=function()
+        if self.lease~=e or not self:valid() or not yes(o.prepareRecovery) then
+            e.clearSince=nil;return false
+        end
+        local now=self.mission.time
+        if not finite(now) then e.clearSince=nil;return false end
+        e.clearSince=e.clearSince or now
+        return now-e.clearSince>=500
+    end
     local ran,p,why=pcall(newPilot,opts,self.rt)
     if not ran or not p then
         self.lease=nil;self.stats.refused=self.stats.refused+1
@@ -876,6 +902,7 @@ function C:park(e)
     local ok,why=e.pilot:parkRegional(self)
     if not ok then return false,why end
     self.expectedCount=self.j.observationCount;self.lease=nil
+    e.clearSince=nil;e.acquired=nil
     self.stats.parked=self.stats.parked+1
     return true
 end
@@ -906,7 +933,7 @@ function C:step(now)
             end
         end
         if not best then return true,"WAIT_REGIONAL_WORK" end
-        self.lease=best;best.turn=now;best.acquired=now
+        self.lease=best;best.turn=now;best.acquired=now;best.clearSince=nil
         local ok,why=best.pilot:reacquireRegional(self,now)
         if not ok then self:close(why);return false,why end
         self.stats.reacquired=self.stats.reacquired+1
@@ -929,7 +956,7 @@ function C:step(now)
     elseif p.state=="WAIT_WORK" and not p.sequence then
         -- Release between settled UP increments. A clear interval may
         -- require several ticks; never hold the slot for an entire pass.
-        if not e.acquired or why=="WAIT_FUNDED_PASS" or why=="WAIT_WORK" or now-e.acquired>=1000 then
+        if not e.acquired or why=="WAIT_FUNDED_PASS" or why=="WAIT_WORK" or now-e.acquired>=2500 then
             local parked,reason=self:park(e)
             if not parked then self:close(reason);return false,reason end
         end
