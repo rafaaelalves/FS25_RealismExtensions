@@ -4,7 +4,7 @@
 -- permission. A prepared snapshot expires at the end of inspection.
 RealismExtensionsTerrainCareerMainAdmission=RealismExtensionsTerrainCareerMainAdmission or {}
 local A=RealismExtensionsTerrainCareerMainAdmission
-A.VERSION=5
+A.VERSION=6
 A.COPY_LOCAL_RADIUS_M=30
 A.COPY_SEARCH_MS=1800000
 A.COPY_POLL_MS=1000
@@ -12,9 +12,95 @@ A.COPY_CANDIDATE_MS=30000
 A.COPY_CLEAR_MS=500
 A.INTERVAL_MS=5000
 A.SCAN_LIMIT=32
+A.REGION_HINT_CAP=32
+A.REGION_HINT_TTL_MS=120000
+A.SAVED_RESCAN_MS=60000
 local function finite(v)return type(v)=="number" and v==v and math.abs(v)~=math.huge end
 local function key(x,z)return tostring(x)..":"..tostring(z) end
 local function integer(v)return finite(v) and v==math.floor(v) and math.abs(v)<=999996 end
+
+-- Mission-local scheduling hints only. No journal objects, budgets,
+-- preflight snapshots, callbacks or native permissions are kept here.
+-- A bounded roster alternates live demand and paid recovery and rechecks
+-- everything from current state on each visit.
+local Scheduler={}
+function A.newRegionalScheduler()
+    return setmetatable({entries={},count=0,serial=0,lastLane="LIVE",
+        stats={offered=0,duplicates=0,full=0,expired=0,visited=0,live=0,saved=0,
+            blocked=0,recovery=0,fresh=0,retired=0}}, {__index=Scheduler})
+end
+function Scheduler:remove(k)
+    if self.entries[k] then self.entries[k]=nil;self.count=self.count-1 end
+end
+function Scheduler:prune(now)
+    for k,e in pairs(self.entries) do
+        if now-e.seenMs>=A.REGION_HINT_TTL_MS then
+            self:remove(k);self.stats.expired=self.stats.expired+1
+        end
+    end
+end
+function Scheduler:offer(ix,iz,lane,now)
+    if not integer(ix) or not integer(iz) or not finite(now)
+        or (lane~="LIVE" and lane~="SAVED") then return false end
+    self:prune(now)
+    self.stats.offered=self.stats.offered+1
+    local k=key(ix,iz)
+    local e=self.entries[k]
+    if e then
+        e.seenMs=now
+        if lane=="SAVED" then e.lane="SAVED" end
+        self.stats.duplicates=self.stats.duplicates+1
+        return true
+    end
+    if self.count>=A.REGION_HINT_CAP then
+        self.stats.full=self.stats.full+1;return false
+    end
+    self.serial=self.serial+1
+    self.entries[k]={key=k,ix=ix,iz=iz,lane=lane,seenMs=now,
+        dueMs=now,serial=self.serial,visits=0}
+    self.count=self.count+1
+    return true
+end
+function Scheduler:pick(now)
+    self:prune(now)
+    local preferred=self.lastLane=="SAVED" and "LIVE" or "SAVED"
+    local best,alternate
+    local function earlier(a,b)
+        return not b or a.dueMs<b.dueMs or (a.dueMs==b.dueMs and a.serial<b.serial)
+    end
+    for _,e in pairs(self.entries) do
+        if e.dueMs<=now then
+            if e.lane==preferred then
+                if earlier(e,best) then best=e end
+            elseif earlier(e,alternate) then alternate=e end
+        end
+    end
+    local e=best or alternate
+    if e then
+        self.lastLane=e.lane;e.visits=e.visits+1
+        self.stats.visited=self.stats.visited+1
+        local lane=e.lane=="SAVED" and "saved" or "live"
+        self.stats[lane]=self.stats[lane]+1
+    end
+    return e
+end
+function Scheduler:review(e,result,report,now)
+    if not e or self.entries[e.key]~=e then return false end
+    -- Only scalar diagnosis survives; a new notification must not bypass
+    -- cooldown, and a previous success is never an execution permit.
+    e.lastState=result.state;e.lastReason=result.reason
+    if result.state=="BLOCKED" then
+        self.stats.blocked=self.stats.blocked+1;e.dueMs=now+30000
+    elseif result.state=="RECOVERY_REFERENCE_READY" then
+        self.stats.recovery=self.stats.recovery+1;e.lane="SAVED";e.dueMs=now+15000
+    elseif result.state=="FRESH_MODEL_REGION" and report
+        and (report.broad>0 or report.insufficientBroad>0 or report.fineOnly>0 or report.projectionErrors>0) then
+        self.stats.fresh=self.stats.fresh+1;e.lane="LIVE";e.dueMs=now+15000
+    else
+        self:remove(e.key);self.stats.retired=self.stats.retired+1
+    end
+    return true
+end
 
 -- Local COPY scope is a test-only authorization, never a production soil rule.
 -- Use the same native farmland queries as TerrainMaintenancePolicy. An owned
@@ -681,7 +767,7 @@ function A.update(rt,loaded)
         A.current={rt=rt,mission=m,info=m.missionInfo,map=m.missionInfo.mapId,
             terrain=m.terrainRootNode,j=j,planner=planner,observations=j.observations,
             fences=j.recoveryFences,seen={},seenCount=0,lastMs=nil,
-            regions=0,blocked=0,recovery=0,fresh=0,scanDone=false}
+            regions=0,blocked=0,recovery=0,fresh=0,scanDone=false,scheduler=A.newRegionalScheduler()}
     end
     local s=A.current
     local trial=RealismExtensionsTerrainRegionalSession
@@ -696,20 +782,34 @@ function A.update(rt,loaded)
     if s.lastMs and m.time<s.lastMs then A.reset();return nil end
     if s.lastMs and m.time-s.lastMs<A.INTERVAL_MS then return s end
     s.lastMs=m.time;s.state="SCANNING"
-    -- Alternate bounded saved-rut scan and live-demand queue consumption.
-    -- The manually armed research selector always owns the queue first.
+    -- Discovery and review are separate. At most one live notification
+    -- and one bounded saved scan on alternate intervals; one fresh review
+    -- per interval. The explicit single-region COPY path is unchanged.
     local tracker=RealismExtensionsTerrainPassTracker
     local passes=tracker and tracker.getDiagnostics and tracker.getDiagnostics() or nil
-    local ix,iz,report
+    local now=m.time
+    local scheduler=s.scheduler
+    scheduler:prune(now)
+    local live=planner:takeRegion()
+    if live then scheduler:offer(live.ix,live.iz,"LIVE",now) end
+    if s.scanDone then
+        s.scanDoneMs=s.scanDoneMs or now
+        if now-s.scanDoneMs>=A.SAVED_RESCAN_MS then
+            s.scanDone=false;s.scanDoneMs=nil;s.cursor=nil;s.scanRestarted=nil
+            s.seen={};s.seenCount=0
+        end
+    end
     s.savedTurn=not s.savedTurn
-    if s.savedTurn then ix,iz=nextSavedRegion(s) end
-    if not ix and #planner.regionalQueue>0 then
-        report=planner:regionalReport(j,passes)
-        ix,iz=report.regionIx,report.regionIz
-        s.lastReport=report;s.lastPreflight=nil
-    elseif not ix and not s.savedTurn then ix,iz=nextSavedRegion(s) end
-    if not ix then return s end
-    local ok,result=pcall(A.inspectRegion,j,ix,iz,m.time)
+    if s.savedTurn or not live then
+        local ix,iz=nextSavedRegion(s)
+        if ix then scheduler:offer(ix,iz,"SAVED",now) end
+    end
+    local entry=scheduler:pick(now)
+    if not entry then return s end
+    local ix,iz=entry.ix,entry.iz
+    local report=planner:inspectRegionalRegion(ix,iz,j,passes)
+    s.lastReport=report;s.lastPreflight=nil
+    local ok,result=pcall(A.inspectRegion,j,ix,iz,now)
     if not ok then result={state="BLOCKED",reason="LOCAL_INSPECTION_EXCEPTION",region=key(ix,iz)} end
     s.lastAdmission=result;s.regions=s.regions+1
     if result.state=="BLOCKED" then s.blocked=s.blocked+1
@@ -722,13 +822,17 @@ function A.update(rt,loaded)
             if ran then s.lastPreflight=v end
         end
     end
+    scheduler:review(entry,result,report,now)
     return s
 end
 function A.summary(s)
     local a=s and s.lastAdmission
-    return string.format("TerrainCareerAdmission | NO_WRITE state=%s regions=%d fresh=%d recovery=%d localBlocked=%d region=%s result=%s reason=%s",
+    local q=s and s.scheduler
+    local stats=q and q.stats or {}
+    return string.format("TerrainCareerAdmission | NO_WRITE state=%s regions=%d fresh=%d recovery=%d localBlocked=%d region=%s result=%s reason=%s roster=%d rosterFull=%d expired=%d reviewedLive=%d reviewedSaved=%d",
         s and s.state or "UNAVAILABLE",s and s.regions or 0,s and s.fresh or 0,
         s and s.recovery or 0,s and s.blocked or 0,a and a.region or "-",
-        a and a.state or "-",a and a.reason or "-")
+        a and a.state or "-",a and a.reason or "-",q and q.count or 0,
+        stats.full or 0,stats.expired or 0,stats.live or 0,stats.saved or 0)
 end
 return A

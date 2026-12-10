@@ -5,7 +5,7 @@
 RealismExtensionsTerrainAbsoluteHeightPlanner =
     RealismExtensionsTerrainAbsoluteHeightPlanner or {}
 local Planner=RealismExtensionsTerrainAbsoluteHeightPlanner
-Planner.VERSION=12
+Planner.VERSION=13
 local function finite(v)
     return type(v)=="number" and v==v
         and v~=math.huge and v~=-math.huge
@@ -824,11 +824,21 @@ end
 -- no authorization. One sampled region per health interval, at most 9
 -- projections (each already bounded at 4096 inspected members). Only
 -- the telemetry queue is consumed. Missing quantum must remain explicit.
-function Planner:regionalReport(journal,passes)
+function Planner:takeRegion()
     local queue=self.regionalQueue
     local index=nil
     for i,r in ipairs(queue) do if r.broad then index=i;break end end
     index=index or (#queue>0 and 1 or nil)
+    if not index then return nil end
+    local r=table.remove(queue,index)
+    self.regionalSeen[r.key]=nil
+    return r
+end
+
+-- Direct bounded refresh of a coordinate hint; does not drain the queue.
+-- No snapshot or projected depth survives a scheduler turn as authority.
+function Planner:inspectRegionalRegion(ix,iz,journal,passes)
+    local queue=self.regionalQueue
     local out={state="NO_NEW_REGION_SAMPLE",region="-",queued=#queue,
         dropped=self.regionalDropped,checked=0,empty=0,fineOnly=0,
         insufficientBroad=0,broad=0,quantumUnknown=0,subQuantum=0,
@@ -853,10 +863,13 @@ function Planner:regionalReport(journal,passes)
             or (journal.pendingCount or 0)>0 and "PENDING"
             or "AVAILABLE_NOT_VERIFIED"
     end
-    if not index then return out end
-    local r=table.remove(queue,index)
-    self.regionalSeen[r.key]=nil
-    out.region=r.key;out.queued=#queue
+    if ix==nil and iz==nil then return out end
+    if not finite(ix) or not finite(iz) or ix~=math.floor(ix) or iz~=math.floor(iz)
+        or math.abs(ix)>1e7-4 or math.abs(iz)>1e7-4 then
+        out.state="INVALID_REGION_HINT";return out
+    end
+    local r={ix=ix,iz=iz,key=tostring(ix)..":"..tostring(iz)}
+    out.region=r.key
     out.regionIx,out.regionIz=r.ix,r.iz
     out.state="SAMPLED_NOT_AUTHORIZED"
     local q=self.verifiedQuantumM
@@ -898,6 +911,11 @@ function Planner:regionalReport(journal,passes)
         end
     end
     return out
+end
+
+function Planner:regionalReport(journal,passes)
+    local r=self:takeRegion()
+    return self:inspectRegionalRegion(r and r.ix,r and r.iz,journal,passes)
 end
 
 function Planner:regionalSummary(journal,passes,report)

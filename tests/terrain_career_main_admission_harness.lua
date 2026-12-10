@@ -34,3 +34,61 @@ g_currentMission.missionDynamicInfo={isMultiplayer=true}
 assert(A.update(rt,true)==nil and A.current==nil)
 g_server=nil;assert(A.update(rt,true)==nil and A.current==nil)
 print("terrain_career_main_admission_harness: OK")
+
+-- Independent scheduler: hints are never authority, alternating lanes
+-- prevent repeated paid ruts or a flood of new demand monopolizing review.
+do
+    local q=A.newRegionalScheduler()
+    assert(q:offer(1,1,"SAVED",0))
+    assert(q:offer(4,1,"LIVE",0))
+    assert(q:offer(7,1,"LIVE",0))
+    local e=q:pick(0);assert(e.key=="1:1")
+    assert(q:review(e,{state="BLOCKED",reason="CONTACT"},nil,0))
+    assert(q:offer(1,1,"SAVED",1) and e.dueMs==30000)
+    e=q:pick(1);assert(e.key=="4:1")
+    q:review(e,{state="FRESH_MODEL_REGION"},{broad=1},1)
+    e=q:pick(2);assert(e.key=="7:1")
+    q:review(e,{state="FRESH_MODEL_REGION"},{broad=0,insufficientBroad=0,fineOnly=0},2)
+    assert(q.count==2 and not q:pick(3))
+    e=q:pick(30000);assert(e.key=="1:1")
+    q:review(e,{state="RECOVERY_REFERENCE_READY"},nil,30000)
+    e=q:pick(30001);assert(e.key=="4:1")
+    q:review(e,{state="COMPLETED_REFERENCES_ONLY"},nil,30001)
+    assert(q.count==1)
+    q:prune(120001);assert(q.count==0 and q.stats.expired==1)
+    for i=1,A.REGION_HINT_CAP do assert(q:offer(i,1,"LIVE",120002)) end
+    assert(not q:offer(1000,1,"SAVED",120002) and q.count==A.REGION_HINT_CAP)
+    assert(q.stats.full==1)
+    q:prune(240002);assert(q.count==0)
+end
+
+-- In the runtime adapter, a previously inspected region must be
+-- projected and checked again after work/foreign edits, never promoted
+-- from a stored report. Explicit COPY tests remain in regional pilot.
+dofile("scripts/terrain/TerrainMainFootprintGate.lua")
+g_server={}
+g_currentMission={terrainRootNode=42,missionInfo={isValid=true,mapId="multi"},time=0}
+local j2=J.new(42,{unitM=1,sample=function()return 100 end})
+local p2=assert(P.new({unitM=1}))
+local rt2={geometryJournal=j2,absoluteShadow=p2}
+local e={available=true,supportWidthM=0.85,footprintLengthM=0.30,
+    dirX=1,dirZ=0,pathContinuity=true,sweptContacts=true}
+for i=1,5 do
+    assert(p2:observe("x"..i,1+(i-3)*0.2,1,0.02,0,nil,e))
+    assert(p2:observe("y"..i,31+(i-3)*0.2,31,0.02,0,nil,e))
+end
+local a=assert(A.update(rt2,true))
+assert(a.lastAdmission.state=="FRESH_MODEL_REGION" and a.lastReport.broad>0)
+local first=a.lastAdmission.region
+assert(a.scheduler.count==1)
+g_currentMission.time=5000
+A.update(rt2,true)
+assert(a.lastAdmission.region~=first and a.scheduler.count==2)
+-- Work invalidates all virtual demand at the first region before revisit.
+assert(p2:onWorkedArea({xs=-1,zs=-1,ux=4,uz=0,vx=0,vz=4})==5)
+g_currentMission.time=15000;A.update(rt2,true)
+assert(a.lastAdmission.region==first and a.lastReport.broad==0 and a.scheduler.count==1)
+assert(j2.observationCount==0 and j2.pendingCount==0 and rt2.absoluteHeightBudget==nil)
+g_currentMission.time=1000;assert(A.update(rt2,true)==nil and A.current==nil)
+g_server=nil
+print("multi-region no-write roster, fair review, cooldown, expiry and fresh invalidation: OK")
