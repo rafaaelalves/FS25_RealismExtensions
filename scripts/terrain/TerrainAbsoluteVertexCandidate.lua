@@ -7,7 +7,7 @@
 RealismExtensionsTerrainAbsoluteVertexCandidate =
     RealismExtensionsTerrainAbsoluteVertexCandidate or {}
 local Candidate=RealismExtensionsTerrainAbsoluteVertexCandidate
-Candidate.VERSION=1
+Candidate.VERSION=2
 
 local function finite(v)
     return type(v)=="number" and v==v
@@ -85,6 +85,24 @@ function Candidate:applyOne(x,z,damageM,contract,epochTicket)
         -- Refuse BEFORE modifying the quantized write ledger.
         self.stats.refused=self.stats.refused+1
         return nil,reason or "NO_TRUSTED_NATIVE_HEIGHT_BUDGET"
+    end
+    -- A new empty quantizer must not bypass a certified recovery fence.
+    -- The regional first-step authorization or the older verified fresh
+    -- damage ticket is mandatory even when the caller supplies a valid q.
+    local J=RealismExtensionsTerrainGeometryJournal
+    local fence=journal.recoveryFences and journal.recoveryFences[key]
+    if J and J.validPaidFence(fence) then
+        local item=budget.entries and budget.entries[key]
+        local regional=item and item.regionalReentry
+        local anchor=item and item.recoveryAnchor
+        if contract~="CUMULATIVE" or not epochTicket or not item
+            or item.epochTicket~=epochTicket
+            or not ((regional and regional.journal==journal and regional.fence==fence)
+                or (anchor and anchor.journal==journal and anchor.key==key
+                    and anchor.afterY==fence.observedHeightM and anchor.originalY==fence.originalY)) then
+            self.stats.refused=self.stats.refused+1
+            return nil,"PAID_RECOVERY_FENCE_REQUIRES_FRESH_TICKET"
+        end
     end
     -- A saved MAIN height may already be RE-owned and physically lowered,
     -- while this in-memory quantizer ledger was re-created at map load.

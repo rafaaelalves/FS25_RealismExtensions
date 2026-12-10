@@ -959,6 +959,16 @@ print("multi-region interruption preserves remote settled debt: OK")
     for i=1,120 do tick() end
     assert(calls()==24 and c.count==0)
     for k,f in pairs(oldFences) do assert(j.recoveryFences[k]==f and J.validPaidCompleted(f)) end
+    -- The lower-level candidate cannot open a completed paid reference
+    -- with a fresh empty budget, even under an otherwise valid guard.
+    local v=pilots[1].selected[1]
+    local empty=assert(RealismExtensionsTerrainQuantizedHeightBudget.new({quantumM=q}))
+    local direct=assert(RealismExtensionsTerrainAbsoluteVertexCandidate.new({
+        journal=j,budget=empty,explicitWrite=true,verifyExclusive=function()return true end,
+        writeHeight=o.writeHeight}))
+    local denied,reason=direct:applyOne(v.x,v.z,2*q,"CUMULATIVE")
+    assert(not denied and reason=="PAID_RECOVERY_FENCE_REQUIRES_FRESH_TICKET" and calls()==24)
+    assert(not next(empty.entries))
     for i=-2,12 do
         assert(o.planner:observe("repeat:"..i,origin+i*0.2,0,0.05,0,{rutDepthM=0.05},e))
     end
@@ -985,7 +995,35 @@ print("multi-region interruption preserves remote settled debt: OK")
     owned=false;now=now+1100;g_currentMission.time=now;A.update(rt,true)
     assert(not A.active() and not A.copyActive() and calls()==36 and not o.planner.regionalScope)
     assert(A.copyStatus():find("state=STOPPED",1,true))
+    -- Arm again and interrupt a repeat write before collision settlement.
+    -- All old completed references stay exact until the actual setter;
+    -- its unsealed 3x3 footprint becomes untrusted on save.
+    owned=true
+    assert(A.armCopy(rt,true,q,"COPY",true,false,true))
+    c=assert(P.currentCoordinator())
+    local previous={}
+    for _,v in ipairs(repeated.selected) do previous[v.key]=j.recoveryFences[v.key] end
+    local remote={}
+    for _,v in ipairs(pilots[2].selected) do remote[v.key]=j.recoveryFences[v.key] end
+    for i=-2,12 do
+        assert(o.planner:observe("cancel:"..i,origin+i*0.2,0,0.02,0,{rutDepthM=0.02},e).state=="POST_COMPLETION_BASELINE")
+        assert(o.planner:observe("cancel:"..i,origin+i*0.2,0,0.05,0,{rutDepthM=0.05},e))
+    end
+    deadline=now+15000
+    while not c.lease and now<deadline do tick() end
+    assert(c.lease and c.lease.pilot.reentry and calls()==36)
+    for k,f in pairs(previous) do assert(j.recoveryFences[k]==f and J.validPaidCompleted(f)) end
+    local interrupted=c.lease.pilot
+    while calls()==36 and now<deadline do tick() end
+    assert(calls()==37 and interrupted.unsettledFootprint and interrupted.settled==0)
+    local target=interrupted.activeVertex
+    assert(j.recoveryFences[target.key]==previous[target.key] and not J.validPaidDown(j.observations[target.key]))
+    assert(A.beforeSave() and not A.active() and not A.copyActive() and not j.quarantined)
+    assert(j.observations[target.key] and not j.observations[target.key].owned)
+    assert(not J.validPaidFence(j.recoveryFences[target.key]))
+    for k,f in pairs(remote) do assert(j.recoveryFences[k]==f and J.validPaidCompleted(f)) end
+    assert(calls()==37)
     getWorldTranslation=oldTranslation;g_localPlayer=oldPlayer;g_farmlandManager=oldManager
     A.reset();RealismExtensionsTerrainRuntime=nil;g_server=nil
 end)()
-print("automatic local multi-COPY two-region lifecycle and fresh repeated DOWN/UP: OK")
+print("automatic local multi-COPY two-region lifecycle, fresh repeated DOWN/UP and reentry interruption: OK")
