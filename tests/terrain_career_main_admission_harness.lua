@@ -56,10 +56,17 @@ do
     q:review(e,{state="COMPLETED_REFERENCES_ONLY"},nil,30001)
     assert(q.count==1)
     q:prune(120001);assert(q.count==0 and q.stats.expired==1)
-    for i=1,A.REGION_HINT_CAP do assert(q:offer(i,1,"LIVE",120002)) end
+    for i=1,A.REGION_LANE_CAP do assert(q:offer(i,1,"LIVE",120002)) end
+    assert(not q:offer(1000,1,"LIVE",120002))
+    for i=1,A.REGION_HINT_CAP-A.REGION_LANE_CAP do assert(q:offer(100+i,1,"SAVED",120002)) end
     assert(not q:offer(1000,1,"SAVED",120002) and q.count==A.REGION_HINT_CAP)
-    assert(q.stats.full==1)
-    q:prune(240002);assert(q.count==0)
+    assert(q.stats.full==2)
+    local reviewed=q:pick(120003)
+    assert(reviewed.lane=="SAVED")
+    q:review(reviewed,{state="RECOVERY_REFERENCE_READY"},nil,120003)
+    assert(q:offer(1000,1,"SAVED",120004) and q.count==A.REGION_HINT_CAP)
+    assert(not q.entries[reviewed.key] and q.stats.replaced==1)
+    q:prune(240004);assert(q.count==0)
 end
 
 -- In the runtime adapter, a previously inspected region must be

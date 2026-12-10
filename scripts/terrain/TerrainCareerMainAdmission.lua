@@ -13,6 +13,7 @@ A.COPY_CLEAR_MS=500
 A.INTERVAL_MS=5000
 A.SCAN_LIMIT=32
 A.REGION_HINT_CAP=32
+A.REGION_LANE_CAP=24
 A.REGION_HINT_TTL_MS=120000
 A.SAVED_RESCAN_MS=60000
 local function finite(v)return type(v)=="number" and v==v and math.abs(v)~=math.huge end
@@ -27,7 +28,7 @@ local Scheduler={}
 function A.newRegionalScheduler()
     return setmetatable({entries={},count=0,serial=0,lastLane="LIVE",
         stats={offered=0,duplicates=0,full=0,expired=0,visited=0,live=0,saved=0,
-            blocked=0,recovery=0,fresh=0,retired=0}}, {__index=Scheduler})
+            blocked=0,recovery=0,fresh=0,retired=0,replaced=0}}, {__index=Scheduler})
 end
 function Scheduler:remove(k)
     if self.entries[k] then self.entries[k]=nil;self.count=self.count-1 end
@@ -52,8 +53,22 @@ function Scheduler:offer(ix,iz,lane,now)
         self.stats.duplicates=self.stats.duplicates+1
         return true
     end
-    if self.count>=A.REGION_HINT_CAP then
-        self.stats.full=self.stats.full+1;return false
+    local laneCount,victim=0,nil
+    for _,other in pairs(self.entries) do
+        if other.lane==lane then
+            laneCount=laneCount+1
+            -- Only replace a previously reviewed hint, never its debt,
+            -- and never take capacity from the other discovery lane.
+            if other.lastReviewedMs and (not victim
+                or other.lastReviewedMs<victim.lastReviewedMs
+                or (other.lastReviewedMs==victim.lastReviewedMs and other.serial<victim.serial)) then
+                victim=other
+            end
+        end
+    end
+    if self.count>=A.REGION_HINT_CAP or laneCount>=A.REGION_LANE_CAP then
+        if not victim then self.stats.full=self.stats.full+1;return false end
+        self:remove(victim.key);self.stats.replaced=self.stats.replaced+1
     end
     self.serial=self.serial+1
     self.entries[k]={key=k,ix=ix,iz=iz,lane=lane,seenMs=now,
@@ -88,13 +103,14 @@ function Scheduler:review(e,result,report,now)
     if not e or self.entries[e.key]~=e then return false end
     -- Only scalar diagnosis survives; a new notification must not bypass
     -- cooldown, and a previous success is never an execution permit.
-    e.lastState=result.state;e.lastReason=result.reason
+    e.lastState=result.state;e.lastReason=result.reason;e.lastReviewedMs=now
     if result.state=="BLOCKED" then
         self.stats.blocked=self.stats.blocked+1;e.dueMs=now+30000
     elseif result.state=="RECOVERY_REFERENCE_READY" then
         self.stats.recovery=self.stats.recovery+1;e.lane="SAVED";e.dueMs=now+15000
     elseif result.state=="FRESH_MODEL_REGION" and report
-        and (report.broad>0 or report.insufficientBroad>0 or report.fineOnly>0 or report.projectionErrors>0) then
+        and ((report.broad or 0)>0 or (report.insufficientBroad or 0)>0
+            or (report.fineOnly or 0)>0 or (report.projectionErrors or 0)>0) then
         self.stats.fresh=self.stats.fresh+1;e.lane="LIVE";e.dueMs=now+15000
     else
         self:remove(e.key);self.stats.retired=self.stats.retired+1
@@ -829,10 +845,10 @@ function A.summary(s)
     local a=s and s.lastAdmission
     local q=s and s.scheduler
     local stats=q and q.stats or {}
-    return string.format("TerrainCareerAdmission | NO_WRITE state=%s regions=%d fresh=%d recovery=%d localBlocked=%d region=%s result=%s reason=%s roster=%d rosterFull=%d expired=%d reviewedLive=%d reviewedSaved=%d",
+    return string.format("TerrainCareerAdmission | NO_WRITE state=%s regions=%d fresh=%d recovery=%d localBlocked=%d region=%s result=%s reason=%s roster=%d rosterFull=%d expired=%d reviewedLive=%d reviewedSaved=%d replaced=%d",
         s and s.state or "UNAVAILABLE",s and s.regions or 0,s and s.fresh or 0,
         s and s.recovery or 0,s and s.blocked or 0,a and a.region or "-",
         a and a.state or "-",a and a.reason or "-",q and q.count or 0,
-        stats.full or 0,stats.expired or 0,stats.live or 0,stats.saved or 0)
+        stats.full or 0,stats.expired or 0,stats.live or 0,stats.saved or 0,stats.replaced or 0)
 end
 return A
