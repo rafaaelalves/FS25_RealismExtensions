@@ -350,3 +350,16 @@ do
     assert(not P.new({unitM=1,sweepDivisions=40}))
 end
 print("refined conservative raster: boundary area without widening: OK")
+
+-- Refinement finds a 5cm fringe in the neighboring region, but the
+-- actual source region stays first, with the fringe still represented.
+do
+    local p=assert(P.new({unitM=1,sweepDivisions=20}))
+    local e={available=true,supportWidthM=0.85,footprintLengthM=0.30,
+        dirX=1,dirZ=0,pathContinuity=true,sweptContacts=true}
+    assert(p:observe("edge",-0.4,0,0.03,0,nil,e))
+    assert(p.regionalQueue[1].key=="1:1")
+    assert(p.regionalSeen["-2:1"])
+    assert(p:projectMain(-1,0).sweptCoverage01>0)
+end
+print("source region precedes newly resolved fringe: OK")

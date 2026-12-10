@@ -119,8 +119,11 @@ end
 -- A narrow sample funds only its actual tiles; later wide contact cannot
 -- retroactively spread its depth. Unknown/stationary samples fund no tiles.
 function Planner:creditSweep(source,tiles,delta)
-    local n,regions=0,{}
+    local n,regions,order=0,{},{}
     local divisions=self.sweepDivisions
+    local sx,sz=math.floor(source.x/self.unitM+0.5),math.floor(source.z/self.unitM+0.5)
+    local primaryX,primaryZ=math.floor(sx/3)*3+1,math.floor(sz/3)*3+1
+    local primaryKey=tostring(primaryX)..":"..tostring(primaryZ)
     source.sweepTiles=source.sweepTiles or {}
     source.sweepCount=source.sweepCount or 0
     for _,tile in ipairs(tiles) do
@@ -137,12 +140,21 @@ function Planner:creditSweep(source,tiles,delta)
         end
         if source.sweepTiles[tile.key] then
             local ix,iz=math.floor(tile.ix/divisions),math.floor(tile.iz/divisions)
-            local k=tostring(ix)..":"..tostring(iz)
+            local cx,cz=math.floor(ix/3)*3+1,math.floor(iz/3)*3+1
+            local k=tostring(cx)..":"..tostring(cz)
             if not regions[k] then
-                regions[k]=true
-                self:noteRegion(ix,iz,true)
+                local region={ix=cx,iz=cz,key=k}
+                regions[k]=region;order[#order+1]=region
             end
         end
+    end
+    -- The source's region wins over peripheral tiles if actually supported.
+    -- Finer raster boundary slivers must not reorder the main track behind
+    -- adjacent regions. Still notify every genuinely touched region once.
+    local primary=regions[primaryKey]
+    if primary then self:noteRegion(primary.ix,primary.iz,true) end
+    for _,region in ipairs(order) do
+        if region~=primary then self:noteRegion(region.ix,region.iz,true) end
     end
     return n
 end
