@@ -851,3 +851,88 @@ print("authoritative multi-region parked work and serialized DOWN/UP: OK")
     A.reset();RealismExtensionsTerrainRuntime=nil;g_server=nil
 end)()
 print("multi-region interruption preserves remote settled debt: OK")
+
+-- Full autonomous local multi-COPY adapter: no direct coordinator:start.
+-- Two observed natural tracks, same owned parcel, fixed local anchor.
+;(function()
+    local rt,o,sync,calls=runtimeFixture()
+    local j=rt.geometryJournal;j.paidPairVerified=true
+    local cfg=RealismExtensionsConfig.modules
+    cfg.TerrainControlledWriteTrial=true;cfg.TerrainRecovery=true;cfg.TerrainCausalRecovery=true
+    local tracker=RealismExtensionsTerrainPassTracker;tracker.shadowCloseErrors=0
+    local oldPlayer,oldManager,oldTranslation=g_localPlayer,g_farmlandManager,getWorldTranslation
+    local owned=true;local travel=0;local active=0;local blocked=true
+    g_localPlayer={getCurrentVehicle=function()return {rootNode=1} end}
+    getWorldTranslation=function(node)if node==1 then return 10,0,0 end;return travel,0,0 end
+    g_currentMission.getFarmId=function()return 1 end
+    g_farmlandManager={getFarmlandIdAtWorldPosition=function(_,x,z)return x< -10 and 8 or 7 end,
+        getFarmlandOwner=function(_,id)return owned and id==7 and 1 or 2 end}
+    tracker.getDiagnostics=function()return {passActive=active,shadowCloseErrors=0} end
+    RealismExtensionsLoadedContactRegistry.overlapsCircle=function()return blocked end
+    assert(not A.armCopy(rt,true,q,"COPY",false,false,true))
+    assert(A.armCopy(rt,true,q,"COPY",true,false,true))
+    local c=assert(P.currentCoordinator())
+    local now=0
+    local e={available=true,supportWidthM=0.85,footprintLengthM=0.30,
+        dirX=1,dirZ=0,pathContinuity=true,sweptContacts=true}
+    for i=-2,12 do
+        assert(o.planner:observe("postA:"..i,i*0.2,0,0.031,0,nil,e))
+        assert(o.planner:observe("postB:"..i,18+i*0.2,0,0.031,0,nil,e))
+    end
+    o.planner:noteRegion(100,100,true)
+    local function tick()
+        now=now+16;g_currentMission.time=now;A.update(rt,true);sync()
+        assert(not c.closed,c.reason)
+    end
+    for i=1,100 do tick() end
+    assert(calls()==0 and c.count==0)
+    blocked=false
+    local deadline=now+20000
+    while (c.count<2 or c.lease) and now<deadline do tick() end
+    assert(c.count==2 and not c.lease and calls()==12,A.copyStatus())
+    assert(A.copyStatus():find("observers=2",1,true))
+    local pilots={}
+    for _,row in pairs(c.entries) do
+        local p=row.pilot
+        assert(p.state=="WAIT_WORK")
+        for _,v in ipairs(p.selected) do assert(v.x>=-1 and v.x<=21) end
+        pilots[#pilots+1]=p
+    end
+    local vehicle={rootNode=2}
+    local id=0
+    local function work(v)
+        id=id+1;tracker.started=tracker.started+1;active=1
+        local start=now+300
+        local op={vehicle=vehicle,physicallyWorking=true,processedArea=1,speedKph=5,
+            operationKind="CULTIVATOR",geometry={xs=v.x-0.5,zs=v.z-0.5,ux=1,uz=0,vx=0,vz=1},
+            toolProfile={id="TEST",surfaceRegrade01=1}}
+        local n=calls()
+        for i=0,2 do
+            now=start+i*300;g_currentMission.time=now;op.nowMs=now;travel=travel+0.5
+            assert(A.observeWork(op,id));A.update(rt,true);assert(calls()==n)
+        end
+        assert(A.closeWork(vehicle,"CULTIVATOR",{passId=id,reason="INACTIVE",
+            startedMs=start,lastActiveMs=now,distanceM=1.2})==1)
+        active=0
+    end
+    for index=1,3 do
+        for pass=1,2 do
+            for _,p in ipairs(pilots) do work(p.selected[index]) end
+            local goal=(index-1)*2+pass
+            deadline=now+10000
+            while (pilots[1].recoverySettled<goal or pilots[2].recoverySettled<goal) and now<deadline do tick() end
+            assert(pilots[1].recoverySettled==goal and pilots[2].recoverySettled==goal,A.copyStatus())
+        end
+    end
+    assert(c.stats.completed==2 and c.count==0 and calls()==24 and j.observationCount==0)
+    assert(j.recoveryFenceCount==6)
+    for _,p in ipairs(pilots) do for _,v in ipairs(p.selected) do
+        assert(v.y==v.original and J.validPaidCompleted(j.recoveryFences[v.key]))
+    end end
+    owned=false;now=now+1100;g_currentMission.time=now;A.update(rt,true)
+    assert(not A.active() and not A.copyActive() and calls()==24 and not o.planner.regionalScope)
+    assert(A.copyStatus():find("state=STOPPED",1,true))
+    getWorldTranslation=oldTranslation;g_localPlayer=oldPlayer;g_farmlandManager=oldManager
+    A.reset();RealismExtensionsTerrainRuntime=nil;g_server=nil
+end)()
+print("automatic local multi-COPY full two-region DOWN/UP lifecycle: OK")

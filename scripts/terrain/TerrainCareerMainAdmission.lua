@@ -4,7 +4,7 @@
 -- permission. A prepared snapshot expires at the end of inspection.
 RealismExtensionsTerrainCareerMainAdmission=RealismExtensionsTerrainCareerMainAdmission or {}
 local A=RealismExtensionsTerrainCareerMainAdmission
-A.VERSION=6
+A.VERSION=7
 A.COPY_LOCAL_RADIUS_M=30
 A.COPY_SEARCH_MS=1800000
 A.COPY_POLL_MS=1000
@@ -273,7 +273,8 @@ local function stopCopy(why)
     if s then
         logCopy(s,"STOPPED "..tostring(why))
         A.lastCopy={state="STOPPED",reason=why,checked=s.checked,refused=s.refused,
-            region=s.region,mode=s.mode,scope=s.scope,fixture=s.fixture,skipped=s.skipped or 0}
+            region=s.region,mode=s.mode,scope=s.scope,fixture=s.fixture,skipped=s.skipped or 0,
+            multi=s.multi,stats=s.coordinator and s.coordinator.stats or nil}
         if s.scope and s.planner.regionalScope==s.scope then s.planner.regionalScope=nil end
         A.copySession=nil
     end
@@ -293,7 +294,7 @@ function A.reset()
     if A.active() or A.copySession then A.beforeSave() end
     A.current=nil;A.lastTransaction=nil;A.lastCopy=nil
 end
-local function startAuthoritative(rt,loaded,report,quantum,confirmation,resume)
+local function startAuthoritative(rt,loaded,report,quantum,confirmation,resume,coordinator)
     local m=g_currentMission
     local info=m and m.missionInfo
     local cfg=RealismExtensionsConfig and RealismExtensionsConfig.modules
@@ -357,6 +358,10 @@ local function startAuthoritative(rt,loaded,report,quantum,confirmation,resume)
             and setTerrainHeightAtWorldPos==setter
     end
     local scope=A.copySession and A.copySession.scope
+    if coordinator and (not session or not session.multi or session.coordinator~=coordinator
+        or not scope or not A.scopeAllows(scope,report.regionIx,report.regionIz,j.unitM)) then
+        return false,"MULTI_COPY_SCOPE_REQUIRED"
+    end
     local function scopedAccess()
         if not scope then return true end
         if scope.mission~=g_currentMission or scope.manager~=g_farmlandManager then return false end
@@ -392,7 +397,7 @@ local function startAuthoritative(rt,loaded,report,quantum,confirmation,resume)
         quantum=verified.savedQuantumM
     end
     local makePilot=resume and P.resumeCareer or P.newCareer
-    local pilot,why=makePilot({explicitResearchPermission=true,disposableSaveConfirmed=true,
+    local opts={explicitResearchPermission=true,disposableSaveConfirmed=true,
         multiVertex=true,liveJournal=j,planner=p,region=report,recoveryFixture=fixture==true,
         calibration={mapId=map,terrain=terrain,unitM=j.unitM,quantumM=quantum,
             evidenceId=fixture and "EXPLICIT_SYNTHETIC_RECOVERY_FIXTURE_Q" or "EXPLICIT_CAREER_COPY_RESEARCH_Q"},
@@ -410,8 +415,15 @@ local function startAuthoritative(rt,loaded,report,quantum,confirmation,resume)
         writeHeight=function(x,z,y)
             if not A.scopeAllows(scope,report.regionIx,report.regionIz,j.unitM) then return false end
             return setter(terrain,x,0,z,y)
-        end},rt)
+        end}
+    local pilot,why
+    if coordinator then
+        pilot,why=coordinator:start(opts,resume)
+    else
+        pilot,why=makePilot(opts,rt)
+    end
     if not pilot then return false,why end
+    if coordinator then return true,pilot end
     A.transaction={pilot=pilot,mission=m,rt=rt}
     return true,resume and "CAREER_COPY_RECOVERY_RESTORED" or "CAREER_COPY_TRANSACTION_ARMED"
 end
@@ -543,7 +555,8 @@ local function copyContext(s)
         and RealismExtensionsTerrainWheelCollisionProbe==s.ray and s.ray.scanMainRay==s.scan
         and setTerrainHeightAtWorldPos==s.setter
 end
-function A.armCopy(rt,loaded,quantum,confirmation,localOnly,fixture)
+function A.armCopy(rt,loaded,quantum,confirmation,localOnly,fixture,multi)
+    if multi==true and (localOnly~=true or fixture==true) then return false,"MULTI_LOCAL_SCOPE_REQUIRED" end
     if fixture==true and localOnly~=true then return false,"FIXTURE_LOCAL_SCOPE_REQUIRED" end
     local m=g_currentMission
     local info=m and m.missionInfo
@@ -597,9 +610,25 @@ function A.armCopy(rt,loaded,quantum,confirmation,localOnly,fixture)
         s.candidate={regionIx=ix,regionIz=iz,region=key(ix,iz),state="RECOVERY_FIXTURE_ONLY"}
         s.region=s.candidate.region;s.selectedMs=m.time;s.checked=1
     end
+    if multi==true then
+        local function guard()
+            if not copyContext(s) then return false end
+            local scope=s.scope
+            if not scope or scope.mission~=g_currentMission or scope.manager~=g_farmlandManager then return false end
+            local farm,id=farmAt(scope.mission,scope.manager,scope.x,scope.z)
+            return farm==scope.farm and id==scope.farmland
+        end
+        local c,why=RealismExtensionsTerrainRegionalPilot.newCoordinator(rt,"COPY",guard)
+        if not c then return false,why end
+        s.multi=true;s.coordinator=c;s.mode="MULTI_LOCAL";s.phase="MULTI"
+        s.scheduler=A.newRegionalScheduler()
+    end
     p.regionalQueue={};p.regionalSeen={};p.regionalScope=s.scope
     A.copySession=s;A.lastCopy=nil;A.lastTransaction=nil
-    if s.fixture then
+    if s.multi then
+        logCopy(s,string.format("ARMED COPY MULTI_LOCAL radius=%.0fm anchor=(%.2f,%.2f) farm=%d parcel=%d; max4 independent observers; one native lease",s.scope.radius,s.scope.x,s.scope.z,s.scope.farm,s.scope.farmland))
+        return true,"CAREER MULTI COPY ARMED; local owned parcel; save/cancel disarms; copy assertion is operator responsibility"
+    elseif s.fixture then
         logCopy(s,string.format("ARMED COPY RECOVERY_FIXTURE_ONLY region=%s world=(%.2f,%.2f); two adjacent vertices, two quanta each; move wheels >=8m away; NOT wheel-demand evidence",s.region,s.candidate.regionIx*s.unit,s.candidate.regionIz*s.unit))
     elseif s.scope then
         logCopy(s,string.format("ARMED COPY LOCAL radius=%.0fm anchor=(%.2f,%.2f) farm=%d parcel=%d; local paid ruts first, then local fresh demand",s.scope.radius,s.scope.x,s.scope.z,s.scope.farm,s.scope.farmland))
@@ -690,8 +719,133 @@ local function copySearch(s,rt,loaded)
     logCopy(s,"SELECTED "..s.region.." "..s.mode.." targets_world_m="..table.concat(targets,",")
         .."; no second region will be armed")
 end
+-- Discover bounded coordinate hints even while another region settles.
+-- Recheck demand, ownership and local geometry after the clear interval;
+-- no cached projection or preflight is ever used as permission.
+local function multiSearch(s,c,rt,loaded)
+    if loaded~=true or rt~=s.rt or not c:valid() then
+        c:close("MULTI_CONTEXT_CHANGED");stopCopy(c.reason);return
+    end
+    local now=s.mission.time
+    if now-s.started>A.COPY_SEARCH_MS then c:close("MULTI_SESSION_TIMEOUT");stopCopy(c.reason);return end
+    s.lastClock=now
+    if not s.accessChecked or now-s.accessChecked>=1000 then
+        s.accessChecked=now
+        for _,e in pairs(c.entries) do
+            local r=e.pilot.region
+            local allowed,why=A.scopeAllows(s.scope,r.regionIx,r.regionIz,s.unit)
+            if not allowed then c:close(why);stopCopy(why);return end
+        end
+    end
+    local scheduler=s.scheduler
+    local function registered(ix,iz)
+        -- Exact selected/guard union still independently checked by C:start.
+        for _,e in pairs(c.entries) do
+            local r=e.pilot.region
+            if math.abs(r.regionIx-ix)<=8 and math.abs(r.regionIz-iz)<=8 then return true end
+        end
+        return false
+    end
+    if now-s.lastPoll>=A.COPY_POLL_MS then
+        s.lastPoll=now;scheduler:prune(now)
+        local live=s.planner:takeRegion()
+        if live and not registered(live.ix,live.iz) then scheduler:offer(live.ix,live.iz,"LIVE",now) end
+        if s.scanDone then
+            s.scanDoneMs=s.scanDoneMs or now
+            if now-s.scanDoneMs>=A.SAVED_RESCAN_MS then
+                s.scanDone=false;s.scanDoneMs=nil;s.cursor=nil;s.scanRestarted=nil
+                s.seen={};s.seenCount=0
+            end
+        end
+        local ix,iz=nextSavedRegion(s)
+        if ix and not registered(ix,iz) then scheduler:offer(ix,iz,"SAVED",now) end
+    end
+    local wasLeased=c.lease~=nil
+    local ran,why=c:step(now)
+    if not ran or c.closed then stopCopy(c.reason or why);return end
+    -- Do not inherit a candidate's clear interval across other leases.
+    if wasLeased or c.lease or c.count>=RealismExtensionsTerrainRegionalPilot.MAX_REGIONAL_OBSERVERS then
+        s.clearSince=nil;s.clearCounts=nil;return
+    end
+    if s.candidate and now-s.selectedMs>A.COPY_CANDIDATE_MS then
+        scheduler:review(s.candidate,{state="BLOCKED",reason="CANDIDATE_EXPIRED"},nil,now)
+        s.candidate=nil;s.clearSince=nil;s.refused=s.refused+1
+    end
+    if not s.candidate then
+        if s.lastSelect and now-s.lastSelect<A.COPY_POLL_MS then return end
+        s.lastSelect=now
+        local e=scheduler:pick(now)
+        if not e then return end
+        if registered(e.ix,e.iz) then scheduler:remove(e.key);return end
+        s.candidate=e;s.selectedMs=now;s.clearSince=nil;s.clearCounts=nil
+        s.checked=s.checked+1
+    end
+    local e=s.candidate
+    if scheduler.entries[e.key]~=e or registered(e.ix,e.iz) then
+        s.candidate=nil;s.clearSince=nil;return
+    end
+    local function refuse(reason,retire)
+        s.refused=s.refused+1
+        if retire then scheduler:remove(e.key)
+        else scheduler:review(e,{state="BLOCKED",reason=reason},nil,now) end
+        s.candidate=nil;s.clearSince=nil;s.clearCounts=nil
+        logCopy(s,"MULTI REFUSED "..e.key.." "..tostring(reason))
+    end
+    local F=RealismExtensionsTerrainRegionalPreflight
+    local ctx=F.runtimeContext(rt,s.tracker.getDiagnostics())
+    if not ctx.trialIdle or not ctx.workIdle or not ctx.writerIdle or not ctx.observersIntact()
+        or not c:idleJournal() or not ctx.contactClear
+        or not ctx.contactClear(e.ix*s.unit,e.iz*s.unit,6*s.unit,now) then
+        s.clearSince=nil;logCopy(s,"MULTI WAIT_CLEAR "..e.key);return
+    end
+    local counts=table.concat({s.tracker.started,s.qStats.submissions,s.sStats.directSubmissions,s.sStats.queueSubmissions},":")
+    if not s.clearSince or counts~=s.clearCounts then s.clearSince=now;s.clearCounts=counts;return end
+    if now-s.clearSince<A.COPY_CLEAR_MS then return end
+    local allowed,reason=A.scopeAllows(s.scope,e.ix,e.iz,s.unit)
+    if not allowed then s.skipped=s.skipped+1;refuse(reason,true);return end
+    local admission=A.inspectRegion(s.j,e.ix,e.iz,now)
+    local resume=admission.state=="RECOVERY_REFERENCE_READY"
+    local report
+    if resume then
+        if math.abs(admission.savedQuantumM-s.q)>1e-12 then refuse("LOCAL_QUANTUM_MISMATCH",false);return end
+        report={regionIx=e.ix,regionIz=e.iz,region=e.key}
+    elseif admission.state=="FRESH_MODEL_REGION" then
+        report=s.planner:inspectRegionalRegion(e.ix,e.iz,s.j,s.tracker.getDiagnostics())
+        if report.broad==0 or report.peakBroadM<2*s.q then
+            scheduler:review(e,admission,report,now)
+            s.candidate=nil;s.clearSince=nil
+            logCopy(s,"MULTI WAIT_BROAD_TWO_QUANTA "..e.key);return
+        end
+    else refuse(admission.reason,admission.state=="COMPLETED_REFERENCES_ONLY");return end
+    local ok,pilot=startAuthoritative(rt,loaded,report,s.q,"COPY",resume,c)
+    if not ok then refuse(pilot,false);return end
+    scheduler:remove(e.key);s.candidate=nil;s.clearSince=nil;s.clearCounts=nil
+    s.region=e.key
+    local targets={}
+    for _,v in ipairs(pilot.selected) do targets[#targets+1]=string.format("(%.2f,%.2f)",v.x,v.z) end
+    logCopy(s,"MULTI SELECTED "..e.key.." "..(resume and "RECOVERY" or "DOWN").." targets_world_m="..table.concat(targets,","))
+end
 function A.copyStatus()
     local s=A.copySession
+    if s and s.multi then
+        local c=s.coordinator
+        local regions={}
+        for _,e in pairs(c.entries) do
+            local p=e.pilot;local v=p:status()
+            regions[#regions+1]=string.format("%s:%s DOWN=%d/%d UP=%d/%d",p.region.region,v.state,v.settled,v.nativeCalls,v.recoverySettled,v.recoveryCalls)
+        end
+        table.sort(regions)
+        local scope=s.scope
+        return string.format("CAREER COPY MULTI_LOCAL state=%s gate=%s anchor=(%.2f,%.2f) radius=%.0fm farm=%d parcel=%d observers=%d lease=%s roster=%d checked=%d refused=%d skipped=%d completed=%d reacquired=%d remainingSec=%.0f regions=[%s]",
+            c.closed and "STOPPED" or "ACTIVE",s.gate or "-",scope.x,scope.z,scope.radius,scope.farm,scope.farmland,
+            c.count,c.lease and c.lease.pilot.region.region or "-",s.scheduler.count,s.checked,s.refused,s.skipped,
+            c.stats.completed,c.stats.reacquired,math.max(0,A.COPY_SEARCH_MS-(s.lastClock-s.started))/1000,table.concat(regions,"; "))
+    end
+    if not s and A.lastCopy and A.lastCopy.multi then
+        local last=A.lastCopy
+        return string.format("CAREER COPY MULTI_LOCAL state=STOPPED reason=%s checked=%d refused=%d completed=%d",
+            last.reason,last.checked,last.refused,last.stats and last.stats.completed or 0)
+    end
     local t=A.transaction
     local last=A.lastCopy
     local v=t and t.pilot:status() or A.lastTransaction
@@ -750,6 +904,12 @@ function A.copyStatus()
 end
 function A.update(rt,loaded)
     local c=regionalCoordinator()
+    if A.copySession and A.copySession.multi then
+        if not c or c~=A.copySession.coordinator then
+            stopCopy(A.copySession.coordinator.reason or "MULTI_COORDINATOR_LOST")
+        else multiSearch(A.copySession,c,rt,loaded) end
+        return A.current
+    end
     if c then
         if loaded~=true or rt~=c.rt then A.beforeSave()
         else c:step(c.mission.time) end
