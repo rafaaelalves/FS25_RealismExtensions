@@ -890,7 +890,9 @@ print("multi-region interruption preserves remote settled debt: OK")
     local deadline=now+20000
     while (c.count<2 or c.lease) and now<deadline do tick() end
     assert(c.count==2 and not c.lease and calls()==12,A.copyStatus())
-    assert(A.copyStatus():find("observers=2",1,true))
+    local status=A.copyStatus()
+    assert(status:find("observers=2",1,true) and status:find("settledDown=12",1,true)
+        and status:find("targets_world_m=",1,true) and status:find("deltaX=",1,true))
     local pilots={}
     for _,row in pairs(c.entries) do
         local p=row.pilot
@@ -915,9 +917,21 @@ print("multi-region interruption preserves remote settled debt: OK")
             startedMs=start,lastActiveMs=now,distanceM=1.2})==1)
         active=0
     end
+    -- First funded region is blocked by contacts. No repeated lease
+    -- acquisition in the cooldown window, and no native write.
+    work(pilots[1].selected[1]);blocked=true
+    local acquired=c.stats.reacquired
+    local deadlineDeferred=now+4000
+    while c.stats.deferred==0 and now<deadlineDeferred do tick() end
+    assert(c.stats.deferred==1 and not c.lease and calls()==12)
+    for i=1,100 do tick() end
+    assert(c.stats.reacquired==acquired+1 and calls()==12)
+    blocked=false
     for index=1,3 do
         for pass=1,2 do
-            for _,p in ipairs(pilots) do work(p.selected[index]) end
+            for i,p in ipairs(pilots) do
+                if not (index==1 and pass==1 and i==1) then work(p.selected[index]) end
+            end
             local goal=(index-1)*2+pass
             deadline=now+10000
             while (pilots[1].recoverySettled<goal or pilots[2].recoverySettled<goal) and now<deadline do tick() end
@@ -925,6 +939,7 @@ print("multi-region interruption preserves remote settled debt: OK")
         end
     end
     assert(c.stats.completed==2 and c.count==0 and calls()==24 and j.observationCount==0)
+    assert(A.copyStatus():find("settledUp=12",1,true))
     assert(j.recoveryFenceCount==6)
     for _,p in ipairs(pilots) do for _,v in ipairs(p.selected) do
         assert(v.y==v.original and J.validPaidCompleted(j.recoveryFences[v.key]))

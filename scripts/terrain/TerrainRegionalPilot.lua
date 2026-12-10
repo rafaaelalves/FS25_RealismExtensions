@@ -5,7 +5,8 @@
 RealismExtensionsTerrainRegionalPilot =
     RealismExtensionsTerrainRegionalPilot or {}
 local P=RealismExtensionsTerrainRegionalPilot
-P.VERSION=9
+P.VERSION=10
+P.REGIONAL_RETRY_MS=5000
 P.MAX_REGIONAL_OBSERVERS=4
 local coordinator
 P.CAREER_RECOVERY_WAIT_MS=1800000
@@ -818,7 +819,8 @@ function P.newCoordinator(rt,confirmation,guard)
         map=g_currentMission.missionInfo.mapId,directory=g_currentMission.missionInfo.savegameDirectory,
         terrain=j.terrain,planner=rt.absoluteShadow,writer=rt.writer,
         entries={},count=0,serial=0,expectedCount=j.observationCount,
-        stats={started=0,parked=0,reacquired=0,completed=0,overlaps=0,refused=0}}, {__index=C})
+        stats={started=0,parked=0,reacquired=0,completed=0,overlaps=0,refused=0,
+            deferred=0,expired=0}}, {__index=C})
     coordinator=c
     return c
 end
@@ -902,7 +904,13 @@ function C:park(e)
     local ok,why=e.pilot:parkRegional(self)
     if not ok then return false,why end
     self.expectedCount=self.j.observationCount;self.lease=nil
-    e.clearSince=nil;e.acquired=nil
+    -- A funded-but-blocked observer must not seize the slot every
+    -- update. Give new admissions and other observers a bounded turn.
+    if e.acquired and e.pilot.recoverySettled==e.startSettled then
+        e.retryAfter=self.mission.time+P.REGIONAL_RETRY_MS
+        self.stats.deferred=self.stats.deferred+1
+    else e.retryAfter=nil end
+    e.clearSince=nil;e.acquired=nil;e.startSettled=nil
     self.stats.parked=self.stats.parked+1
     return true
 end
@@ -922,7 +930,8 @@ function C:step(now)
             if now-p.started>p.maxDurationMs then
                 p:abort("REGIONAL_WAIT_EXPIRED")
                 self.entries[e.serial]=nil;self.count=self.count-1
-            else
+                self.stats.expired=self.stats.expired+1
+            elseif not e.retryAfter or now>=e.retryAfter then
                 for _,v in ipairs(p.selected) do
                     local credit=p.work.previewCredit(self.j,v.key,p.q)
                     if credit and (credit.nominalWholeSteps>0 or credit.terminalMeasuredCandidate) then
@@ -934,6 +943,7 @@ function C:step(now)
         end
         if not best then return true,"WAIT_REGIONAL_WORK" end
         self.lease=best;best.turn=now;best.acquired=now;best.clearSince=nil
+        best.startSettled=best.pilot.recoverySettled;best.retryAfter=nil
         local ok,why=best.pilot:reacquireRegional(self,now)
         if not ok then self:close(why);return false,why end
         self.stats.reacquired=self.stats.reacquired+1

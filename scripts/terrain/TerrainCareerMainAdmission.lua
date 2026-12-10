@@ -274,7 +274,9 @@ local function stopCopy(why)
         logCopy(s,"STOPPED "..tostring(why))
         A.lastCopy={state="STOPPED",reason=why,checked=s.checked,refused=s.refused,
             region=s.region,mode=s.mode,scope=s.scope,fixture=s.fixture,skipped=s.skipped or 0,
-            multi=s.multi,stats=s.coordinator and s.coordinator.stats or nil}
+            multi=s.multi,stats=s.coordinator and s.coordinator.stats or nil,
+            settledDown=s.multi and ((s.j.stats.mainSettledDownSteps or 0)-s.startDown) or nil,
+            settledUp=s.multi and ((s.j.stats.mainSettledUpSteps or 0)-s.startUp) or nil}
         if s.scope and s.planner.regionalScope==s.scope then s.planner.regionalScope=nil end
         A.copySession=nil
     end
@@ -622,6 +624,8 @@ function A.armCopy(rt,loaded,quantum,confirmation,localOnly,fixture,multi)
         if not c then return false,why end
         s.multi=true;s.coordinator=c;s.mode="MULTI_LOCAL";s.phase="MULTI"
         s.scheduler=A.newRegionalScheduler()
+        s.startDown=j.stats.mainSettledDownSteps or 0
+        s.startUp=j.stats.mainSettledUpSteps or 0
     end
     p.regionalQueue={};p.regionalSeen={};p.regionalScope=s.scope
     A.copySession=s;A.lastCopy=nil;A.lastTransaction=nil
@@ -763,6 +767,12 @@ local function multiSearch(s,c,rt,loaded)
     local wasLeased=c.lease~=nil
     local ran,why=c:step(now)
     if not ran or c.closed then stopCopy(c.reason or why);return end
+    local progress=table.concat({s.j.stats.mainSettledDownSteps or 0,
+        s.j.stats.mainSettledUpSteps or 0,c.stats.completed,c.stats.expired},":")
+    if s.lastProgress~=progress or not s.lastStatusMs or now-s.lastStatusMs>=30000 then
+        s.lastProgress=progress;s.lastStatusMs=now
+        print("RE Terrain Career COPY | "..A.copyStatus())
+    end
     -- Do not inherit a candidate's clear interval across other leases.
     if wasLeased or c.lease or c.count>=RealismExtensionsTerrainRegionalPilot.MAX_REGIONAL_OBSERVERS then
         s.clearSince=nil;s.clearCounts=nil;return
@@ -830,21 +840,42 @@ function A.copyStatus()
     if s and s.multi then
         local c=s.coordinator
         local regions={}
+        local x,z=controlledPosition(g_currentMission)
+        local half
+        if type(getTerrainSize)=="function" then
+            local ok,size=pcall(getTerrainSize,s.terrain)
+            if ok and finite(size) and size>0 then half=size/2 end
+        end
         for _,e in pairs(c.entries) do
             local p=e.pilot;local v=p:status()
-            regions[#regions+1]=string.format("%s:%s DOWN=%d/%d UP=%d/%d",p.region.region,v.state,v.settled,v.nativeCalls,v.recoverySettled,v.recoveryCalls)
+            local targets={}
+            for _,t in ipairs(v.vertices) do
+                local label=string.format("(%.2f,%.2f depth=%.2fmm credit=%.3fmm coverage=%.0f%% passes=%d",
+                    t.x,t.z,t.depthM*1000,(t.creditM or 0)*1000,(t.peakWorkCoverage or 0)*100,t.creditPasses or 0)
+                if half then label=label..string.format(" standardMap=%.2f,%.2f",t.x+half,t.z+half) end
+                if x then
+                    local dx,dz=t.x-x,t.z-z
+                    label=label..string.format(" distance=%.1fm deltaX=%+.1f deltaZ=%+.1f",math.sqrt(dx*dx+dz*dz),dx,dz)
+                end
+                targets[#targets+1]=label..")"
+            end
+            regions[#regions+1]=string.format("%s:%s DOWN=%d/%d UP=%d/%d workGate=%s localHitEvents=%d creditedVertices=%d retrySec=%.1f targets_world_m=%s",
+                p.region.region,v.state,v.settled,v.nativeCalls,v.recoverySettled,v.recoveryCalls,v.recoveryGate or "-",
+                v.workHitEvents or 0,v.workCreditedVertices or 0,math.max(0,(e.retryAfter or s.lastClock)-s.lastClock)/1000,table.concat(targets,","))
         end
         table.sort(regions)
         local scope=s.scope
-        return string.format("CAREER COPY MULTI_LOCAL state=%s gate=%s anchor=(%.2f,%.2f) radius=%.0fm farm=%d parcel=%d observers=%d lease=%s roster=%d checked=%d refused=%d skipped=%d completed=%d reacquired=%d remainingSec=%.0f regions=[%s]",
+        return string.format("CAREER COPY MULTI_LOCAL state=%s gate=%s anchor=(%.2f,%.2f) radius=%.0fm farm=%d parcel=%d observers=%d lease=%s roster=%d checked=%d refused=%d skipped=%d completed=%d reacquired=%d deferred=%d expired=%d settledDown=%d settledUp=%d remainingSec=%.0f regions=[%s]",
             c.closed and "STOPPED" or "ACTIVE",s.gate or "-",scope.x,scope.z,scope.radius,scope.farm,scope.farmland,
             c.count,c.lease and c.lease.pilot.region.region or "-",s.scheduler.count,s.checked,s.refused,s.skipped,
-            c.stats.completed,c.stats.reacquired,math.max(0,A.COPY_SEARCH_MS-(s.lastClock-s.started))/1000,table.concat(regions,"; "))
+            c.stats.completed,c.stats.reacquired,c.stats.deferred,c.stats.expired,
+            (s.j.stats.mainSettledDownSteps or 0)-s.startDown,(s.j.stats.mainSettledUpSteps or 0)-s.startUp,
+            math.max(0,A.COPY_SEARCH_MS-(s.lastClock-s.started))/1000,table.concat(regions,"; "))
     end
     if not s and A.lastCopy and A.lastCopy.multi then
         local last=A.lastCopy
-        return string.format("CAREER COPY MULTI_LOCAL state=STOPPED reason=%s checked=%d refused=%d completed=%d",
-            last.reason,last.checked,last.refused,last.stats and last.stats.completed or 0)
+        return string.format("CAREER COPY MULTI_LOCAL state=STOPPED reason=%s checked=%d refused=%d completed=%d settledDown=%d settledUp=%d",
+            last.reason,last.checked,last.refused,last.stats and last.stats.completed or 0,last.settledDown or 0,last.settledUp or 0)
     end
     local t=A.transaction
     local last=A.lastCopy
