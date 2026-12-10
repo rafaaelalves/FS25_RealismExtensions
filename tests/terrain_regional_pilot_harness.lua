@@ -127,6 +127,26 @@ assert(a:update(0));ctx.nowMs=16;assert(a:update(16))
 heights["4:3"]=100
 ctx.nowMs=32;assert(not a:update(32) and calls()==1 and a.j.quarantined)
 print("connected real-demand multi-vertex settled pilot: OK")
+-- Isolate the connected-subset choice using a controlled projection,
+-- retaining the real envelope, lattice, journal and preflight.
+-- The strongest isolated target must not hide an adjacent funded pair.
+;(function()
+    local o,ctx,sync,calls=multiFixture()
+    local ix,iz=o.region.regionIx,o.region.regionIz
+    o.planner.projectMain=function(_,x,z)
+        local n=0
+        if x==ix-1 and z==iz-1 then n=5
+        elseif x==ix+1 and (z==iz or z==iz+1) then n=2 end
+        return {researchTargetM=n>0 and n*q or nil,broadModeledCoverage01=n>0 and 1 or 0}
+    end
+    local p,why=P.new(o);assert(p,why)
+    assert(#p.selected==2 and p.limit==4 and calls()==0)
+    for _,v in ipairs(p.selected) do
+        assert(v.ix==ix+1 and (v.iz==iz or v.iz==iz+1))
+    end
+end)()
+print("isolated strongest target cannot hide funded connected pair: OK")
+
 
 -- Multi-rut recovery: complete one vertex before touching the others.
 -- The completed fence must remain a fixed, validated neighbor, not a
