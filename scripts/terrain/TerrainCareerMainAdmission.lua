@@ -256,7 +256,11 @@ end
 -- One explicit authoritative copied-save DOWN transaction, not an
 -- automatic enable switch. No console command until career UP is wired.
 -- The existing private experiment remains independent.
-function A.active() return A.transaction~=nil end
+local function regionalCoordinator()
+    local P=RealismExtensionsTerrainRegionalPilot
+    return P and P.currentCoordinator and P.currentCoordinator()
+end
+function A.active() return A.transaction~=nil or regionalCoordinator()~=nil end
 function A.copyActive() return A.copySession~=nil end
 local function logCopy(s,msg)
     if s and s.gate~=msg then
@@ -275,16 +279,18 @@ local function stopCopy(why)
     end
 end
 function A.beforeSave()
+    local c=regionalCoordinator()
+    local coordinatorSafe=not c or c:close("CAREER_SAVE_INTERRUPTED_COORDINATOR")
     stopCopy("SAVE_OR_CANCEL_REARM_REQUIRED")
     local t=A.transaction
-    if not t then return true end
+    if not t then return coordinatorSafe end
     t.pilot:abort("CAREER_SAVE_INTERRUPTED_TRANSACTION")
     A.lastTransaction=t.pilot:status()
     A.transaction=nil
-    return not t.pilot.j.quarantined
+    return coordinatorSafe and not t.pilot.j.quarantined
 end
 function A.reset()
-    if A.transaction or A.copySession then A.beforeSave() end
+    if A.active() or A.copySession then A.beforeSave() end
     A.current=nil;A.lastTransaction=nil;A.lastCopy=nil
 end
 local function startAuthoritative(rt,loaded,report,quantum,confirmation,resume)
@@ -448,6 +454,8 @@ function A.advanceAuthoritative()
     return true,why
 end
 function A.observeWork(op,id)
+    local c=regionalCoordinator()
+    if c then return c:observeWork(op,id) end
     local t=A.transaction
     if t and t.pilot.state=="WAIT_WORK" then
         local ok,v,why=pcall(t.pilot.observeMultiWork,t.pilot,op,id)
@@ -456,6 +464,8 @@ function A.observeWork(op,id)
     end
 end
 function A.closeWork(vehicle,kind,summary)
+    local c=regionalCoordinator()
+    if c then return c:closeWork(vehicle,kind,summary) end
     local t=A.transaction
     if t and t.pilot.state=="WAIT_WORK" then
         local ok,v=pcall(t.pilot.closeMultiWork,t.pilot,vehicle,kind,summary)
@@ -739,6 +749,12 @@ function A.copyStatus()
         (v and v.remainingMs or 0)/1000)..scopeLabel
 end
 function A.update(rt,loaded)
+    local c=regionalCoordinator()
+    if c then
+        if loaded~=true or rt~=c.rt then A.beforeSave()
+        else c:step(c.mission.time) end
+        return A.current
+    end
     if A.copySession and A.transaction then
         if loaded~=true or rt~=A.copySession.rt or not copyContext(A.copySession) then
             A.beforeSave();return A.current

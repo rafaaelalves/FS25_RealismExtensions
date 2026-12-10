@@ -717,3 +717,92 @@ print("automatic COPY selection, clear interval, saved-rut priority, and disarm:
     RealismExtensionsTerrainRuntime=nil;g_server=nil
 end)()
 print("explicit local synthetic fixture DOWN/UP without wheel demand: OK")
+
+-- Real authoritative pilot interleaving: two disjoint natural-demand
+-- regions share one official journal. No synthetic fixture, no stub
+-- executor. Context / native heights / collision are mocked as above.
+;(function()
+    local rt,o,sync,calls=runtimeFixture()
+    local j=rt.geometryJournal
+    j.paidPairVerified=true
+    local ctx=o.getContext()
+    local old=getWorldTranslation
+    local travel=0
+    getWorldTranslation=function()return travel,0,0 end
+    local e={available=true,supportWidthM=0.85,footprintLengthM=0.30,
+        dirX=1,dirZ=0,pathContinuity=true,sweptContacts=true}
+    for i=-2,12 do assert(o.planner:observe("second:"..i,30+i*0.2,0,0.03,0,nil,e)) end
+    local c=assert(P.newCoordinator(rt,"COPY",function()return true end))
+    assert(not P.newCoordinator(rt,"COPY",function()return true end))
+    local now=0
+    local function options(region)
+        local opts={}
+        for k,v in pairs(o) do opts[k]=v end
+        opts.region=region
+        opts.sessionValid=function()return true end
+        opts.prepareRecovery=function()return ctx.workIdle end
+        return opts
+    end
+    local function tick()
+        now=now+16;ctx.nowMs=now;g_currentMission.time=now
+        A.update(rt,true);sync()
+        assert(not c.closed,c.reason)
+    end
+    local function untilPark()
+        local deadline=now+5000
+        while c.lease and now<deadline do tick() end
+        assert(not c.lease)
+    end
+    local first=assert(c:start(options(o.region)))
+    assert(not c:start(options(o.region)))
+    assert(not P.newCareer(o,rt))
+    untilPark()
+    assert(first.state=="WAIT_WORK" and calls()==6 and c.count==1)
+    assert(not first:update(now+16))
+    local second=assert(c:start(options(o.planner:inspectRegionalRegion(31,1,j,{}))))
+    untilPark()
+    assert(second.state=="WAIT_WORK" and calls()==12 and j.observationCount==6 and c.count==2)
+    assert(first.parkedCount==3 and second.parkedCount==6)
+    -- A genuine local pass at the first region cannot credit the second.
+    local vehicle={rootNode=1}
+    local id=0
+    local function work(p,v)
+        id=id+1
+        local start=now+300
+        ctx.workIdle=false
+        local op={vehicle=vehicle,physicallyWorking=true,processedArea=1,speedKph=5,
+            operationKind="CULTIVATOR",geometry={xs=v.x-0.5,zs=v.z-0.5,ux=1,uz=0,vx=0,vz=1},
+            toolProfile={id="TEST",surfaceRegrade01=1}}
+        local n=calls()
+        for i=0,2 do
+            now=start+i*300;ctx.nowMs=now;g_currentMission.time=now
+            op.nowMs=now;travel=travel+0.5
+            assert(A.observeWork(op,id));assert(calls()==n)
+        end
+        assert(A.closeWork(vehicle,"CULTIVATOR",{passId=id,reason="INACTIVE",
+            startedMs=start,lastActiveMs=now,distanceM=1.2})==1)
+        ctx.workIdle=true
+        assert(p.work.previewCredit(j,v.key,p.q))
+    end
+    local v1,v2=first.selected[1],second.selected[1]
+    work(first,v1);assert(not second.work.previewCredit(j,v2.key,q))
+    work(second,v2)
+    local deadline=now+5000
+    while (first.recoverySettled<1 or second.recoverySettled<1) and now<deadline do tick() end
+    assert(first.recoverySettled==1 and second.recoverySettled==1 and calls()==14)
+    assert(J.validPaidPartial(j.recoveryFences[v1.key]) and J.validPaidPartial(j.recoveryFences[v2.key]))
+    work(first,v1);work(second,v2)
+    deadline=now+5000
+    while (first.recoverySettled<2 or second.recoverySettled<2) and now<deadline do tick() end
+    assert(first.recoverySettled==2 and second.recoverySettled==2 and calls()==16)
+    assert(v1.y==v1.original and v2.y==v2.original and j.observationCount==4)
+    assert(c.stats.reacquired>=4 and j.stats.mainSettledUpSteps==4)
+    assert(A.beforeSave() and not A.active() and not j.quarantined)
+    assert(J.validPaidCompleted(j.recoveryFences[v1.key]) and J.validPaidCompleted(j.recoveryFences[v2.key]))
+    for _,p in ipairs({first,second}) do
+        for i=2,#p.selected do assert(J.validPaidDown(j.observations[p.selected[i].key])) end
+    end
+    assert(not first:update(now+16) and calls()==16)
+    getWorldTranslation=old;A.reset();RealismExtensionsTerrainRuntime=nil;g_server=nil
+end)()
+print("authoritative multi-region parked work and serialized DOWN/UP: OK")

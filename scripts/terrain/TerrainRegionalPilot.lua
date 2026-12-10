@@ -5,7 +5,9 @@
 RealismExtensionsTerrainRegionalPilot =
     RealismExtensionsTerrainRegionalPilot or {}
 local P=RealismExtensionsTerrainRegionalPilot
-P.VERSION=8
+P.VERSION=9
+P.MAX_REGIONAL_OBSERVERS=4
+local coordinator
 P.CAREER_RECOVERY_WAIT_MS=1800000
 local function finite(n)return type(n)=="number" and n==n and math.abs(n)~=math.huge end
 local function key(x,z)return tostring(x)..":"..tostring(z) end
@@ -485,7 +487,7 @@ local function newPilot(o,careerRuntime)
         self.workCreditedVertices=(self.workCreditedVertices or 0)+count
         return count
     end
-    local function recoveryLedger()
+    local function recoveryLedger(rebaseCount)
         if self.j.quarantined or self.b.quarantined or self.j.pendingCount~=0
             or self.j.reservedObservationSlots~=0
             or (not authoritative and next(self.j.recoveryProofs)~=nil)
@@ -514,7 +516,7 @@ local function newPilot(o,careerRuntime)
                 end
             end
         end
-        if n+(authoritative and self.initialObservationCount or 0)~=self.j.observationCount then return false end
+        if not rebaseCount and n+(authoritative and self.initialObservationCount or 0)~=self.j.observationCount then return false end
         if not authoritative then
             for k in pairs(self.j.observations) do if not included[k] then return false end end
             for k in pairs(self.j.recoveryFences) do if not included[k] then return false end end
@@ -522,7 +524,42 @@ local function newPilot(o,careerRuntime)
         for k in pairs(self.b.entries) do if not included[k] then return false end end
         return true
     end
+    -- A parked observer retains local references and work credit, not a
+    -- native write lease. Validate exact local halo independently of
+    -- global activity; the existing global ledger checks resume on lease.
+    local function localHalo()
+        for _,p in ipairs(self.points) do
+            if live:getHeight(p.x,p.z)~=p.y or live.observations[p.key]~=p.owner
+                or live.recoveryFences[p.key]~=p.fence or live.pendingByVertex[p.key]
+                or live.recoveryProofs[p.key] then return false end
+        end
+        return true
+    end
+    function self:parkRegional(c)
+        if not authoritative or self.coordinator~=c or c~=coordinator
+            or not c:owns(self) or self.state~="WAIT_WORK" or self.sequence
+            or self.unsettledFootprint or not recoveryLedger() or not localHalo() then
+            return false,"REGIONAL_PARK_REFUSED"
+        end
+        self.parkedCount=live.observationCount
+        return true
+    end
+    function self:reacquireRegional(c,now)
+        if not authoritative or self.coordinator~=c or c~=coordinator
+            or not c:owns(self) or self.state~="WAIT_WORK" or self.sequence
+            or self.unsettledFootprint or not finite(self.parkedCount)
+            or not finite(now) or now<self.lastClock or now-self.started>self.maxDurationMs
+            or (o.sessionValid and not yes(o.sessionValid)) or not recoveryLedger(true)
+            or not localHalo() then return false,"REGIONAL_REACQUIRE_REFUSED" end
+        -- Only the coordinator may account for count deltas from other
+        -- *settled* leases. It checks its global expected count before grant.
+        self.initialObservationCount=self.initialObservationCount+live.observationCount-self.parkedCount
+        self.parkedCount=nil
+        if not recoveryLedger() then return false,"REGIONAL_REBASE_REFUSED" end
+        return true
+    end
     function self:advanceMultiRecovery(now)
+        if self.coordinator and not self.coordinator:owns(self) then return false,"REGIONAL_LEASE_REQUIRED" end
         if not finite(now) or now<self.lastClock or now-self.started>self.maxDurationMs then
             return self:abort("MULTI_RECOVERY_CLOCK")
         end
@@ -655,12 +692,14 @@ local function newPilot(o,careerRuntime)
 end
 function P.new(o)return newPilot(o,nil) end
 function P.newCareer(o,rt)
+    if coordinator then return nil,"REGIONAL_COORDINATOR_ACTIVE" end
     if type(o)=="table" and o.resumePersisted then return nil,"PILOT_RESUME_ENTRYPOINT_REQUIRED" end
     if not rt then return nil,"PILOT_AUTHORITATIVE_CONTEXT_REQUIRED" end
     return newPilot(o,rt)
 end
 
 function P.resumeCareer(o,rt)
+    if coordinator then return nil,"REGIONAL_COORDINATOR_ACTIVE" end
     if not rt or type(o)~="table" then return nil,"PILOT_RESUME_PAIR_REQUIRED" end
     local opts={}
     for k,v in pairs(o) do opts[k]=v end
@@ -684,6 +723,7 @@ function P:abort(why)
     return false,why
 end
 function P:update(now)
+    if self.coordinator and not self.coordinator:owns(self) then return false,"REGIONAL_LEASE_REQUIRED" end
     if self.state=="BLOCKED" or self.state=="READY_FOR_WORK" or self.state=="COMPLETE" then return false,self.state end
     if self.state=="WAIT_WORK" or self.state=="RECOVERING" then
         local ok,accepted,why=pcall(self.advanceMultiRecovery,self,now)
@@ -750,5 +790,174 @@ function P:status()
         workRejectedCredits=self.work and self.work.stats.creditRejected or 0,
         remainingMs=math.max(0,self.maxDurationMs-((self.lastClock or self.started)-self.started)),
         authorizesProductionWrite=false,discardCopy=true}
+end
+-- Explicit copied-career research coordinator. Not automatically armed
+-- by Core or console. Every pilot is constructed from fresh input under
+-- the same sole lease; parked observers cannot invoke native setters.
+local C={}
+function P.currentCoordinator()return coordinator end
+function P.newCoordinator(rt,confirmation,guard)
+    local A=RealismExtensionsTerrainCareerMainAdmission
+    local j=rt and rt.geometryJournal
+    if coordinator or confirmation~="COPY" or not yes(guard) or g_server==nil
+        or not rt or rt~=RealismExtensionsTerrainRuntime or rt.absoluteHeightBudget~=nil
+        or not j or j.quarantined or j.paidPairVerified~=true
+        or j.pendingCount~=0 or j.reservedObservationSlots~=0
+        or (A and (A.transaction or A.copySession))
+        or not g_currentMission or not g_currentMission.missionInfo
+        or g_currentMission.missionInfo.isMultiplayer==true
+        or (g_currentMission.missionDynamicInfo and g_currentMission.missionDynamicInfo.isMultiplayer==true) then
+        return nil,"REGIONAL_COPY_COORDINATOR_CONTEXT"
+    end
+    local c=setmetatable({rt=rt,j=j,mission=g_currentMission,info=g_currentMission.missionInfo,
+        observations=j.observations,fences=j.recoveryFences,guard=guard,
+        entries={},count=0,serial=0,expectedCount=j.observationCount,
+        stats={started=0,parked=0,reacquired=0,completed=0,overlaps=0,refused=0}}, {__index=C})
+    coordinator=c
+    return c
+end
+function C:valid()
+    return coordinator==self and not self.closed and g_server~=nil
+        and g_currentMission==self.mission and self.mission.missionInfo==self.info
+        and self.info.isMultiplayer~=true
+        and not (self.mission.missionDynamicInfo and self.mission.missionDynamicInfo.isMultiplayer==true)
+        and RealismExtensionsTerrainRuntime==self.rt and self.rt.geometryJournal==self.j
+        and self.rt.absoluteHeightBudget==nil and self.j.observations==self.observations
+        and self.j.recoveryFences==self.fences and not self.j.quarantined and yes(self.guard)
+end
+function C:owns(p)return self.lease~=nil and self.lease.pilot==p and self:valid() end
+function C:idleJournal()
+    return self.j.pendingCount==0 and self.j.reservedObservationSlots==0
+        and next(self.j.pendingByVertex)==nil and next(self.j.recoveryProofs)==nil
+end
+function C:close(why)
+    if self.closed then return not self.j.quarantined end
+    self.closed=true;self.reason=why
+    for _,e in pairs(self.entries) do
+        if e.pilot.state~="COMPLETE" then e.pilot:abort(why or "REGIONAL_COPY_CANCELLED") end
+    end
+    self.entries={};self.count=0;self.lease=nil
+    if coordinator==self then coordinator=nil end
+    return not self.j.quarantined
+end
+function C:start(o,resume)
+    if not self:valid() or self.lease or not self:idleJournal()
+        or self.j.observationCount~=self.expectedCount or self.count>=P.MAX_REGIONAL_OBSERVERS
+        or type(o)~="table" or o.recoveryFixture or o.liveJournal~=self.j
+        or o.planner~=self.rt.absoluteShadow or type(o.verifyExclusive)~="function"
+        or type(o.sessionValid)~="function" or type(o.prepareRecovery)~="function" then
+        return nil,"REGIONAL_START_REFUSED"
+    end
+    local e={};self.lease=e
+    local opts={}
+    for k,v in pairs(o) do opts[k]=v end
+    opts.resumePersisted=resume==true
+    opts.verifyExclusive=function()return self.lease==e and self:valid() and yes(o.verifyExclusive) end
+    opts.sessionValid=function()return self:valid() and yes(o.sessionValid) end
+    local ran,p,why=pcall(newPilot,opts,self.rt)
+    if not ran or not p then
+        self.lease=nil;self.stats.refused=self.stats.refused+1
+        return nil,ran and why or tostring(p)
+    end
+    for _,other in pairs(self.entries) do
+        for _,point in ipairs(p.points) do
+            if other.pilot.grid[point.key] then
+                self.lease=nil;self.stats.overlaps=self.stats.overlaps+1
+                return nil,"REGIONAL_HALO_OVERLAP"
+            end
+        end
+    end
+    self.serial=self.serial+1;e.serial=self.serial;e.pilot=p;e.turn=0
+    p.coordinator=self;self.entries[e.serial]=e;self.count=self.count+1
+    self.stats.started=self.stats.started+1
+    return p
+end
+function C:park(e)
+    local ok,why=e.pilot:parkRegional(self)
+    if not ok then return false,why end
+    self.expectedCount=self.j.observationCount;self.lease=nil
+    self.stats.parked=self.stats.parked+1
+    return true
+end
+function C:step(now)
+    if not self:valid() or not finite(now) or (self.lastClock and now<self.lastClock) then
+        self:close("REGIONAL_CONTEXT_CHANGED");return false,self.reason
+    end
+    if self.lastClock==now then return true,"SAME_UPDATE" end
+    self.lastClock=now
+    if not self.lease then
+        if not self:idleJournal() or self.j.observationCount~=self.expectedCount then
+            self:close("REGIONAL_FOREIGN_LEDGER_CHANGE");return false,self.reason
+        end
+        local best
+        for _,e in pairs(self.entries) do
+            local p=e.pilot
+            if now-p.started>p.maxDurationMs then
+                p:abort("REGIONAL_WAIT_EXPIRED")
+                self.entries[e.serial]=nil;self.count=self.count-1
+            else
+                for _,v in ipairs(p.selected) do
+                    local credit=p.work.previewCredit(self.j,v.key,p.q)
+                    if credit and (credit.nominalWholeSteps>0 or credit.terminalMeasuredCandidate) then
+                        if not best or e.turn<best.turn or (e.turn==best.turn and e.serial<best.serial) then best=e end
+                        break
+                    end
+                end
+            end
+        end
+        if not best then return true,"WAIT_REGIONAL_WORK" end
+        self.lease=best;best.turn=now;best.acquired=now
+        local ok,why=best.pilot:reacquireRegional(self,now)
+        if not ok then self:close(why);return false,why end
+        self.stats.reacquired=self.stats.reacquired+1
+    end
+    local e=self.lease
+    local p=e.pilot
+    local ran,ok,why=pcall(p.update,p,now)
+    if not ran or not ok then
+        self:close(ran and (p.reason or why) or tostring(ok));return false,self.reason
+    end
+    if p.state=="READY_FOR_WORK" then
+        local began,reason=p:beginMultiRecovery(now)
+        if not began then self:close(reason);return false,reason end
+        local parked,reason=self:park(e)
+        if not parked then self:close(reason);return false,reason end
+    elseif p.state=="COMPLETE" then
+        self.expectedCount=self.j.observationCount
+        self.entries[e.serial]=nil;self.count=self.count-1;self.lease=nil
+        self.stats.completed=self.stats.completed+1
+    elseif p.state=="WAIT_WORK" and not p.sequence then
+        -- Release between settled UP increments. A clear interval may
+        -- require several ticks; never hold the slot for an entire pass.
+        if not e.acquired or why=="WAIT_FUNDED_PASS" or why=="WAIT_WORK" or now-e.acquired>=1000 then
+            local parked,reason=self:park(e)
+            if not parked then self:close(reason);return false,reason end
+        end
+    end
+    return true,why
+end
+function C:observeWork(op,id)
+    if not self:valid() then self:close("REGIONAL_CONTEXT_CHANGED");return nil,self.reason end
+    local all={}
+    for _,e in pairs(self.entries) do
+        if e.pilot.state=="WAIT_WORK" then
+            local ok,rows=pcall(e.pilot.observeMultiWork,e.pilot,op,id)
+            if not ok then self:close(tostring(rows));return nil,self.reason end
+            for _,row in ipairs(rows or {}) do all[#all+1]=row end
+        end
+    end
+    return all
+end
+function C:closeWork(vehicle,kind,summary)
+    if not self:valid() then self:close("REGIONAL_CONTEXT_CHANGED");return 0 end
+    local count=0
+    for _,e in pairs(self.entries) do
+        if e.pilot.state=="WAIT_WORK" then
+            local ok,n=pcall(e.pilot.closeMultiWork,e.pilot,vehicle,kind,summary)
+            if not ok then self:close(tostring(n));return 0 end
+            count=count+n
+        end
+    end
+    return count
 end
 return P
