@@ -446,7 +446,10 @@ function Engine.processSample(
         plasticYieldEnabled = RealismExtensionsConfig ~= nil
             and RealismExtensionsConfig.modules ~= nil
             and RealismExtensionsConfig.modules.TerrainPlasticYield == true,
-        surfaceCategory = surface.category
+        surfaceCategory = surface.category,
+        -- SHADOW consumes modeled cumulative targets, not legacy brush
+        -- deltas. Apply resistance inside the model's NEW exposure.
+        surfaceDeformability01 = shadowOnly and surface.deformability01 or nil
     }
     local actorPolicy = RealismExtensionsTerrainActorPolicy
     local actorOverrides = actorPolicy ~= nil
