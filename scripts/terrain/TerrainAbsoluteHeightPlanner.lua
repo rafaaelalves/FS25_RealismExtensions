@@ -5,7 +5,8 @@
 RealismExtensionsTerrainAbsoluteHeightPlanner =
     RealismExtensionsTerrainAbsoluteHeightPlanner or {}
 local Planner=RealismExtensionsTerrainAbsoluteHeightPlanner
-Planner.VERSION=13
+Planner.VERSION=14
+Planner.MAX_COMPLETED_EPOCHS=4096
 local function finite(v)
     return type(v)=="number" and v==v
         and v~=math.huge and v~=-math.huge
@@ -45,6 +46,7 @@ function Planner.new(options)
         minMainCellCoverage01=math.max(0.5,
             math.min(1,tonumber(options.minMainCellCoverage01) or 0.75)),
         sources={},sourceCount=0,vertices={},
+        completedEpochs={},completedEpochCount=0,
         sweepTileCount=0,maxSweepTiles=math.min(500000,math.max(1,math.floor(options.maxSweepTiles or 500000))),
         -- Volatile bounded telemetry queue; never authority or save state.
         regionalQueue={},regionalSeen={},regionalDropped=0,
@@ -52,6 +54,7 @@ function Planner.new(options)
             accumulatedM=0,vertexCrossings=0,rejected=0,
             capacityRefusals=0,unverifiedQuantumEvents=0,
             recoveries=0,recoveredDemandM=0,recoveryNoSource=0,
+            completedEpochsOpened=0,completedEpochSourcesReset=0,completedEpochBaselines=0,
             unverifiedTargetDrops=0,virtualHistoryUpdates=0,
             virtualHistoryReads=0,virtualHistoryRejects=0,
             workedAreas=0,workAreaSourcesCleared=0,
@@ -90,11 +93,101 @@ function Planner:updateModelHistory(source,nextHistory)
     return true,nil
 end
 
-function Planner:getModelHistory(sourceKey,x,z,realHistory)
-    local source=self.sources[sourceKey]
-    if source==nil or not finite(x) or not finite(z) then
-        return realHistory
+-- A new post-completion model generation covers every logical source
+-- that can contribute to the fenced MAIN destination (including fringe).
+-- Only called with a real paired, collision-settled completed fence.
+-- This does NOT release the fence or issue native write authority.
+function Planner:prepareCompletedEpoch(j,ix,iz)
+    local J=RealismExtensionsTerrainGeometryJournal
+    if not J or type(j)~="table" or j.unitM~=self.unitM or j.quarantined
+        or j.paidPairVerified~=true or j.pendingCount~=0 or j.reservedObservationSlots~=0
+        or not finite(ix) or not finite(iz) or ix~=math.floor(ix) or iz~=math.floor(iz)
+        or math.abs(ix)>999996 or math.abs(iz)>999996 then return nil,"COMPLETED_EPOCH_CONTEXT" end
+    if self.epochJournal and self.epochJournal~=j then return nil,"COMPLETED_EPOCH_JOURNAL_CHANGED" end
+    local staged,seen,remove={}, {}, {}
+    local inspected,added=0,0
+    for x=ix-3,ix+3 do for z=iz-3,iz+3 do
+        local k=tostring(x)..":"..tostring(z)
+        local f=j.recoveryFences[k]
+        if j.observations[k] or j.pendingByVertex[k] or j.recoveryProofs[k] then
+            return nil,"COMPLETED_EPOCH_HALO_NOT_CLEAR"
+        end
+        if f then
+            if not J.validPaidCompleted(f) or f.x~=x*self.unitM or f.z~=z*self.unitM
+                or j:getHeight(f.x,f.z)~=f.originalY then return nil,"COMPLETED_EPOCH_REFERENCE_CHANGED" end
+            local old=self.completedEpochs[k]
+            if not old or old.fence~=f then
+                staged[#staged+1]={key=k,fence=f,ix=x,iz=z}
+                if not old then added=added+1 end
+            end
+        end
+    end end
+    if #staged==0 then return 0,"COMPLETED_EPOCH_ALREADY_PREPARED" end
+    if self.completedEpochCount+added>Planner.MAX_COMPLETED_EPOCHS then
+        return nil,"COMPLETED_EPOCH_CAPACITY"
     end
+    for _,e in ipairs(staged) do
+        for x=e.ix-2,e.ix+2 do for z=e.iz-2,e.iz+2 do
+            local k=tostring(x)..":"..tostring(z)
+            if not seen[k] then
+                seen[k]=true
+                local v=self.vertices[k]
+                for sourceKey in pairs(v and v.members or {}) do
+                    inspected=inspected+1
+                    if inspected>4096 then return nil,"COMPLETED_EPOCH_MEMBER_LIMIT" end
+                    remove[#remove+1]=sourceKey
+                end
+            end
+        end end
+    end
+    -- Stage every validation first. Dropping a wider source's other
+    -- supported destinations is conservative, never a grant of debt.
+    for _,sourceKey in ipairs(remove) do
+        local source=self.sources[sourceKey]
+        if source then
+            self:clearSweep(source)
+            self.sources[sourceKey]=nil;self.sourceCount=self.sourceCount-1
+        end
+    end
+    for k in pairs(seen) do self.vertices[k]=nil end
+    self.epochJournal=j
+    for _,e in ipairs(staged) do self.completedEpochs[e.key]=e end
+    self.completedEpochCount=self.completedEpochCount+added
+    self.stats.completedEpochsOpened=self.stats.completedEpochsOpened+#staged
+    self.stats.completedEpochSourcesReset=self.stats.completedEpochSourcesReset+#remove
+    return #staged,"COMPLETED_EPOCH_BASELINE_REQUIRED"
+end
+
+function Planner:hasCompletedEpoch(ix,iz)
+    if self.completedEpochCount==0 then return false end
+    for x=ix-2,ix+2 do for z=iz-2,iz+2 do
+        local k=tostring(x)..":"..tostring(z)
+        local e=self.completedEpochs[k]
+        if e and self.epochJournal.recoveryFences[k]==e.fence then return true end
+    end end
+    return false
+end
+
+function Planner:getModelHistory(sourceKey,x,z,realHistory)
+    if not finite(x) or not finite(z) then return realHistory end
+    local source=self.sources[sourceKey]
+    local ax,az=snap(x,self.logicalCellSizeM),snap(z,self.logicalCellSizeM)
+    local _,aix=snap(ax,self.unitM)
+    local _,aiz=snap(az,self.unitM)
+    local fresh=self:hasCompletedEpoch(aix,aiz)
+    if fresh then
+        local result={}
+        for k,v in pairs(realHistory or {}) do result[k]=v end
+        for _,field in ipairs(MODEL_FIELDS) do result[field]=0 end
+        if source and source.freshCompletedEpoch and source.vertexKey==tostring(aix)..":"..tostring(aiz)
+            and type(source.modelHistory)=="table" then
+            for _,field in ipairs(MODEL_FIELDS) do result[field]=source.modelHistory[field] or 0 end
+        end
+        -- Separate baseline from persisted logical rut history. The first
+        -- model observation is still only a baseline in observe().
+        return result,0
+    end
+    if source==nil then return realHistory end
     if source.canonicalLogical then
         x=snap(x,self.logicalCellSizeM);z=snap(z,self.logicalCellSizeM)
     end
@@ -198,9 +291,17 @@ function Planner:observe(sourceKey,x,z,cumulativeTargetM,existingDepthM,nextHist
     local sz,iz=snap(anchorZ,self.unitM)
     local vertexKey=tostring(ix)..":"..tostring(iz)
     local source=self.sources[sourceKey]
+    local fresh=self:hasCompletedEpoch(ix,iz)
+    if fresh and (not canonical or footprintEvidence.pathContinuity~=true
+        or footprintEvidence.available~=true or footprintEvidence.isCrawler==true) then
+        return nil,"COMPLETED_EPOCH_CONTINUOUS_CONTACT_REQUIRED"
+    end
+    if fresh and source and not source.freshCompletedEpoch then
+        return nil,"COMPLETED_EPOCH_SOURCE_NOT_RESET"
+    end
     if source==nil then
-        local baseline=existingDepthM or 0
-        if cumulativeTargetM<=baseline+0.0000001 then
+        local baseline=fresh and cumulativeTargetM or existingDepthM or 0
+        if not fresh and cumulativeTargetM<=baseline+0.0000001 then
             -- No NEW deformational demand: do not allocate a source for
             -- thousands of inactive/restored wheel cells. Otherwise a
             -- busy farm can exhaust the 50k source cap without one rut.
@@ -219,11 +320,27 @@ function Planner:observe(sourceKey,x,z,cumulativeTargetM,existingDepthM,nextHist
             *self.logicalCellSizeM
         local szLogical=math.floor(z/self.logicalCellSizeM+0.5)
             *self.logicalCellSizeM
-        source={vertexKey=vertexKey,targetM=existingDepthM or 0,
+        source={vertexKey=vertexKey,targetM=baseline,
             x=sxLogical,z=szLogical,
             unappliedDemandM=0,broadDemandM=0,modelHistory=nil,canonicalLogical=canonical}
         self.sources[sourceKey]=source
         self.sourceCount=self.sourceCount+1
+        if fresh then
+            -- Keep the baseline indexed even at zero debt, so the next
+            -- completed epoch / worked-area invalidation can retire it.
+            source.freshCompletedEpoch=true
+            local vertex=self.vertices[vertexKey]
+            if not vertex then
+                vertex={x=sx,z=sz,demandM=0,crossed=false,sourceCount=0,members={}}
+                self.vertices[vertexKey]=vertex
+            end
+            vertex.members[sourceKey]=true;vertex.sourceCount=vertex.sourceCount+1
+            source.reportedToVertex=true
+            if type(nextHistory)=="table" then self:updateModelHistory(source,nextHistory) end
+            st.completedEpochBaselines=st.completedEpochBaselines+1
+            return {state="POST_COMPLETION_BASELINE",vertexKey=vertexKey,
+                x=sx,z=sz,addedM=0,targetM=baseline,doesNotWrite=true,authorizesMainWrite=false}
+        end
     elseif source.vertexKey~=vertexKey then
         -- A single logical 0.2m history cell must not move its accumulated
         -- history from one native vertex to another when a wheel shifts.
@@ -910,6 +1027,43 @@ function Planner:inspectRegionalRegion(ix,iz,journal,passes)
             end
         end
     end
+    return out
+end
+
+-- Only current exact completed references + fresh raster evidence.
+-- No epoch ticket, no permission to retire the persistent fence.
+function Planner:completedEpochReport(j,ix,iz,q)
+    local J=RealismExtensionsTerrainGeometryJournal
+    if j~=self.epochJournal or not J or not finite(q) or q<0.003 or q>0.006
+        or j.quarantined or j.paidPairVerified~=true or j.pendingCount~=0 or j.reservedObservationSlots~=0
+        or not finite(ix) or not finite(iz) or ix~=math.floor(ix) or iz~=math.floor(iz)
+        or math.abs(ix)>999996 or math.abs(iz)>999996 then return nil,"COMPLETED_EPOCH_REPORT_CONTEXT" end
+    local out={state="COMPLETED_EPOCH_WAIT_NEW_DEMAND",references=0,ready=0,peakM=0,
+        doesNotWrite=true,authorizesMainWrite=false}
+    for x=ix-3,ix+3 do for z=iz-3,iz+3 do
+        local k=tostring(x)..":"..tostring(z)
+        local f=j.recoveryFences[k]
+        if j.observations[k] or j.pendingByVertex[k] or j.recoveryProofs[k] then
+            return nil,"COMPLETED_EPOCH_REPORT_HALO_CHANGED"
+        end
+        if f then
+            local e=self.completedEpochs[k]
+            if not e or e.fence~=f or not J.validPaidCompleted(f) or f.paidQuantumM~=q
+                or f.x~=x*self.unitM or f.z~=z*self.unitM or j:getHeight(f.x,f.z)~=f.originalY then
+                return nil,"COMPLETED_EPOCH_REPORT_REFERENCE_CHANGED"
+            end
+            if math.abs(x-ix)<=1 and math.abs(z-iz)<=1 then
+                out.references=out.references+1
+                local p,why=self:projectMain(x,z)
+                if not p then return nil,why end
+                if p.researchTargetM then
+                    out.peakM=math.max(out.peakM,p.researchTargetM)
+                    if p.researchTargetM>=2*q then out.ready=out.ready+1 end
+                end
+            end
+        end
+    end end
+    if out.ready>0 then out.state="COMPLETED_EPOCH_FRESH_SUPPORT_ONLY" end
     return out
 end
 

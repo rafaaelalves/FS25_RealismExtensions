@@ -403,9 +403,10 @@ function Engine.processSample(
     -- The virtual history progresses physical *model* exposure even while
     -- native geometry remains entirely untouched. Keep it separate from
     -- recorded history, which is the only authoritative saved rut state.
-    local history=shadowOnly and sourceKey~=nil
-        and shadow:getModelHistory(sourceKey,x,z,persistedHistory)
-        or persistedHistory
+    local history,epochBaseline=persistedHistory,nil
+    if shadowOnly and sourceKey~=nil then
+        history,epochBaseline=shadow:getModelHistory(sourceKey,x,z,persistedHistory)
+    end
     local previousDepth=history~=nil and tonumber(history.rutDepthM) or 0
 
     -- Observability only: estimate how much currently observed instantaneous
@@ -521,7 +522,7 @@ function Engine.processSample(
     if shadowOnly and sourceKey~=nil then
         shadow:observe(sourceKey,x,z,
             math.max(0,tonumber(response.rutDepthM) or 0),
-            math.max(0,tonumber(persistedHistory~=nil
+            epochBaseline or math.max(0,tonumber(persistedHistory~=nil
                 and persistedHistory.rutDepthM) or 0),
             response.nextHistory,{
                 available=footprint~=nil and footprint.available==true,

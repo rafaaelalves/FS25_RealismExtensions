@@ -826,7 +826,15 @@ local function multiSearch(s,c,rt,loaded)
             s.candidate=nil;s.clearSince=nil
             logCopy(s,"MULTI WAIT_BROAD_TWO_QUANTA "..e.key);return
         end
-    else refuse(admission.reason,admission.state=="COMPLETED_REFERENCES_ONLY");return end
+    elseif admission.state=="COMPLETED_REFERENCES_ONLY" then
+        local opened,reason=s.planner:prepareCompletedEpoch(s.j,e.ix,e.iz)
+        if opened==nil then refuse(reason,false);return end
+        local evidence,why=s.planner:completedEpochReport(s.j,e.ix,e.iz,s.q)
+        if not evidence then refuse(why,false);return end
+        logCopy(s,string.format("MULTI COMPLETED_EPOCH %s opened=%d refs=%d ready=%d peakM=%.6f NO_WRITE",
+            e.key,opened,evidence.references,evidence.ready,evidence.peakM))
+        scheduler:remove(e.key);s.candidate=nil;s.clearSince=nil;return
+    else refuse(admission.reason,false);return end
     local ok,pilot=startAuthoritative(rt,loaded,report,s.q,"COPY",resume,c)
     if not ok then refuse(pilot,false);return end
     scheduler:remove(e.key);s.candidate=nil;s.clearSince=nil;s.clearCounts=nil

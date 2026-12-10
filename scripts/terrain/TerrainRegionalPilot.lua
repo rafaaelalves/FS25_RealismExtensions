@@ -613,7 +613,14 @@ local function newPilot(o,careerRuntime)
                 for _,target in ipairs(self.selected) do
                     if target.y~=target.original then remaining=true;break end
                 end
-                if not remaining then self.state="COMPLETE" end
+                if not remaining then
+                    self.state="COMPLETE"
+                    if authoritative and not fixture and planner.prepareCompletedEpoch then
+                        local opened,reason=planner:prepareCompletedEpoch(self.j,region.regionIx,region.regionIz)
+                        self.completedEpochOpened=opened or 0
+                        self.completedEpochReason=reason
+                    end
+                end
             end
             return true,self.state
         end

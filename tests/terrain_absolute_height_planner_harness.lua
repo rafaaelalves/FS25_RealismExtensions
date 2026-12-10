@@ -441,3 +441,52 @@ do
     end
 end
 print("indexed raster equivalence, partial invalidation and bounded projection: OK")
+
+-- Completed fence epochs: invalidate source history AND neighboring
+-- fringe contributions, retain journal fences, require fresh baseline.
+dofile("scripts/terrain/TerrainGeometryJournal.lua")
+do
+    local J=RealismExtensionsTerrainGeometryJournal
+    local p=assert(RealismExtensionsTerrainAbsoluteHeightPlanner.new({unitM=1}))
+    local j=J.new(42,{unitM=1,sample=function()return 100 end})
+    j.paidPairVerified=true
+    local q=255/65535
+    local e={available=true,supportWidthM=0.85,footprintLengthM=0.30,
+        dirX=1,dirZ=0,pathContinuity=true,sweptContacts=true}
+    local fence={x=0,z=0,originalY=100,observedHeightM=100,completed=true,
+        trusted=true,accounted=true,paidQuantumM=q,paidRemainingM=0,paidLastRaiseM=q}
+    j.recoveryFences["0:0"]=fence;j.recoveryFenceCount=1
+    for i=-3,3 do assert(p:observe("old"..i,i*0.2,0,0.03,0,nil,e)) end
+    assert(p:observe("remote",50,50,0.03,0,nil,e))
+    assert(p:projectMain(0,0).researchTargetM>2*q)
+    assert(p:prepareCompletedEpoch(j,1,1)==1)
+    assert(p:projectMain(0,0).researchTargetM==nil and p.sources.remote and p.sourceCount==1)
+    assert(j.recoveryFences["0:0"]==fence and J.validPaidCompleted(fence))
+    local h,baseline=p:getModelHistory("old0",0,0,{rutDepthM=0.09,deformationExposure=55,passCount=99})
+    assert(h.rutDepthM==0 and h.deformationExposure==0 and h.passCount==0 and baseline==0)
+    for i=-3,3 do
+        local x=i*0.2
+        local a=assert(p:observe("old"..i,x,0,0.02,0.09,{rutDepthM=0.02,deformationExposure=1},e))
+        assert(a.state=="POST_COMPLETION_BASELINE" and a.addedM==0)
+        assert(p:observe("old"..i,x,0,0.02,0,nil,e).addedM==0)
+    end
+    assert(p:projectMain(0,0).researchTargetM==nil)
+    assert(p:prepareCompletedEpoch(j,1,1)==0) -- idempotent discovery
+    for i=-3,3 do assert(p:observe("old"..i,i*0.2,0,0.04,0,nil,e)) end
+    local r=assert(p:completedEpochReport(j,1,1,q))
+    assert(r.references==1 and r.ready==1 and r.peakM>=2*q and not r.authorizesMainWrite)
+    assert(j.recoveryFences["0:0"]==fence and j.observationCount==0)
+    assert(p:observe("stationary",0,0,0.09,0,nil,{available=true,sweptContacts=true,pathContinuity=false})==nil)
+    -- Foreign change invalidates readiness, without deleting the fence.
+    fence.trusted=false
+    assert(not p:completedEpochReport(j,1,1,q))
+    fence.trusted=true
+    -- A new fence identity (next physical recovery) resets all old credit.
+    local nextFence={}
+    for k,v in pairs(fence) do nextFence[k]=v end
+    j.recoveryFences["0:0"]=nextFence
+    assert(p:prepareCompletedEpoch(j,1,1)==1)
+    assert(p:projectMain(0,0).researchTargetM==nil and p.completedEpochCount==1)
+    assert(p.sources.remote and j.recoveryFences["0:0"]==nextFence)
+end
+print("completed MAIN epoch reset, fresh raster-only growth and preserved fences: OK")
