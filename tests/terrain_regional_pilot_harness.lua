@@ -1110,20 +1110,28 @@ print("automatic local multi-COPY two-region lifecycle, fresh repeated DOWN/UP a
     assert(not resumed.work.previewCredit(j,first.key,q))
     for i=1,100 do tick() end
     assert(calls()==16)
+    local passes=0
     for _,v in ipairs(resumed.selected) do
-        local passes=0
-        while v.y~=v.original and passes<10 do
-            work(v);passes=passes+1
-            local goal=resumed.recoverySettled+1
-            untilCondition(function()return resumed.recoverySettled>=goal end)
-            -- Let the lease yield before the next real pass.
-            untilCondition(function()return not c.lease end)
-        end
-        assert(v.y==v.original,J.validPaidCompleted(j.recoveryFences[v.key]))
+        local remaining=v.cap
+        local before=calls()
+        -- Full-credit profile: one closed pass funds multiple independent
+        -- settled nominal increments; don't manufacture a pass per q.
+        work(v);passes=passes+1
+        untilCondition(function()return v.original-v.y==measured and not c.lease end)
+        assert(calls()==before+remaining-1 and remaining>=4)
+        local acquired=c.stats.reacquired
+        for i=1,400 do tick() end
+        assert(calls()==before+remaining-1 and not c.lease and c.stats.reacquired==acquired)
+        -- The measured terminal (sub-nominal q) retains its separate
+        -- fresh work proof. It cannot be rounded up or replayed.
+        work(v);passes=passes+1
+        untilCondition(function()return v.y==v.original and not c.lease end)
+        assert(calls()==before+remaining and J.validPaidCompleted(j.recoveryFences[v.key]))
     end
+    assert(passes==6 and resumed.workClosedPasses==6)
     assert(c.stats.completed==1 and calls()==30 and j.observationCount==0 and j.recoveryFenceCount==3)
     assert(A.beforeSave() and not j.quarantined)
     getWorldTranslation=oldTranslation;g_localPlayer=oldPlayer;g_farmlandManager=oldManager
     A.reset();RealismExtensionsTerrainRuntime=nil;g_server=nil
 end)()
-print("deep COPY five-step deformation and partial snapshot reload recovery: OK")
+print("deep COPY five-step deformation, partial snapshot reload, multi-increment pass and terminal wait: OK")

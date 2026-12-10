@@ -5,7 +5,7 @@
 RealismExtensionsTerrainRegionalPilot =
     RealismExtensionsTerrainRegionalPilot or {}
 local P=RealismExtensionsTerrainRegionalPilot
-P.VERSION=12
+P.VERSION=13
 P.DEEP_MAX_STEPS=5
 P.DEEP_MAX_REGION_STEPS=20
 P.REGIONAL_RETRY_MS=5000
@@ -999,7 +999,12 @@ function C:step(now)
             elseif not e.retryAfter or now>=e.retryAfter then
                 for _,v in ipairs(p.selected) do
                     local credit=p.work.previewCredit(self.j,v.key,p.q)
-                    if credit and (credit.nominalWholeSteps>0 or credit.terminalMeasuredCandidate) then
+                    -- A terminal candidate is a diagnostic, not a
+                    -- spendable step. Require the observer's actual
+                    -- fresh-pass/identity proof before taking a lease.
+                    local terminal=credit and credit.terminalMeasuredCandidate
+                        and p.work.measuredTerminal(self.j,v.key,p.q,p.b)
+                    if credit and (credit.nominalWholeSteps>0 or terminal) then
                         if not best or e.turn<best.turn or (e.turn==best.turn and e.serial<best.serial) then best=e end
                         break
                     end
