@@ -5,7 +5,7 @@
 RealismExtensionsTerrainRegionalPreflight =
     RealismExtensionsTerrainRegionalPreflight or {}
 local F=RealismExtensionsTerrainRegionalPreflight
-F.VERSION=3
+F.VERSION=4
 local function finite(x)
     return type(x)=="number" and x==x and math.abs(x)~=math.huge
 end
@@ -110,13 +110,31 @@ function F.inspect(planner,report,journal,ctx,fixture,reentry)
     local q=lattice.best and lattice.best.quantumM
     if lattice.status~="ONE_LATTICE_CANDIDATE" or not finite(q)
         or q<0.00025 or q>0.05 then return stop("LOCAL_QUANTUM_UNRESOLVED") end
-    r.hypothesisQuantumM=q
     if reentry then
+        -- Independently resolve exact saved q from the already sampled
+        -- halo. Allow only decimal representation tolerance versus the
+        -- measured lattice; never change saved proof/receipt identity.
+        local savedQ
+        local J=RealismExtensionsTerrainGeometryJournal
+        for _,p in ipairs(points) do
+            local f=journal.recoveryFences[p.key]
+            if f then
+                if not J or not J.validPaidCompleted(f)
+                    or math.abs(f.paidQuantumM-q)>1e-12
+                    or (savedQ and savedQ~=f.paidQuantumM) then
+                    return stop("COMPLETED_EPOCH_LATTICE_MISMATCH",p.key)
+                end
+                savedQ=f.paidQuantumM
+            end
+        end
+        if not savedQ then return stop("COMPLETED_EPOCH_REFERENCE_MISSING") end
+        q=savedQ
         local e,why=planner:completedEpochReport(journal,ix,iz,q)
         if not e or e.references<1 or e.references~=e.haloReferences or e.ready~=e.references then
             return stop(why or "COMPLETED_EPOCH_FULL_SUPPORT_REQUIRED")
         end
     end
+    r.hypothesisQuantumM=q
     local patch,reason
     if fixture==true then patch,reason=F.fixturePatch(ix,iz,u,q)
     else patch,reason=planner:planMainPatch(ix,iz,1,q,0.02) end

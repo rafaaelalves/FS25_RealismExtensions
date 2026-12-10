@@ -5,7 +5,7 @@
 RealismExtensionsTerrainRegionalPilot =
     RealismExtensionsTerrainRegionalPilot or {}
 local P=RealismExtensionsTerrainRegionalPilot
-P.VERSION=13
+P.VERSION=14
 P.DEEP_MAX_STEPS=5
 P.DEEP_MAX_REGION_STEPS=20
 P.REGIONAL_RETRY_MS=5000
@@ -186,11 +186,27 @@ local function newPilot(o,careerRuntime)
     -- were supported by the actual model envelope. No artificial target,
     -- no summing fine-wheel samples, no expanding to unfunded neighbors.
     local best=nil
+    local funded=0
     for _,p in ipairs(f.snapshot.patch.points) do
-        if p.steps>=(multi and 2 or 1) and (not best or p.steps>best.steps
-            or (p.steps==best.steps and p.key<best.key)) then best=p end
+        if p.steps>=(multi and 2 or 1) then
+            funded=funded+1
+            -- An isolated high target must not mask a lower funded
+            -- connected pair elsewhere in the same 3x3 patch.
+            local connected=not multi
+            if multi then
+                for _,n in ipairs(f.snapshot.patch.points) do
+                    if n.steps>=2 and math.abs(n.ix-p.ix)+math.abs(n.iz-p.iz)==1 then
+                        connected=true;break
+                    end
+                end
+            end
+            if connected and (not best or p.steps>best.steps
+                or (p.steps==best.steps and p.key<best.key)) then best=p end
+        end
     end
-    if not best then return nil,"PILOT_NO_FUNDED_VERTEX" end
+    if not best then
+        return nil,funded>0 and "PILOT_CONNECTED_SUPPORT_REQUIRED" or "PILOT_NO_FUNDED_VERTEX"
+    end
     v=self.grid[best.key]
     if not v then return nil,"PILOT_VERTEX_OUTSIDE_HALO" end
     self.vertex=v

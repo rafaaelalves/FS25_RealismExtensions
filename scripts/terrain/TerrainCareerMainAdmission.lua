@@ -4,7 +4,7 @@
 -- permission. A prepared snapshot expires at the end of inspection.
 RealismExtensionsTerrainCareerMainAdmission=RealismExtensionsTerrainCareerMainAdmission or {}
 local A=RealismExtensionsTerrainCareerMainAdmission
-A.VERSION=8
+A.VERSION=9
 A.COPY_LOCAL_RADIUS_M=30
 A.COPY_SEARCH_MS=1800000
 A.COPY_POLL_MS=1000
@@ -826,12 +826,19 @@ local function multiSearch(s,c,rt,loaded)
         if report.broad==0 or report.peakBroadM<2*s.q then
             scheduler:review(e,admission,report,now)
             s.candidate=nil;s.clearSince=nil
-            logCopy(s,"MULTI WAIT_BROAD_TWO_QUANTA "..e.key);return
+            logCopy(s,string.format("MULTI WAIT_BROAD_TWO_QUANTA %s broad=%d coverage=%.4f projectedM=%.6f eligibleM=%.6f requiredM=%.6f projectionErrors=%d",
+                e.key,report.broad or 0,report.peakLocalCoverage or 0,report.peakLocalProjectedM or 0,
+                report.peakBroadM or 0,2*s.q,report.projectionErrors or 0));return
         end
     elseif admission.state=="COMPLETED_REFERENCES_ONLY" then
         local opened,reason=s.planner:prepareCompletedEpoch(s.j,e.ix,e.iz)
         if opened==nil then refuse(reason,false);return end
-        local evidence,why=s.planner:completedEpochReport(s.j,e.ix,e.iz,s.q)
+        -- Console decimal is an assertion of the same map lattice, not
+        -- a replacement for the exact previously sealed nominal quantum.
+        if not finite(admission.savedQuantumM) or math.abs(admission.savedQuantumM-s.q)>1e-12 then
+            refuse("LOCAL_QUANTUM_MISMATCH",false);return
+        end
+        local evidence,why=s.planner:completedEpochReport(s.j,e.ix,e.iz,admission.savedQuantumM)
         if not evidence then refuse(why,false);return end
         if evidence.references<2 or evidence.references~=evidence.haloReferences
             or evidence.ready~=evidence.references then

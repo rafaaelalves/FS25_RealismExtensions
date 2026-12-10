@@ -970,6 +970,11 @@ print("multi-region interruption preserves remote settled debt: OK")
     local denied,reason=direct:applyOne(v.x,v.z,2*q,"CUMULATIVE")
     assert(not denied and reason=="PAID_RECOVERY_FENCE_REQUIRES_FRESH_TICKET" and calls()==24)
     assert(not next(empty.entries))
+    -- The same decimal the real FS25 console used on Dec 10.
+    -- Model the operator assertion without changing the sealed q.
+    local consoleQ=0.0038910505836576
+    assert(consoleQ~=q and math.abs(consoleQ-q)<1e-12)
+    A.copySession.q=consoleQ
     for i=-2,12 do
         assert(o.planner:observe("repeat:"..i,origin+i*0.2,0,0.05,0,{rutDepthM=0.05},e))
     end
@@ -979,6 +984,7 @@ print("multi-region interruption preserves remote settled debt: OK")
     local repeated
     for _,row in pairs(c.entries) do repeated=row.pilot end
     assert(repeated.reentry and repeated.state=="WAIT_WORK" and j.stats.mainReentryDownSteps==3)
+    assert(repeated.q==q and repeated.q~=consoleQ)
     assert(j.observationCount==3 and j.recoveryFenceCount==3)
     for _,v in ipairs(repeated.selected) do
         assert(oldFences[v.key] and not j.recoveryFences[v.key] and J.validPaidDown(j.observations[v.key]))
