@@ -1135,3 +1135,106 @@ print("automatic local multi-COPY two-region lifecycle, fresh repeated DOWN/UP a
     A.reset();RealismExtensionsTerrainRuntime=nil;g_server=nil
 end)()
 print("deep COPY five-step deformation, partial snapshot reload, multi-increment pass and terminal wait: OK")
+
+-- Real profile recovery across all three vertices per completed pass,
+-- actual calibrated wheel model -> swept projection -> automatic deep
+-- admission -> measured recovery. All engine IO remains mocked.
+dofile("scripts/terrain/FootprintModel.lua")
+dofile("scripts/terrain/TerrainPlasticYield.lua")
+dofile("scripts/terrain/TerrainResponseModel.lua")
+dofile("scripts/terrain/TillageRecoveryProfiles.lua")
+local Profiles=RealismExtensionsTillageRecoveryProfiles
+local Footprint=RealismExtensionsFootprintModel
+local Model=RealismExtensionsTerrainResponseModel
+local function profileCycle(profileId)
+    local rt,o,sync,calls=runtimeFixture()
+    -- Replace pre-funded fixture planner: only model-generated inputs.
+    o.planner=assert(RealismExtensionsTerrainAbsoluteHeightPlanner.new({unitM=1}))
+    rt.absoluteShadow=o.planner
+    local j=rt.geometryJournal;j.paidPairVerified=true
+    local cfg=RealismExtensionsConfig.modules
+    cfg.TerrainControlledWriteTrial=true;cfg.TerrainRecovery=true;cfg.TerrainCausalRecovery=true
+    local tracker=RealismExtensionsTerrainPassTracker;tracker.shadowCloseErrors=0
+    local oldPlayer,oldManager,oldTranslation=g_localPlayer,g_farmlandManager,getWorldTranslation
+    local travel,active=0,0
+    g_localPlayer={getCurrentVehicle=function()return {rootNode=1} end}
+    getWorldTranslation=function(node)if node==1 then return 1,0,0 end;return travel,0,0 end
+    g_currentMission.getFarmId=function()return 1 end
+    g_farmlandManager={getFarmlandIdAtWorldPosition=function()return 7 end,
+        getFarmlandOwner=function()return 1 end}
+    tracker.getDiagnostics=function()return {passActive=active,shadowCloseErrors=0} end
+    assert(A.armCopy(rt,true,q,"COPY",true,false,true,true))
+    local c=assert(P.currentCoordinator())
+    local now=0
+    local wheel={grounded=true,structuralRadiusM=0.75,supportWidthM=0.85,wheelLoadN=45000,
+        wheelLoadMeasured=true,tirePressureBar=1.2,physicalGroundWetness=0.95,
+        groundMudPotential=0.8,sinkDepthM=0.04,longitudinalSlip=0.35,lateralSlip=0.01,
+        speedKph=6,wheelSurfaceSpeedMps=2.25}
+    local f=Footprint.compute(wheel);assert(f.available)
+    local opt={surfaceCategory="FIELD_SOFT",plasticYieldEnabled=true,surfaceDeformability01=1,
+        absoluteMaxStaticRutDepthM=0.08,absoluteMaxSlipRutDepthM=0.18}
+    local evidence={available=true,supportWidthM=f.supportWidthM,footprintLengthM=f.footprintLengthM,
+        dirX=1,dirZ=0,pathContinuity=true,sweptContacts=true}
+    for i=-3,13 do
+        local x=i*0.2;local id="model:"..i
+        local m=Model.compute(wheel,f,nil,120,opt)
+        assert(m.available and m.rutDepthM>0)
+        assert(o.planner:observe(id,x,0,m.rutDepthM,0,m.nextHistory,evidence))
+    end
+    local function tick()
+        now=now+16;g_currentMission.time=now;A.update(rt,true);sync()
+        assert(not c.closed,c.reason)
+    end
+    local function untilCondition(fn,ms)
+        local deadline=now+(ms or 20000)
+        while not fn() and now<deadline do tick() end
+        assert(fn(),A.copyStatus())
+    end
+    untilCondition(function()return c.count==1 and not c.lease end)
+    local p
+    for _,row in pairs(c.entries) do p=row.pilot end
+    assert(p.deep and p.limit==15 and calls()==15 and p.state=="WAIT_WORK",A.copyStatus())
+    local profile=Profiles.get(profileId)
+    local vehicle={rootNode=2}
+    local id=0
+    local function work()
+        id=id+1;tracker.started=tracker.started+1;active=1
+        local start=now+300
+        -- Full coverage of the entire three-vertex strip, measured movement.
+        local op={vehicle=vehicle,physicallyWorking=true,processedArea=3,speedKph=5,
+            operationKind="CULTIVATOR",geometry={xs=-0.5,zs=-0.5,ux=3,uz=0,vx=0,vz=1},
+            toolProfile=profile}
+        local before=calls()
+        for i=0,2 do
+            now=start+i*300;g_currentMission.time=now;op.nowMs=now;travel=travel+0.5
+            assert(A.observeWork(op,id));A.update(rt,true);assert(calls()==before)
+        end
+        assert(A.closeWork(vehicle,"CULTIVATOR",{passId=id,reason="INACTIVE",
+            startedMs=start,lastActiveMs=now,distanceM=1.2})>0)
+        active=0
+    end
+    local firstUp
+    while c.count>0 and id<10 do
+        work()
+        -- Wait for all currently spendable credits. This includes time
+        -- for the exclusive lease and any bounded cooldown.
+        for i=1,1400 do tick() if c.count==0 then break end end
+        assert(not c.lease)
+        if id==1 then firstUp=p.recoverySettled end
+    end
+    assert(c.stats.completed==1 and calls()==30 and j.observationCount==0 and j.recoveryFenceCount==3,A.copyStatus())
+    for _,v in ipairs(p.selected) do assert(v.y==v.original and J.validPaidCompleted(j.recoveryFences[v.key])) end
+    print(string.format("PROFILE_CAL %s factor=%.2f firstUp=%d passes=%d DOWN=15 UP=15",profileId,profile.surfaceRegrade01,firstUp,id))
+    assert(A.beforeSave() and not j.quarantined)
+    getWorldTranslation=oldTranslation;g_localPlayer=oldPlayer;g_farmlandManager=oldManager
+    A.reset();RealismExtensionsTerrainRuntime=nil;g_server=nil
+    return id,firstUp
+end
+local plow,plowFirst=profileCycle("PLOW")
+local cultivator,cultivatorFirst=profileCycle("CULTIVATOR")
+local disc,discFirst=profileCycle("SHALLOW_DISC")
+local harrow,harrowFirst=profileCycle("POWER_HARROW")
+local subsoil,subsoilFirst=profileCycle("SUBSOILER")
+assert(plowFirst>=cultivatorFirst and cultivatorFirst>=discFirst and discFirst>=harrowFirst and harrowFirst>=subsoilFirst)
+assert(plow<=subsoil and cultivator<=subsoil)
+print("model-driven regional lifecycle with real tillage profiles: OK")
