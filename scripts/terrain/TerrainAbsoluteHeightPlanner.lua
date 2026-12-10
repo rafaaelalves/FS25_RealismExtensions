@@ -5,7 +5,7 @@
 RealismExtensionsTerrainAbsoluteHeightPlanner =
     RealismExtensionsTerrainAbsoluteHeightPlanner or {}
 local Planner=RealismExtensionsTerrainAbsoluteHeightPlanner
-Planner.VERSION=14
+Planner.VERSION=15
 Planner.MAX_COMPLETED_EPOCHS=4096
 local function finite(v)
     return type(v)=="number" and v==v
@@ -1038,7 +1038,7 @@ function Planner:completedEpochReport(j,ix,iz,q)
         or j.quarantined or j.paidPairVerified~=true or j.pendingCount~=0 or j.reservedObservationSlots~=0
         or not finite(ix) or not finite(iz) or ix~=math.floor(ix) or iz~=math.floor(iz)
         or math.abs(ix)>999996 or math.abs(iz)>999996 then return nil,"COMPLETED_EPOCH_REPORT_CONTEXT" end
-    local out={state="COMPLETED_EPOCH_WAIT_NEW_DEMAND",references=0,ready=0,peakM=0,
+    local out={state="COMPLETED_EPOCH_WAIT_NEW_DEMAND",references=0,haloReferences=0,ready=0,peakM=0,
         doesNotWrite=true,authorizesMainWrite=false}
     for x=ix-3,ix+3 do for z=iz-3,iz+3 do
         local k=tostring(x)..":"..tostring(z)
@@ -1052,6 +1052,7 @@ function Planner:completedEpochReport(j,ix,iz,q)
                 or f.x~=x*self.unitM or f.z~=z*self.unitM or j:getHeight(f.x,f.z)~=f.originalY then
                 return nil,"COMPLETED_EPOCH_REPORT_REFERENCE_CHANGED"
             end
+            out.haloReferences=out.haloReferences+1
             if math.abs(x-ix)<=1 and math.abs(z-iz)<=1 then
                 out.references=out.references+1
                 local p,why=self:projectMain(x,z)
@@ -1067,6 +1068,31 @@ function Planner:completedEpochReport(j,ix,iz,q)
     return out
 end
 
+-- One target's exact fence and newly funded raster support. Other
+-- already settled targets of the SAME lease may have new ownership.
+function Planner:completedEpochVertex(j,ix,iz,q)
+    local J=RealismExtensionsTerrainGeometryJournal
+    if not J or j~=self.epochJournal or j.quarantined or j.paidPairVerified~=true
+        or j.pendingCount~=0 or j.reservedObservationSlots~=0
+        or not finite(ix) or not finite(iz) or ix~=math.floor(ix) or iz~=math.floor(iz)
+        or not finite(q) or q<0.003 or q>0.006 then return nil end
+    local k=tostring(ix)..":"..tostring(iz)
+    local f=j.recoveryFences[k]
+    local e=self.completedEpochs[k]
+    if not e or e.fence~=f or not J.validPaidCompleted(f) or f.paidQuantumM~=q
+        or f.x~=ix*self.unitM or f.z~=iz*self.unitM
+        or j.observations[k] or j.pendingByVertex[k] or j.recoveryProofs[k]
+        or j:getHeight(f.x,f.z)~=f.originalY then return nil end
+    local p=self:projectMain(ix,iz)
+    if not p or not p.researchTargetM or p.researchTargetM<2*q then return nil end
+    return e
+end
+function Planner:retireCompletedEpoch(j,k,e)
+    if self.epochJournal~=j or self.completedEpochs[k]~=e
+        or j.recoveryFences[k]~=nil then return false end
+    self.completedEpochs[k]=nil;self.completedEpochCount=self.completedEpochCount-1
+    return true
+end
 function Planner:regionalReport(journal,passes)
     local r=self:takeRegion()
     return self:inspectRegionalRegion(r and r.ix,r and r.iz,journal,passes)

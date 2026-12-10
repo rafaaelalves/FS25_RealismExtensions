@@ -5,7 +5,7 @@
 RealismExtensionsTerrainRegionalPilot =
     RealismExtensionsTerrainRegionalPilot or {}
 local P=RealismExtensionsTerrainRegionalPilot
-P.VERSION=10
+P.VERSION=11
 P.REGIONAL_RETRY_MS=5000
 P.MAX_REGIONAL_OBSERVERS=4
 local coordinator
@@ -58,10 +58,19 @@ local function newPilot(o,careerRuntime)
             return nil,"PILOT_EXPLICIT_LOCAL_FIXTURE_REQUIRED"
         end
     end
+    local reentry=o.reentry==true
+    if reentry then
+        local a=RealismExtensionsTerrainCareerMainAdmission
+        local session=a and a.copySession
+        if not authoritative or resume or fixture or not coordinator or not session
+            or not session.multi or session.coordinator~=coordinator or session.rt~=careerRuntime then
+            return nil,"PILOT_REENTRY_COPY_REQUIRED"
+        end
+    end
     local f
     if not resume then
     -- Re-run preflight now, not a previously logged snapshot.
-    f=F.inspect(planner,region,live,ctx,fixture)
+    f=F.inspect(planner,region,live,ctx,fixture,reentry)
     if f.state~="RESEARCH_PLAN_ONLY" then
         return nil,"PILOT_PREFLIGHT_"..tostring(f.reason)
     end
@@ -82,7 +91,7 @@ local function newPilot(o,careerRuntime)
         terrain=live.terrain,mapId=cal.mapId,started=ctx.nowMs,
         maxDurationMs=60000,authorizesProductionWrite=false,discardCopy=true,
         authoritative=authoritative,careerRuntime=careerRuntime,initialObservationCount=live.observationCount,
-        recoveryFixture=fixture},
+        recoveryFixture=fixture,reentry=reentry},
         {__index=P})
     local included,workKeys,restoreFences={},{},{}
     local v
@@ -153,7 +162,8 @@ local function newPilot(o,careerRuntime)
         self.resumed=true
     else
     for _,p in ipairs(f.snapshot.points) do
-        local v={key=p.key,x=p.x,z=p.z,original=p.y,y=p.y}
+        local v={key=p.key,x=p.x,z=p.z,original=p.y,y=p.y,
+            fence=reentry and live.recoveryFences[p.key] or nil}
         self.points[#self.points+1]=v;self.grid[v.key]=v
     end
     -- Choose one genuinely funded vertex. Max two quanta, only when both
@@ -190,6 +200,14 @@ local function newPilot(o,careerRuntime)
             targets[#targets+1]=nextTarget;included[nextTarget.key]=true
         end
         if #targets<2 then return nil,"PILOT_CONNECTED_SUPPORT_REQUIRED" end
+    end
+    if reentry then
+        -- First supported repeat lifecycle requires all completed fences
+        -- in the guard halo to be actual funded targets. Never delete
+        -- a fixed neighbor just to simplify recovery.
+        for _,point in ipairs(self.points) do
+            if point.fence and not included[point.key] then return nil,"PILOT_REENTRY_FIXED_FENCE_UNSUPPORTED" end
+        end
     end
     self.limit=0
     for _,target in ipairs(targets) do
@@ -334,7 +352,9 @@ local function newPilot(o,careerRuntime)
                     or owner.owned~=true or owner.x~=p.x or owner.z~=p.z
                     or owner.preREHeightM~=p.original or owner.observedHeightM~=p.y
                     or item.mode~="TARGET" or item.pending or item.recoveryEpochPending
-                    or item.epochTicket or item.committedM~=p.original-p.y
+                    or (item.epochTicket and not (reentry and p.calls==1 and p.settled==0
+                        and item.regionalReentry and item.regionalReentry.fence==p.fence))
+                    or item.committedM~=p.original-p.y
                     or item.demandTargetM~=paid.target or item.debtM~=paid.debt
                     or item.authorizedTargetM~=paid.authorized then return false end
             end
@@ -408,7 +428,13 @@ local function newPilot(o,careerRuntime)
                         return o.writeHeight(x,z,target)
                     end})
                 if not candidate then return nil,err end
-                local receipt,reason=candidate:applyOne(p.x,p.z,i*q,"CUMULATIVE")
+                local ticket
+                if reentry and i==1 and p.fence then
+                    local why
+                    ticket,why=self.b:authorizeRegionalReentry(self,p)
+                    if not ticket then return nil,why end
+                end
+                local receipt,reason=candidate:applyOne(p.x,p.z,i*q,"CUMULATIVE",ticket)
                 if not receipt or not receipt.verified or self.calls~=total
                     or receipt.beforeY~=before or not finite(receipt.afterY) then
                     return nil,reason or "PILOT_RECEIPT_UNVERIFIED" end
@@ -758,6 +784,13 @@ function P:update(now)
             p.sequences[#p.sequences+1]=self.sequence
             local sealed,err=self.b:sealSettledDown(self.j,p.key,p.sequences)
             if not sealed then return false,err end
+            if reentry and p.fence then
+                if self.j.recoveryFences[p.key]~=nil or p.item.epochTicket~=nil then
+                    return false,"PILOT_REENTRY_SEAL_NOT_RETIRED"
+                end
+                p.fence=nil;p.paid.authorized=nil
+                self.j.stats.mainReentryDownSteps=(self.j.stats.mainReentryDownSteps or 0)+1
+            end
             p.settled=p.settled+1
             self.settled=self.settled+1
             if self.authoritative then

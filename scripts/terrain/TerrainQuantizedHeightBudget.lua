@@ -221,18 +221,62 @@ end
 
 -- Seal a continuous chain of actual completed collision-settled DOWN
 -- sequences from immutable original height. No actuator authorization.
+-- Regional re-entry is separate from the older one-wheel ticket.
+-- It funds exactly the first quantum from a freshly reset raster and
+-- never removes the old completed fence until collision-settled seal.
+function Model:authorizeRegionalReentry(pilot,point)
+    local P=RealismExtensionsTerrainRegionalPilot
+    local c=P and P.currentCoordinator()
+    local j=pilot and pilot.j
+    local planner=pilot and pilot.planner
+    if self.quarantined or not c or not c:owns(pilot) or pilot.b~=self
+        or pilot.reentry~=true or pilot.activeVertex~=point or point.calls~=0
+        or self.entries[point.key] or not j or not planner then return nil,"REGIONAL_REENTRY_CONTEXT" end
+    local e=planner:completedEpochVertex(j,point.ix,point.iz,self.quantumM)
+    if not e or e.fence~=point.fence then return nil,"REGIONAL_REENTRY_EVIDENCE" end
+    local patch=planner:planMainPatch(pilot.region.regionIx,pilot.region.regionIz,1,self.quantumM,0.02)
+    local supported=false
+    for _,v in ipairs(patch and patch.points or {}) do
+        if v.key==point.key and v.steps>=2 and v.targetDepthM>=2*self.quantumM then supported=true;break end
+    end
+    if not supported then return nil,"REGIONAL_REENTRY_PATCH" end
+    self.nextDamageEpochId=self.nextDamageEpochId+1
+    local ticket={key=point.key,id=self.nextDamageEpochId}
+    self.entries[point.key]={mode="TARGET",debtM=0,demandTargetM=0,committedM=0,
+        epochTicket=ticket,authorizedTargetM=self.quantumM,
+        regionalReentry={epoch=e,fence=e.fence,originalY=e.fence.originalY,
+            journal=j,planner=planner,pilot=pilot}}
+    return ticket
+end
+
 function Model:sealSettledDown(journal,key,sequences)
     local S=RealismExtensionsTerrainMainSettledSequence
     local J=RealismExtensionsTerrainGeometryJournal
     if self.quarantined or not S or not J or type(journal)~="table"
         or journal.quarantined or journal.pendingCount~=0 or journal.reservedObservationSlots~=0
         or type(key)~="string" or type(sequences)~="table" or #sequences<1 or #sequences>34
-        or journal.recoveryFences[key] or journal.recoveryProofs[key] then
+        or journal.recoveryProofs[key] then
         return false,"PAID_SEAL_CONTEXT_INVALID"
     end
     local e,item=journal.observations[key],self.entries[key]
+    local reentry=item and item.regionalReentry
+    local fence=journal.recoveryFences[key]
+    if reentry then
+        local P=RealismExtensionsTerrainRegionalPilot
+        local c=P and P.currentCoordinator()
+        if not c or not c:owns(reentry.pilot) or reentry.pilot.b~=self
+            or reentry.journal~=journal or not item.epochTicket
+            or item.authorizedTargetM~=self.quantumM or #sequences~=1
+            or fence~=reentry.fence or not fence or fence.trusted~=true or fence.accounted~=true
+            or fence.completed~=false or fence.pendingProof or fence.paidQuantumM~=nil
+            or not e or e.preREHeightM~=reentry.originalY or fence.originalY~=e.preREHeightM
+            or fence.x~=e.x or fence.z~=e.z or fence.observedHeightM~=e.observedHeightM
+            or reentry.planner.completedEpochs[key]~=reentry.epoch then
+            return false,"PAID_REENTRY_SEAL_CONTEXT_INVALID"
+        end
+    elseif fence then return false,"PAID_SEAL_CONTEXT_INVALID" end
     if not e or e.owned~=true or not item or item.mode~="TARGET"
-        or item.pending or item.recoveryEpochPending or item.epochTicket
+        or item.pending or item.recoveryEpochPending or (item.epochTicket and not reentry)
         or item.restoredRecoveryOnly or journal:getHeight(e.x,e.z)~=e.observedHeightM then
         return false,"PAID_SEAL_REFERENCE_UNVERIFIED"
     end
@@ -274,6 +318,18 @@ function Model:sealSettledDown(journal,key,sequences)
     if not J.validPaidDown(e) then
         e.paidQuantumM=nil;e.paidDepthM=nil;e.paidSteps=nil
         return false,"PAID_SEAL_INVALID"
+    end
+    if reentry then
+        -- New settled ownership supersedes the completed tombstone.
+        -- No earlier receipt, cancellation or bare model target removes it.
+        journal.recoveryFences[key]=nil
+        journal.recoveryFenceCount=journal.recoveryFenceCount-1
+        if not reentry.planner:retireCompletedEpoch(journal,key,reentry.epoch) then
+            journal:quarantine("REGIONAL_REENTRY_EPOCH_RETIRE_FAILED")
+            return false,"REGIONAL_REENTRY_EPOCH_RETIRE_FAILED"
+        end
+        item.epochTicket=nil;item.authorizedTargetM=nil;item.regionalReentry=nil
+        return true,"PAID_REGIONAL_REENTRY_SEALED"
     end
     return true,"PAID_DOWN_SEALED"
 end

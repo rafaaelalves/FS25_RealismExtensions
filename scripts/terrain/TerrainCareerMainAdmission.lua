@@ -401,6 +401,7 @@ local function startAuthoritative(rt,loaded,report,quantum,confirmation,resume,c
     local makePilot=resume and P.resumeCareer or P.newCareer
     local opts={explicitResearchPermission=true,disposableSaveConfirmed=true,
         multiVertex=true,liveJournal=j,planner=p,region=report,recoveryFixture=fixture==true,
+        reentry=coordinator~=nil and report.reentry==true,
         calibration={mapId=map,terrain=terrain,unitM=j.unitM,quantumM=quantum,
             evidenceId=fixture and "EXPLICIT_SYNTHETIC_RECOVERY_FIXTURE_Q" or "EXPLICIT_CAREER_COPY_RESEARCH_Q"},
         -- The native probe takes (mission,x,z,unit); settled sequence
@@ -831,9 +832,14 @@ local function multiSearch(s,c,rt,loaded)
         if opened==nil then refuse(reason,false);return end
         local evidence,why=s.planner:completedEpochReport(s.j,e.ix,e.iz,s.q)
         if not evidence then refuse(why,false);return end
-        logCopy(s,string.format("MULTI COMPLETED_EPOCH %s opened=%d refs=%d ready=%d peakM=%.6f NO_WRITE",
-            e.key,opened,evidence.references,evidence.ready,evidence.peakM))
-        scheduler:remove(e.key);s.candidate=nil;s.clearSince=nil;return
+        if evidence.references<2 or evidence.references~=evidence.haloReferences
+            or evidence.ready~=evidence.references then
+            logCopy(s,string.format("MULTI COMPLETED_EPOCH %s opened=%d refs=%d ready=%d peakM=%.6f NO_WRITE",
+                e.key,opened,evidence.references,evidence.ready,evidence.peakM))
+            scheduler:remove(e.key);s.candidate=nil;s.clearSince=nil;return
+        end
+        report=s.planner:inspectRegionalRegion(e.ix,e.iz,s.j,s.tracker.getDiagnostics())
+        report.reentry=true
     else refuse(admission.reason,false);return end
     local ok,pilot=startAuthoritative(rt,loaded,report,s.q,"COPY",resume,c)
     if not ok then refuse(pilot,false);return end
@@ -841,7 +847,7 @@ local function multiSearch(s,c,rt,loaded)
     s.region=e.key
     local targets={}
     for _,v in ipairs(pilot.selected) do targets[#targets+1]=string.format("(%.2f,%.2f)",v.x,v.z) end
-    logCopy(s,"MULTI SELECTED "..e.key.." "..(resume and "RECOVERY" or "DOWN").." targets_world_m="..table.concat(targets,","))
+    logCopy(s,"MULTI SELECTED "..e.key.." "..(resume and "RECOVERY" or report.reentry and "REENTRY_DOWN" or "DOWN").." targets_world_m="..table.concat(targets,","))
 end
 function A.copyStatus()
     local s=A.copySession

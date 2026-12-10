@@ -944,10 +944,48 @@ print("multi-region interruption preserves remote settled debt: OK")
     for _,p in ipairs(pilots) do for _,v in ipairs(p.selected) do
         assert(v.y==v.original and J.validPaidCompleted(j.recoveryFences[v.key]))
     end end
+    -- Completed fences remain until a new raster generation is funded.
+    local oldFences={}
+    for _,v in ipairs(pilots[1].selected) do oldFences[v.key]=j.recoveryFences[v.key] end
+    for i=1,120 do tick() end
+    assert(calls()==24 and c.count==0)
+    local origin=math.min(pilots[1].selected[1].x,pilots[1].selected[2].x,pilots[1].selected[3].x)
+    for i=-2,12 do
+        local id="repeat:"..i
+        local x=origin+i*0.2
+        local a=assert(o.planner:observe(id,x,0,0.02,0.09,{rutDepthM=0.02},e))
+        assert(a.state=="POST_COMPLETION_BASELINE" and a.addedM==0)
+    end
+    for i=1,120 do tick() end
+    assert(calls()==24 and c.count==0)
+    for k,f in pairs(oldFences) do assert(j.recoveryFences[k]==f and J.validPaidCompleted(f)) end
+    for i=-2,12 do
+        assert(o.planner:observe("repeat:"..i,origin+i*0.2,0,0.05,0,{rutDepthM=0.05},e))
+    end
+    deadline=now+15000
+    while (c.count==0 or c.lease) and now<deadline do tick() end
+    assert(c.count==1 and not c.lease and calls()==30,A.copyStatus())
+    local repeated
+    for _,row in pairs(c.entries) do repeated=row.pilot end
+    assert(repeated.reentry and repeated.state=="WAIT_WORK" and j.stats.mainReentryDownSteps==3)
+    assert(j.observationCount==3 and j.recoveryFenceCount==3)
+    for _,v in ipairs(repeated.selected) do
+        assert(oldFences[v.key] and not j.recoveryFences[v.key] and J.validPaidDown(j.observations[v.key]))
+        for pass=1,2 do
+            work(v)
+            local goal=repeated.recoverySettled+1
+            deadline=now+10000
+            while repeated.recoverySettled<goal and now<deadline do tick() end
+            assert(repeated.recoverySettled==goal,A.copyStatus())
+        end
+        assert(v.y==v.original)
+    end
+    assert(c.stats.completed==3 and c.count==0 and calls()==36 and j.observationCount==0 and j.recoveryFenceCount==6)
+    for k,f in pairs(oldFences) do assert(j.recoveryFences[k]~=f and J.validPaidCompleted(j.recoveryFences[k])) end
     owned=false;now=now+1100;g_currentMission.time=now;A.update(rt,true)
-    assert(not A.active() and not A.copyActive() and calls()==24 and not o.planner.regionalScope)
+    assert(not A.active() and not A.copyActive() and calls()==36 and not o.planner.regionalScope)
     assert(A.copyStatus():find("state=STOPPED",1,true))
     getWorldTranslation=oldTranslation;g_localPlayer=oldPlayer;g_farmlandManager=oldManager
     A.reset();RealismExtensionsTerrainRuntime=nil;g_server=nil
 end)()
-print("automatic local multi-COPY full two-region DOWN/UP lifecycle: OK")
+print("automatic local multi-COPY two-region lifecycle and fresh repeated DOWN/UP: OK")

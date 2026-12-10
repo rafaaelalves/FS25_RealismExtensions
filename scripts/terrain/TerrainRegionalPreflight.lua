@@ -5,7 +5,7 @@
 RealismExtensionsTerrainRegionalPreflight =
     RealismExtensionsTerrainRegionalPreflight or {}
 local F=RealismExtensionsTerrainRegionalPreflight
-F.VERSION=2
+F.VERSION=3
 local function finite(x)
     return type(x)=="number" and x==x and math.abs(x)~=math.huge
 end
@@ -30,7 +30,7 @@ function F.fixturePatch(ix,iz,u,q)
         candidateVertices=2,wholeSteps=4,peakDepthM=2*q,
         state="SYNTHETIC_RECOVERY_FIXTURE_ONLY",doesNotWrite=true,authorizesMainWrite=false}
 end
-function F.inspect(planner,report,journal,ctx,fixture)
+function F.inspect(planner,report,journal,ctx,fixture,reentry)
     local r={state="REFUSED",reason="NO_BROAD_REGION",region="-",map="-",
         heightSamples=0,lattice="NOT_CHECKED",hypothesisQuantumM=nil,
         candidateVertices=0,wholeSteps=0,peakDepthM=0,
@@ -83,7 +83,7 @@ function F.inspect(planner,report,journal,ctx,fixture)
     for x=ix-3,ix+3 do for z=iz-3,iz+3 do
         local k=key(x,z)
         if journal.observations[k]~=nil then return stop("HALO_OBSERVED",k) end
-        if journal.recoveryFences[k]~=nil then return stop("HALO_FENCED",k) end
+        if journal.recoveryFences[k]~=nil and not reentry then return stop("HALO_FENCED",k) end
         if journal.pendingByVertex[k]~=nil then return stop("HALO_PENDING",k) end
         if journal.recoveryProofs[k]~=nil then return stop("HALO_RECOVERY_PROOF",k) end
     end end
@@ -111,6 +111,12 @@ function F.inspect(planner,report,journal,ctx,fixture)
     if lattice.status~="ONE_LATTICE_CANDIDATE" or not finite(q)
         or q<0.00025 or q>0.05 then return stop("LOCAL_QUANTUM_UNRESOLVED") end
     r.hypothesisQuantumM=q
+    if reentry then
+        local e,why=planner:completedEpochReport(journal,ix,iz,q)
+        if not e or e.references<1 or e.references~=e.haloReferences or e.ready~=e.references then
+            return stop(why or "COMPLETED_EPOCH_FULL_SUPPORT_REQUIRED")
+        end
+    end
     local patch,reason
     if fixture==true then patch,reason=F.fixturePatch(ix,iz,u,q)
     else patch,reason=planner:planMainPatch(ix,iz,1,q,0.02) end
