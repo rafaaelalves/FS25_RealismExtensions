@@ -5,7 +5,7 @@
 RealismExtensionsTerrainAbsoluteHeightPlanner =
     RealismExtensionsTerrainAbsoluteHeightPlanner or {}
 local Planner=RealismExtensionsTerrainAbsoluteHeightPlanner
-Planner.VERSION=11
+Planner.VERSION=12
 local function finite(v)
     return type(v)=="number" and v==v
         and v~=math.huge and v~=-math.huge
@@ -124,22 +124,33 @@ function Planner:creditSweep(source,tiles,delta)
     local sx,sz=math.floor(source.x/self.unitM+0.5),math.floor(source.z/self.unitM+0.5)
     local primaryX,primaryZ=math.floor(sx/3)*3+1,math.floor(sz/3)*3+1
     local primaryKey=tostring(primaryX)..":"..tostring(primaryZ)
-    source.sweepTiles=source.sweepTiles or {}
+    -- Sparse numeric depth slots, grouped by exact MAIN destination.
+    -- One entry per source/tile, no replicated index or cached MAX.
+    source.sweepBuckets=source.sweepBuckets or {}
     source.sweepCount=source.sweepCount or 0
     for _,tile in ipairs(tiles) do
-        local old=source.sweepTiles[tile.key]
-        if old then
-            old.depth=math.min(source.unappliedDemandM,old.depth+delta)
-            n=n+1
+        local ix,iz=math.floor(tile.ix/divisions),math.floor(tile.iz/divisions)
+        local cellKey=tostring(ix)..":"..tostring(iz)
+        local slot=(tile.ix-ix*divisions)*divisions+(tile.iz-iz*divisions)
+        local bucket=source.sweepBuckets[cellKey]
+        local old=bucket and bucket.depths[slot]
+        local credited=false
+        if old~=nil then
+            bucket.depths[slot]=math.min(source.unappliedDemandM,old+delta)
+            n=n+1;credited=true
         elseif source.sweepCount<self.maxSweepTilesPerSource and self.sweepTileCount<self.maxSweepTiles then
-            source.sweepTiles[tile.key]={ix=tile.ix,iz=tile.iz,depth=math.min(source.unappliedDemandM,delta)}
+            if not bucket then
+                bucket={ix=ix,iz=iz,depths={},count=0}
+                source.sweepBuckets[cellKey]=bucket
+            end
+            bucket.depths[slot]=math.min(source.unappliedDemandM,delta)
+            bucket.count=bucket.count+1
             source.sweepCount=source.sweepCount+1
-            self.sweepTileCount=self.sweepTileCount+1;n=n+1
+            self.sweepTileCount=self.sweepTileCount+1;n=n+1;credited=true
         else
             self.stats.sweepTileCapacity=self.stats.sweepTileCapacity+1
         end
-        if source.sweepTiles[tile.key] then
-            local ix,iz=math.floor(tile.ix/divisions),math.floor(tile.iz/divisions)
+        if credited then
             local cx,cz=math.floor(ix/3)*3+1,math.floor(iz/3)*3+1
             local k=tostring(cx)..":"..tostring(cz)
             if not regions[k] then
@@ -160,7 +171,7 @@ function Planner:creditSweep(source,tiles,delta)
 end
 function Planner:clearSweep(source)
     self.sweepTileCount=self.sweepTileCount-(source.sweepCount or 0)
-    source.sweepTiles=nil;source.sweepCount=0
+    source.sweepBuckets=nil;source.sweepCount=0
 end
 
 function Planner:observe(sourceKey,x,z,cumulativeTargetM,existingDepthM,nextHistory,footprintEvidence)
@@ -463,19 +474,31 @@ function Planner:onWorkedArea(geometry)
                         -- the work bbox, even when their source center is
                         -- outside the worked polygon. Keep unrelated tiles.
                         -- Bbox is conservative for rotated implements.
-                        if source.sweepTiles and source.x>=minX-2*u and source.x<=maxX+2*u
+                        if source.sweepBuckets and source.x>=minX-2*u and source.x<=maxX+2*u
                             and source.z>=minZ-2*u and source.z<=maxZ+2*u then
-                            local size=u/self.sweepDivisions
-                            for k,tile in pairs(source.sweepTiles) do
-                                local tx,tz=tile.ix*size-u*0.5,tile.iz*size-u*0.5
-                                if tx<=maxX and tx+size>=minX and tz<=maxZ and tz+size>=minZ then
-                                    source.sweepTiles[k]=nil
-                                    source.sweepCount=source.sweepCount-1
-                                    self.sweepTileCount=self.sweepTileCount-1
-                                    st.sweepInvalidated=st.sweepInvalidated+1
+                            local d=self.sweepDivisions
+                            local size=u/d
+                            for k,bucket in pairs(source.sweepBuckets) do
+                                local bx,bz=bucket.ix*u-u*0.5,bucket.iz*u-u*0.5
+                                -- Include a tiny margin only in the coarse rejection;
+                                -- preserve the previous exact per-tile bbox arithmetic.
+                                local eps=1e-9*u
+                                if bx<=maxX+eps and bx+u>=minX-eps and bz<=maxZ+eps and bz+u>=minZ-eps then
+                                    for slot in pairs(bucket.depths) do
+                                        local tx=(bucket.ix*d+math.floor(slot/d))*size-u*0.5
+                                        local tz=(bucket.iz*d+slot%d)*size-u*0.5
+                                        if tx<=maxX and tx+size>=minX and tz<=maxZ and tz+size>=minZ then
+                                            bucket.depths[slot]=nil
+                                            bucket.count=bucket.count-1
+                                            source.sweepCount=source.sweepCount-1
+                                            self.sweepTileCount=self.sweepTileCount-1
+                                            st.sweepInvalidated=st.sweepInvalidated+1
+                                        end
+                                    end
+                                    if bucket.count==0 then source.sweepBuckets[k]=nil end
                                 end
                             end
-                            if source.sweepCount==0 then source.sweepTiles=nil end
+                            if source.sweepCount==0 then source.sweepBuckets=nil end
                         end
                         local dx,dz=source.x-g.xs,source.z-g.zs
                         local alpha=(dx*g.vz-dz*g.vx)/det
@@ -544,6 +567,7 @@ function Planner:projectMain(ix,iz)
     local x,z=ix*u,iz*u
     local divisions=self.sweepDivisions
     local tileCount=divisions*divisions
+    local cellKey=tostring(ix)..":"..tostring(iz)
     local cells={}
     local tiles={}
     local inspected,tileInspected=0,0
@@ -556,12 +580,12 @@ function Planner:projectMain(ix,iz)
                 local s=self.sources[key]
                 if s~=nil and finite(s.x) and finite(s.z)
                     and finite(s.unappliedDemandM) and s.unappliedDemandM>0 then
-                    for _,tile in pairs(s.sweepTiles or {}) do
-                        tileInspected=tileInspected+1
-                        if tileInspected>32768 then return nil,"PROJECTION_SWEEP_LIMIT" end
-                        if math.floor(tile.ix/divisions)==ix and math.floor(tile.iz/divisions)==iz then
-                            local k=(tile.ix-ix*divisions)*divisions+(tile.iz-iz*divisions)
-                            tiles[k]=math.max(tiles[k] or 0,math.min(tile.depth,s.unappliedDemandM))
+                    local bucket=s.sweepBuckets and s.sweepBuckets[cellKey]
+                    if bucket then
+                        for slot,depth in pairs(bucket.depths) do
+                            tileInspected=tileInspected+1
+                            if tileInspected>32768 then return nil,"PROJECTION_SWEEP_LIMIT" end
+                            tiles[slot]=math.max(tiles[slot] or 0,math.min(depth,s.unappliedDemandM))
                         end
                     end
                     local cx,cz=math.floor(s.x/c+0.5),math.floor(s.z/c+0.5)

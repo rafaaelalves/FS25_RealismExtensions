@@ -363,3 +363,81 @@ do
     assert(p:projectMain(-1,0).sweptCoverage01>0)
 end
 print("source region precedes newly resolved fringe: OK")
+
+-- Independent flat reference for indexed raster. No dependence on bucket
+-- internals for expected MAX/coverage. Includes opposite directions,
+-- negative coordinates, different growth, aliases, partial work and clear.
+do
+    local G=RealismExtensionsTerrainMainFootprintGate
+    for _,d in ipairs({10,20}) do
+        local p=assert(P.new({unitM=1,sweepDivisions=d}))
+        local flat={}
+        local total=0
+        local function add(id,x,z,w,l,dx,dz,target)
+            local e={available=true,supportWidthM=w,footprintLengthM=l,
+                dirX=dx,dirZ=dz,pathContinuity=true,sweptContacts=true}
+            local before=flat[id] and flat[id].target or 0
+            local row=flat[id] or {tiles={},target=0}
+            flat[id]=row;row.target=target
+            assert(p:observe(id,x,z,target,0,nil,e))
+            if target>before+1e-7 then
+                for _,tile in ipairs(assert(G.coveredTiles({unitM=1,divisions=d,x=x,z=z,
+                    available=true,supportWidthM=w,footprintLengthM=l,
+                    dirX=dx,dirZ=dz,pathContinuity=true}))) do
+                    if not row.tiles[tile.key] then total=total+1 end
+                    local old=row.tiles[tile.key]
+                    row.tiles[tile.key]={ix=tile.ix,iz=tile.iz,depth=(old and old.depth or 0)+target-before}
+                end
+            end
+        end
+        local function check()
+            assert(p.sweepTileCount==total)
+            local naiveInspected,indexedInspected=0,0
+            for ix=-2,2 do for iz=-2,2 do
+                local slots={}
+                for _,row in pairs(flat) do
+                    for _,tile in pairs(row.tiles) do
+                        naiveInspected=naiveInspected+1
+                        if math.floor(tile.ix/d)==ix and math.floor(tile.iz/d)==iz then
+                            local k=(tile.ix-ix*d)*d+(tile.iz-iz*d)
+                            slots[k]=math.max(slots[k] or 0,tile.depth)
+                        end
+                    end
+                end
+                local count,sum=0,0
+                for k=0,d*d-1 do if slots[k] then count=count+1;sum=sum+slots[k] end end
+                local a=assert(p:projectMain(ix,iz))
+                indexedInspected=indexedInspected+a.inspectedSweepTiles
+                assert(a.sweptTiles==count and math.abs(a.sweptProjectedDepthM-sum/(d*d))<1e-10)
+            end end
+            assert(indexedInspected<naiveInspected/4)
+            print(string.format("raster index d=%d naive=%d actual=%d",d,naiveInspected,indexedInspected))
+        end
+        add("a",-0.4,-0.4,0.79,0.6,1,1,0.02)
+        add("a",-0.4,-0.4,0.85,0.6,-1,-1,0.025)
+        add("alias",-0.4,-0.4,0.79,0.6,1,1,0.03)
+        add("b",0.4,0.4,0.8,0.6,1,0,0.015)
+        add("c",1.4,0.4,0.8,0.6,1,0,0.02)
+        check()
+        -- Actual work invalidates the same tile bbox even if source center
+        -- is not in the worked polygon. No source centers are inside here.
+        local minX,maxX,minZ,maxZ=-0.9,-0.6,-0.9,0.3
+        assert(p:onWorkedArea({xs=minX,zs=minZ,ux=maxX-minX,uz=0,vx=0,vz=maxZ-minZ})==0)
+        for _,row in pairs(flat) do for k,tile in pairs(row.tiles) do
+            local size=1/d
+            local x,z=tile.ix*size-0.5,tile.iz*size-0.5
+            if x<=maxX and x+size>=minX and z<=maxZ and z+size>=minZ then
+                row.tiles[k]=nil;total=total-1
+            end
+        end end
+        check()
+        assert(p:onHistoryRecovered("alias",0.01,0.02))
+        for _ in pairs(flat.alias.tiles) do total=total-1 end
+        flat.alias.tiles={}
+        check()
+        assert(p:onWorkedArea({xs=-3,zs=-3,ux=6,uz=0,vx=0,vz=6})==4)
+        assert(p.sweepTileCount==0 and p.sourceCount==0)
+        assert(not p:projectMain(0,0).researchTargetM)
+    end
+end
+print("indexed raster equivalence, partial invalidation and bounded projection: OK")
