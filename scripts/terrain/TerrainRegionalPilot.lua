@@ -5,7 +5,9 @@
 RealismExtensionsTerrainRegionalPilot =
     RealismExtensionsTerrainRegionalPilot or {}
 local P=RealismExtensionsTerrainRegionalPilot
-P.VERSION=11
+P.VERSION=12
+P.DEEP_MAX_STEPS=5
+P.DEEP_MAX_REGION_STEPS=20
 P.REGIONAL_RETRY_MS=5000
 P.MAX_REGIONAL_OBSERVERS=4
 local coordinator
@@ -83,6 +85,15 @@ local function newPilot(o,careerRuntime)
     q=f.hypothesisQuantumM
     end
     local multi=o.multiVertex==true
+    local admission=RealismExtensionsTerrainCareerMainAdmission
+    local session=admission and admission.copySession
+    local deep=authoritative and multi and not fixture and coordinator~=nil
+        and session and session.multi==true and session.deep==true
+        and session.coordinator==coordinator and session.rt==careerRuntime
+    -- Recovery of already sealed deeper debt must remain possible under
+    -- any explicit career COPY, even if the new DOWN profile is shallow.
+    local maxVertexSteps=deep and P.DEEP_MAX_STEPS or 2
+    local maxRegionSteps=(resume or deep) and P.DEEP_MAX_REGION_STEPS or 8
     -- The existing single-rut agricultural handoff must not receive a
     -- multi-vertex ledger until its own admission contract is extended.
     if multi and o.requireTwoSteps then return nil,"PILOT_MULTI_HANDOFF_NOT_AVAILABLE" end
@@ -91,7 +102,7 @@ local function newPilot(o,careerRuntime)
         terrain=live.terrain,mapId=cal.mapId,started=ctx.nowMs,
         maxDurationMs=60000,authorizesProductionWrite=false,discardCopy=true,
         authoritative=authoritative,careerRuntime=careerRuntime,initialObservationCount=live.observationCount,
-        recoveryFixture=fixture,reentry=reentry},
+        recoveryFixture=fixture,reentry=reentry,deep=deep==true},
         {__index=P})
     local included,workKeys,restoreFences={},{},{}
     local v
@@ -124,12 +135,17 @@ local function newPilot(o,careerRuntime)
                         kind="completed";steps=0
                     elseif J.validPaidPartial(fence) and owner and owner.owned
                         and owner.preREHeightM==fence.originalY and owner.observedHeightM==y
-                        and owner.x==point.x and owner.z==point.z
-                        and math.abs(fence.paidRemainingM-fence.paidLastRaiseM)<=1e-12 then
-                        kind="partial";steps=1;measured=fence.paidRemainingM
+                        and owner.x==point.x and owner.z==point.z then
+                        -- Exact constant measured lattice increment only.
+                        -- No rounding a residual up to fund another step.
+                        local n=math.floor(fence.paidRemainingM/fence.paidLastRaiseM+0.5)
+                        if n>=1 and n<P.DEEP_MAX_STEPS
+                            and math.abs(fence.paidRemainingM-n*fence.paidLastRaiseM)<=1e-12 then
+                            kind="partial";steps=n;measured=fence.paidLastRaiseM
+                        end
                     end
                     row=fence
-                elseif J.validPaidDown(owner) and owner.paidSteps<=2 then
+                elseif J.validPaidDown(owner) and owner.paidSteps<=P.DEEP_MAX_STEPS then
                     kind="down";steps=owner.paidSteps;measured=owner.paidDepthM/steps;row=owner
                 end
                 if not kind or row.x~=point.x or row.z~=point.z
@@ -153,7 +169,7 @@ local function newPilot(o,careerRuntime)
             end
             self.points[#self.points+1]=point;self.grid[k]=point
         end end
-        if #self.selected<1 or #self.selected>4 or self.limit>8 then
+        if #self.selected<1 or #self.selected>4 or self.limit>maxRegionSteps then
             return nil,"PILOT_RESUME_TARGET_LIMIT"
         end
         q=savedQ;self.q=q
@@ -214,7 +230,15 @@ local function newPilot(o,careerRuntime)
         local point=self.grid[target.key]
         if not point then return nil,"PILOT_VERTEX_OUTSIDE_HALO" end
         point.ix,point.iz=target.ix,target.iz
-        point.cap=math.min(2,target.steps);point.calls=0;point.settled=0;point.sequences={}
+        -- The selected subset cannot rely on an unselected adjacent
+        -- target to meet the gradient limit. Bound EVERY vertex by its
+        -- worst-case zero-depth axial neighbor, then preserve all
+        -- existing measured shape / collision checks per prefix.
+        local axial=math.floor(0.02*u/q)
+        if axial*q>0.02*u then axial=axial-1 end
+        point.cap=math.min(maxVertexSteps,target.steps,deep and axial or maxVertexSteps)
+        if point.cap<(multi and 2 or 1) then return nil,"PILOT_SELECTED_DEPTH_UNSUPPORTED" end
+        point.calls=0;point.settled=0;point.sequences={}
         self.limit=self.limit+point.cap
         self.selected[#self.selected+1]=point
         workKeys[point.key]=true
@@ -234,7 +258,7 @@ local function newPilot(o,careerRuntime)
             end
         end end
     end
-    if #self.points>(multi and 81 or 64) or self.limit>8 then return nil,"PILOT_UNION_HALO_LIMIT" end
+    if #self.points>(multi and 81 or 64) or self.limit>maxRegionSteps then return nil,"PILOT_UNION_HALO_LIMIT" end
     if o.requireTwoSteps==true and self.limit~=2 then return nil,"PILOT_TWO_FUNDED_STEPS_REQUIRED" end
     end
     local function at(p,dx,dz)
@@ -471,7 +495,8 @@ local function newPilot(o,careerRuntime)
             return false,"MULTI_RECOVERY_CONTEXT"
         end
         for _,p in ipairs(self.selected) do
-            if p.settled~=2 or not J.validPaidDown(p.owner) then return false,"MULTI_RECOVERY_PAID_REFERENCE" end
+            if p.settled~=p.cap or p.settled<2 or not J.validPaidDown(p.owner)
+                or p.owner.paidSteps~=p.cap then return false,"MULTI_RECOVERY_PAID_REFERENCE" end
         end
         if authoritative then
             self.work=W.newCareerObserver(careerRuntime,self.j,self.b,included)

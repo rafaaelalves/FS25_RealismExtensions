@@ -4,7 +4,7 @@
 -- permission. A prepared snapshot expires at the end of inspection.
 RealismExtensionsTerrainCareerMainAdmission=RealismExtensionsTerrainCareerMainAdmission or {}
 local A=RealismExtensionsTerrainCareerMainAdmission
-A.VERSION=7
+A.VERSION=8
 A.COPY_LOCAL_RADIUS_M=30
 A.COPY_SEARCH_MS=1800000
 A.COPY_POLL_MS=1000
@@ -558,7 +558,8 @@ local function copyContext(s)
         and RealismExtensionsTerrainWheelCollisionProbe==s.ray and s.ray.scanMainRay==s.scan
         and setTerrainHeightAtWorldPos==s.setter
 end
-function A.armCopy(rt,loaded,quantum,confirmation,localOnly,fixture,multi)
+function A.armCopy(rt,loaded,quantum,confirmation,localOnly,fixture,multi,deep)
+    if deep==true and (multi~=true or localOnly~=true or fixture==true) then return false,"DEEP_MULTI_COPY_REQUIRED" end
     if multi==true and (localOnly~=true or fixture==true) then return false,"MULTI_LOCAL_SCOPE_REQUIRED" end
     if fixture==true and localOnly~=true then return false,"FIXTURE_LOCAL_SCOPE_REQUIRED" end
     local m=g_currentMission
@@ -623,7 +624,7 @@ function A.armCopy(rt,loaded,quantum,confirmation,localOnly,fixture,multi)
         end
         local c,why=RealismExtensionsTerrainRegionalPilot.newCoordinator(rt,"COPY",guard)
         if not c then return false,why end
-        s.multi=true;s.coordinator=c;s.mode="MULTI_LOCAL";s.phase="MULTI"
+        s.multi=true;s.deep=deep==true;s.coordinator=c;s.mode=s.deep and "MULTI_DEEP" or "MULTI_LOCAL";s.phase="MULTI"
         s.scheduler=A.newRegionalScheduler()
         s.startDown=j.stats.mainSettledDownSteps or 0
         s.startUp=j.stats.mainSettledUpSteps or 0
@@ -631,8 +632,8 @@ function A.armCopy(rt,loaded,quantum,confirmation,localOnly,fixture,multi)
     p.regionalQueue={};p.regionalSeen={};p.regionalScope=s.scope
     A.copySession=s;A.lastCopy=nil;A.lastTransaction=nil
     if s.multi then
-        logCopy(s,string.format("ARMED COPY MULTI_LOCAL radius=%.0fm anchor=(%.2f,%.2f) farm=%d parcel=%d; max4 independent observers; one native lease",s.scope.radius,s.scope.x,s.scope.z,s.scope.farm,s.scope.farmland))
-        return true,"CAREER MULTI COPY ARMED; local owned parcel; save/cancel disarms; copy assertion is operator responsibility"
+        logCopy(s,string.format("ARMED COPY %s radius=%.0fm anchor=(%.2f,%.2f) farm=%d parcel=%d; max4 independent observers; one native lease; max%d q/vertex",s.mode,s.scope.radius,s.scope.x,s.scope.z,s.scope.farm,s.scope.farmland,s.deep and 5 or 2))
+        return true,"CAREER "..s.mode.." COPY ARMED; local owned parcel; save/cancel disarms; copy assertion is operator responsibility"
     elseif s.fixture then
         logCopy(s,string.format("ARMED COPY RECOVERY_FIXTURE_ONLY region=%s world=(%.2f,%.2f); two adjacent vertices, two quanta each; move wheels >=8m away; NOT wheel-demand evidence",s.region,s.candidate.regionIx*s.unit,s.candidate.regionIz*s.unit))
     elseif s.scope then
@@ -879,8 +880,8 @@ function A.copyStatus()
         end
         table.sort(regions)
         local scope=s.scope
-        return string.format("CAREER COPY MULTI_LOCAL state=%s gate=%s anchor=(%.2f,%.2f) radius=%.0fm farm=%d parcel=%d observers=%d lease=%s roster=%d checked=%d refused=%d skipped=%d completed=%d reacquired=%d deferred=%d expired=%d settledDown=%d settledUp=%d remainingSec=%.0f regions=[%s]",
-            c.closed and "STOPPED" or "ACTIVE",s.gate or "-",scope.x,scope.z,scope.radius,scope.farm,scope.farmland,
+        return string.format("CAREER COPY %s state=%s gate=%s anchor=(%.2f,%.2f) radius=%.0fm farm=%d parcel=%d observers=%d lease=%s roster=%d checked=%d refused=%d skipped=%d completed=%d reacquired=%d deferred=%d expired=%d settledDown=%d settledUp=%d remainingSec=%.0f regions=[%s]",
+            s.mode,c.closed and "STOPPED" or "ACTIVE",s.gate or "-",scope.x,scope.z,scope.radius,scope.farm,scope.farmland,
             c.count,c.lease and c.lease.pilot.region.region or "-",s.scheduler.count,s.checked,s.refused,s.skipped,
             c.stats.completed,c.stats.reacquired,c.stats.deferred,c.stats.expired,
             (s.j.stats.mainSettledDownSteps or 0)-s.startDown,(s.j.stats.mainSettledUpSteps or 0)-s.startUp,
@@ -888,8 +889,8 @@ function A.copyStatus()
     end
     if not s and A.lastCopy and A.lastCopy.multi then
         local last=A.lastCopy
-        return string.format("CAREER COPY MULTI_LOCAL state=STOPPED reason=%s checked=%d refused=%d completed=%d settledDown=%d settledUp=%d",
-            last.reason,last.checked,last.refused,last.stats and last.stats.completed or 0,last.settledDown or 0,last.settledUp or 0)
+        return string.format("CAREER COPY %s state=STOPPED reason=%s checked=%d refused=%d completed=%d settledDown=%d settledUp=%d",
+            last.mode or "MULTI_LOCAL",last.reason,last.checked,last.refused,last.stats and last.stats.completed or 0,last.settledDown or 0,last.settledUp or 0)
     end
     local t=A.transaction
     local last=A.lastCopy

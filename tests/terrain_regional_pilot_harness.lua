@@ -445,7 +445,8 @@ A.reset()
         assert(A.beforeSave() and not A.active() and not j.quarantined and calls()==n)
         assert(j.observations["100:100"].owned)
         local snap=assert(j:exportSnapshot())
-        local loaded=J.new(999,{unitM=1,sample=function(x,z)return j:getHeight(x,z)end})
+        local oldJournal=j
+    local loaded=J.new(999,{unitM=1,sample=function(x,z)return oldJournal:getHeight(x,z)end})
         assert(loaded:importSnapshot(snap))
         assert(loaded.observations["100:100"].owned)
         if mode=="FIRST_UP" or mode=="TERMINAL_UP" then
@@ -1027,3 +1028,101 @@ print("multi-region interruption preserves remote settled debt: OK")
     A.reset();RealismExtensionsTerrainRuntime=nil;g_server=nil
 end)()
 print("automatic local multi-COPY two-region lifecycle, fresh repeated DOWN/UP and reentry interruption: OK")
+
+-- Explicit deeper regional profile: five measured increments, with
+-- actual snapshot import mid-recovery (fresh runtime journal/planner,
+-- no old work credit). Native grid and collision remain mocked.
+;(function()
+    local rt,o,sync,calls=runtimeFixture()
+    local j=rt.geometryJournal;j.paidPairVerified=true
+    local cfg=RealismExtensionsConfig.modules
+    cfg.TerrainControlledWriteTrial=true;cfg.TerrainRecovery=true;cfg.TerrainCausalRecovery=true
+    local tracker=RealismExtensionsTerrainPassTracker;tracker.shadowCloseErrors=0
+    local oldPlayer,oldManager,oldTranslation=g_localPlayer,g_farmlandManager,getWorldTranslation
+    local travel,active=0,0
+    g_localPlayer={getCurrentVehicle=function()return {rootNode=1} end}
+    getWorldTranslation=function(node)if node==1 then return 1,0,0 end;return travel,0,0 end
+    g_currentMission.getFarmId=function()return 1 end
+    g_farmlandManager={getFarmlandIdAtWorldPosition=function()return 7 end,
+        getFarmlandOwner=function()return 1 end}
+    tracker.getDiagnostics=function()return {passActive=active,shadowCloseErrors=0} end
+    assert(not A.armCopy(rt,true,q,"COPY",true,false,false,true))
+    assert(A.armCopy(rt,true,q,"COPY",true,false,true,true))
+    local c=assert(P.currentCoordinator())
+    local now=0
+    local e={available=true,supportWidthM=0.85,footprintLengthM=0.30,
+        dirX=1,dirZ=0,pathContinuity=true,sweptContacts=true}
+    for i=-2,12 do assert(o.planner:observe("deep:"..i,i*0.2,0,0.05,0,nil,e)) end
+    local function tick()
+        now=now+16;g_currentMission.time=now;A.update(rt,true);sync()
+        assert(not c.closed,c.reason)
+    end
+    local function untilCondition(fn)
+        local deadline=now+20000
+        while not fn() and now<deadline do tick() end
+        assert(fn(),A.copyStatus())
+    end
+    untilCondition(function()return c.count==1 and not c.lease end)
+    local p
+    for _,row in pairs(c.entries) do p=row.pilot end
+    assert(p.deep and p.limit==15 and calls()==15 and p.state=="WAIT_WORK",A.copyStatus())
+    for _,v in ipairs(p.selected) do
+        assert(v.cap==5 and v.original-v.y==5*measured and J.validPaidDown(j.observations[v.key]))
+    end
+    local vehicle={rootNode=2}
+    local id=0
+    local function work(v)
+        id=id+1;tracker.started=tracker.started+1;active=1
+        local start=now+300
+        local op={vehicle=vehicle,physicallyWorking=true,processedArea=1,speedKph=5,
+            operationKind="CULTIVATOR",geometry={xs=v.x-0.5,zs=v.z-0.5,ux=1,uz=0,vx=0,vz=1},
+            toolProfile={id="TEST",surfaceRegrade01=1}}
+        local before=calls()
+        for i=0,2 do
+            now=start+i*300;g_currentMission.time=now;op.nowMs=now;travel=travel+0.5
+            assert(A.observeWork(op,id));A.update(rt,true);assert(calls()==before)
+        end
+        assert(A.closeWork(vehicle,"CULTIVATOR",{passId=id,reason="INACTIVE",
+            startedMs=start,lastActiveMs=now,distanceM=1.2})==1)
+        active=0
+    end
+    local first=p.selected[1]
+    work(first)
+    untilCondition(function()return p.recoverySettled==1 and not p.sequence end)
+    assert(J.validPaidPartial(j.recoveryFences[first.key]) and first.original-first.y==4*measured)
+    assert(A.beforeSave() and not A.active() and not A.copyActive())
+    local snapshot=assert(j:exportSnapshot())
+    local loaded=J.new(999,{unitM=1,sample=function(x,z)return j:getHeight(x,z)end})
+    assert(loaded:importSnapshot(snapshot))
+    -- Pair verification fixture: disk manifest/identity tested separately.
+    loaded.paidPairVerified=true
+    assert(J.validPaidPartial(loaded.recoveryFences[first.key]) and loaded.recoveryFences[first.key]~=j.recoveryFences[first.key])
+    j=loaded
+    rt.geometryJournal=loaded
+    rt.absoluteShadow=assert(RealismExtensionsTerrainAbsoluteHeightPlanner.new({unitM=1}))
+    assert(A.armCopy(rt,true,q,"COPY",true,false,true))
+    c=assert(P.currentCoordinator())
+    untilCondition(function()return c.count==1 and not c.lease end)
+    local resumed
+    for _,row in pairs(c.entries) do resumed=row.pilot end
+    assert(resumed.resumed and resumed.limit==14 and calls()==16)
+    assert(not resumed.work.previewCredit(j,first.key,q))
+    for i=1,100 do tick() end
+    assert(calls()==16)
+    for _,v in ipairs(resumed.selected) do
+        local passes=0
+        while v.y~=v.original and passes<10 do
+            work(v);passes=passes+1
+            local goal=resumed.recoverySettled+1
+            untilCondition(function()return resumed.recoverySettled>=goal end)
+            -- Let the lease yield before the next real pass.
+            untilCondition(function()return not c.lease end)
+        end
+        assert(v.y==v.original,J.validPaidCompleted(j.recoveryFences[v.key]))
+    end
+    assert(c.stats.completed==1 and calls()==30 and j.observationCount==0 and j.recoveryFenceCount==3)
+    assert(A.beforeSave() and not j.quarantined)
+    getWorldTranslation=oldTranslation;g_localPlayer=oldPlayer;g_farmlandManager=oldManager
+    A.reset();RealismExtensionsTerrainRuntime=nil;g_server=nil
+end)()
+print("deep COPY five-step deformation and partial snapshot reload recovery: OK")
