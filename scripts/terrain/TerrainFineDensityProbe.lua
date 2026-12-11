@@ -3,7 +3,7 @@
 -- metres, collision, authorship, persistence, or authority to write.
 RealismExtensionsTerrainFineDensityProbe={}
 local P=RealismExtensionsTerrainFineDensityProbe
-P.VERSION=1
+P.VERSION=2
 local function finite(n)return type(n)=="number" and n==n and math.abs(n)<math.huge end
 local function integer(n,lo,hi)return finite(n) and n>=lo and n<=hi and n%1==0 end
 local function report(state,reason,extra)
@@ -39,6 +39,17 @@ function P.inspect(mission,terrain)
     local made,modifier=pcall(DensityMapModifier.new,id,0,6,terrain)
     if not made or not modifier or type(modifier.setParallelogramWorldCoords)~="function"
         or type(modifier.executeGet)~="function" then return report("UNSUPPORTED","MODIFIER_UNAVAILABLE") end
+    local reader={mission=mission,terrain=terrain,plane=id,resolution=res,step=step,size=mission.terrainSize}
+    function reader:read(ix,iz)
+        if not integer(ix,0,res-1) or not integer(iz,0,res-1)
+            or self.mission.terrainSize~=self.size
+            or (self.mission.terrainRootNode~=nil and self.mission.terrainRootNode~=self.terrain) then return nil end
+        local x=(ix+0.5)*step-self.size/2
+        local z=(iz+0.5)*step-self.size/2
+        local ok,raw=pcall(getDensityAtWorldPos,id,x,0,z)
+        if not ok or not integer(raw,0,127) then return nil end
+        return raw,x,z
+    end
     local mid=math.floor(res/2)
     local half=mission.terrainSize/2
     local values={}
@@ -61,5 +72,5 @@ function P.inspect(mission,terrain)
     end
     return report("READ_MATCH","THREE_CELL_CHECK",string.format(
         "resolution=%d spacingM=%.6f channels=%d planeType=%s raw=%s collision=UNVERIFIED persistence=UNVERIFIED",
-        res,step,channels,tostring(kind),table.concat(values,",")))
+        res,step,channels,tostring(kind),table.concat(values,","))),reader
 end

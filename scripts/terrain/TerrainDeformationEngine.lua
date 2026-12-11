@@ -1124,6 +1124,11 @@ function Engine.processWheel(vehicle, wheel, dt)
     if fineProbe and fineProbe.observeFineWheel then
         pcall(fineProbe.observeFineWheel,vehicle,wheel,context.worldX,context.worldZ)
     end
+    local density=RealismExtensionsTerrainFineDensityObservation
+    if density and density.active and not forcedLoadedContactRefresh then
+        local ok=pcall(density.observe,vehicle,wheel,context,bodySpeedKph)
+        if not ok then density.stop("WHEEL_OBSERVATION_EXCEPTION") end
+    end
     -- Per-wheel 250ms-capability sampling is passive and makes NO native
     -- heightmap or wheel-physics change. Crucially, it records any non-1
     -- scale already owned by another mod before we plan a future writer.

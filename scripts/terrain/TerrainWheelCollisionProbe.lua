@@ -328,7 +328,7 @@ end
 -- callback(nodeId,x,y,z,distance,nx,ny,nz,subShapeIndex,shapeId,isLast).
 -- The returned collider need not expose the wheel's fine displacement;
 -- report only what the physics ray sees, never grant writer authority.
-local function rayAt(terrain,x,z,main)
+local function rayAt(terrain,x,z,main,mask)
     local y=math.floor(main)+3
     local target={hits=0}
     function target:onHit(node,hx,hy,hz,dist,nx,ny,nz,sub,shape)
@@ -340,7 +340,7 @@ local function rayAt(terrain,x,z,main)
         return true
     end
     local ok,count=pcall(raycastClosest,x,y,z,0,-1,0,6,
-        "onHit",target,CollisionFlag.TERRAIN)
+        "onHit",target,mask or CollisionFlag.TERRAIN)
     if not ok then return nil,"RAY_QUERY_FAILED" end
     if count~=1 or target.hits~=1 then return nil,"RAY_NOT_SINGLE_HIT" end
     local hit=target.hit
@@ -353,6 +353,13 @@ local function rayAt(terrain,x,z,main)
         return nil,"RAY_GEOMETRY_INVALID"
     end
     return hit
+end
+-- Deliberately no fallback to MAIN or a combined mask.
+function Probe.sampleDisplacementRay(terrain,x,z,main)
+    if not CollisionFlag or not finite(CollisionFlag.TERRAIN_DISPLACEMENT)
+        or CollisionFlag.TERRAIN_DISPLACEMENT<=0 or CollisionFlag.TERRAIN_DISPLACEMENT==CollisionFlag.TERRAIN
+        or not finite(main) or type(raycastClosest)~="function" then return nil,"DISPLACEMENT_RAY_UNAVAILABLE" end
+    return rayAt(terrain,x,z,main,CollisionFlag.TERRAIN_DISPLACEMENT)
 end
 function Probe.scanMainRay(mission,x,z,unit)
     if g_server==nil or mission~=g_currentMission

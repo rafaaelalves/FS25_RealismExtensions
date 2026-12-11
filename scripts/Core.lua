@@ -65,6 +65,7 @@ function RealismExtensionsCore:loadMap()
     self.terrainHealthFull=false
     self.terrainCareerAdmissionFailed=false
     self.terrainFineDensityProbeAttempted=false
+    if RealismExtensionsTerrainFineDensityObservation then RealismExtensionsTerrainFineDensityObservation.reset() end
     if RealismExtensionsTerrainCareerMainAdmission then RealismExtensionsTerrainCareerMainAdmission.reset() end
     self.terrainDiagPrevious = nil
     self.nativeSpatialProbeElapsedMs = 1000
@@ -243,6 +244,11 @@ function RealismExtensionsCore:update(dt)
     local ray=RealismExtensionsTerrainWheelCollisionProbe
     if ray and ray.updateLag then ray.updateLag() end
     if ray and ray.updateFine then ray.updateFine() end
+    local density=RealismExtensionsTerrainFineDensityObservation
+    if density and density.active then
+        local ok=pcall(density.update)
+        if not ok then density.stop("OBSERVATION_EXCEPTION") end
+    end
     local a=self.terrainSaveLoadState
     if a and a.noticeKey and not a.noticeAttempted and g_client~=nil then
         self.terrainSaveNoticeElapsedMs=(self.terrainSaveNoticeElapsedMs or 0)
@@ -390,8 +396,10 @@ function RealismExtensionsCore:update(dt)
             and g_server~=nil and g_currentMission~=nil and g_terrainNode~=nil and g_terrainNode~=0
             and fineDensity~=nil then
             self.terrainFineDensityProbeAttempted=true
-            local ok,detail=pcall(fineDensity.inspect,g_currentMission,g_terrainNode)
+            local ok,detail,reader=pcall(fineDensity.inspect,g_currentMission,g_terrainNode)
             RealismExtensionsDiagnostics.info(ok and detail or "TerrainFineDensity | state=UNSUPPORTED reason=PROBE_EXCEPTION readOnly=true")
+            local density=RealismExtensionsTerrainFineDensityObservation
+            if ok and reader and density then density.start(reader) end
         end
         if RealismExtensionsTerrainCausalRecovery ~= nil
             and type(RealismExtensionsTerrainCausalRecovery.update) == "function" then
@@ -1267,6 +1275,7 @@ function RealismExtensionsCore:update(dt)
 end
 
 function RealismExtensionsCore:deleteMap()
+    if RealismExtensionsTerrainFineDensityObservation then RealismExtensionsTerrainFineDensityObservation.reset() end
     if RealismExtensionsTerrainCareerMainAdmission then RealismExtensionsTerrainCareerMainAdmission.reset() end
     local cal=RealismExtensionsTerrainAbsoluteSetterCalibration
     if cal and cal.resetSettledPatch then cal.resetSettledPatch() end
