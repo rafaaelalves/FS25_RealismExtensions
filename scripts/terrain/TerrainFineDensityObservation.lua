@@ -1,8 +1,9 @@
--- One bounded read-only natural passage witness per supported mission.
+-- Up to three bounded read-only natural passage attempts per supported mission.
 -- No setters, persistent state, wheel hooks, inferred depth or ownership.
 RealismExtensionsTerrainFineDensityObservation={}
 local O=RealismExtensionsTerrainFineDensityObservation
-O.VERSION=1
+O.VERSION=2
+local MAX_PATCHES,MAX_ATTEMPTS,MAX_CONTACT_PROBES=3,18,24
 local function finite(v)return type(v)=="number" and v==v and math.abs(v)<math.huge end
 local function log(s) print("RE FineDensityObservation | "..s.." READ_ONLY NO_WRITE_AUTHORITY") end
 function O.reset() O.active=nil end
@@ -34,11 +35,11 @@ function O.start(reader)
     local m=g_currentMission
     if not reader or not m or reader.mission~=m or not finite(m.time)
         or not m.missionInfo or m.missionInfo.isValid~=true then return false end
-    local s={reader=reader,info=m.missionInfo,lastTime=m.time,attempts=0,
+    local s={reader=reader,info=m.missionInfo,lastTime=m.time,attempts=0,patches=0,
         last=setmetatable({},{__mode="k"})}
     if not context(s) then return false end
     O.active=s
-    log("ARMED automatic one 5x5 native-cell patch; ordinary slow unfrozen soil travel")
+    log("ARMED automatic up to three 5x5 native-cell patches; ordinary slow unfrozen soil travel")
     return true
 end
 local function clear(s)
@@ -88,6 +89,16 @@ local function controlled(vehicle)
     local ok,v=pcall(g_localPlayer.getCurrentVehicle,g_localPlayer)
     return ok and v==vehicle
 end
+local function retry(s,reason)
+    log(string.format("ATTEMPT_END reason=%s patch=%d crossed=%s nearestContextM=%s nearestNativeM=%s probes=%d lastNative=%s nearAgeMs=%d clear=%s",
+        reason,s.patches,tostring(s.crossed==true),tostring(s.nearestContext),tostring(s.nearestNative),
+        s.contactProbes or 0,tostring(s.lastNative),s.reader.mission.time-s.lastNear,tostring(clear(s))))
+    if s.patches>=MAX_PATCHES or s.attempts>=MAX_ATTEMPTS then O.stop("OBSERVATION_BUDGET_EXHAUSTED");return end
+    s.before=nil;s.after=nil;s.afterTime=nil;s.crossed=nil;s.queue=nil
+    s.wheel=nil;s.vehicle=nil;s.lastNear=nil;s.started=nil
+    s.last=setmetatable({},{__mode="k"})
+    log("RETRY waiting for fresh eligible natural passage")
+end
 function O.observe(vehicle,wheel,c,speed)
     local s=O.active
     if not s then return end
@@ -98,13 +109,29 @@ function O.observe(vehicle,wheel,c,speed)
     if s.before then
         local d=(x-s.x)^2+(z-s.z)^2
         if d<=math.max(1,s.reader.step*4)^2 then s.lastNear=now end
-        if wheel==s.wheel and vehicle==s.vehicle and d<=(s.reader.step*2.5)^2 and not s.crossed
-            and c.grounded==true then
-            local p=RealismExtensionsTerrainWheelCollisionProbe
-            local hit=p and p.sampleWheel(vehicle,wheel,s.reader.terrain)
-            if hit and hit.state=="TERRAIN_CONTACT_OBSERVED" and hit.contact
-                and (hit.contact.x-s.x)^2+(hit.contact.z-s.z)^2<=(s.reader.step*2.5)^2 then
-                s.crossed=true
+        if wheel==s.wheel and vehicle==s.vehicle and not s.crossed then
+            local distance=math.sqrt(d)
+            s.nearestContext=math.min(s.nearestContext or math.huge,distance)
+            -- Context center is only a prefilter. The actual native contact
+            -- must still lie within the measured 5x5 square.
+            if distance<=math.max(1.5,s.reader.step*4) and c.grounded==true
+                and s.contactProbes<MAX_CONTACT_PROBES
+                and (not s.lastProbeTime or now-s.lastProbeTime>=100) then
+                s.lastProbeTime=now;s.contactProbes=s.contactProbes+1
+                local p=RealismExtensionsTerrainWheelCollisionProbe
+                local hit,why
+                if p then hit,why=p.sampleWheel(vehicle,wheel,s.reader.terrain) end
+                s.lastNative=hit and (hit.reason or hit.state) or why or "PROBE_UNAVAILABLE"
+                if hit and hit.state=="TERRAIN_CONTACT_OBSERVED" and hit.contact
+                    and finite(hit.contact.x) and finite(hit.contact.z) then
+                    local dx,dz=hit.contact.x-s.x,hit.contact.z-s.z
+                    s.nearestNative=math.min(s.nearestNative or math.huge,math.sqrt(dx*dx+dz*dz))
+                    if math.abs(dx)<=s.reader.step*2.5 and math.abs(dz)<=s.reader.step*2.5 then
+                        s.crossed=true
+                        log(string.format("CONTACT patch=%d x=%.6f z=%.6f contextDistanceM=%.6f probes=%d",
+                            s.patches,hit.contact.x,hit.contact.z,distance,s.contactProbes))
+                    else s.lastNative="NATIVE_OUTSIDE_PATCH" end
+                end
             end
         end
         return
@@ -120,7 +147,7 @@ function O.observe(vehicle,wheel,c,speed)
     local dx,dz=x-previous.x,z-previous.z
     local d=math.sqrt(dx*dx+dz*dz)
     if dt<100 or dt>750 or d<0.08 or d>1 or d/(dt/1000)>2 then return end
-    if s.attempts>=6 then O.stop("BASELINE_ATTEMPTS_EXHAUSTED");return end
+    if s.attempts>=MAX_ATTEMPTS then O.stop("BASELINE_ATTEMPTS_EXHAUSTED");return end
     s.attempts=s.attempts+1
     local reader=s.reader
     local lead=math.max(2.5,reader.step*5)
@@ -133,7 +160,9 @@ function O.observe(vehicle,wheel,c,speed)
     local before,why=O.capture(reader,s.ix,s.iz)
     if not before then O.stop(why);return end
     s.before=before;s.wheel=wheel;s.vehicle=vehicle;s.started=now;s.lastNear=now
-    log(string.format("BASELINE ix=%d iz=%d x=%.6f z=%.6f spacingM=%.6f",s.ix,s.iz,s.x,s.z,reader.step))
+    s.patches=s.patches+1;s.contactProbes=0;s.lastProbeTime=nil
+    s.nearestContext=nil;s.nearestNative=nil;s.lastNative=nil
+    log(string.format("BASELINE ix=%d iz=%d x=%.6f z=%.6f spacingM=%.6f patch=%d",s.ix,s.iz,s.x,s.z,reader.step,s.patches))
 end
 function O.update()
     local s=O.active
@@ -141,9 +170,11 @@ function O.update()
     if not context(s) then O.stop("CONTEXT_CHANGED");return end
     local now=s.reader.mission.time;s.lastTime=now
     if not s.before then return end
-    if now-s.started>45000 then O.stop("PASS_OR_CLEAR_TIMEOUT");return end
+    if now-s.started>45000 then
+        retry(s,not s.crossed and "NATIVE_CONTACT_TIMEOUT" or "CLEAR_OR_STABILITY_TIMEOUT");return
+    end
     if not s.crossed or now-s.lastNear<2500 or not clear(s) then
-        if s.after then O.stop("CONTACT_RETURNED_AFTER_CAPTURE") end
+        if s.after then retry(s,"CONTACT_RETURNED_AFTER_CAPTURE") end
         return
     end
     if s.after and now-s.afterTime<500 then return end

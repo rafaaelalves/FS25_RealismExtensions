@@ -55,6 +55,44 @@ local result=assert(O.compare(s.before,after,stable))
 assert(result.changed==1 and result.coincident==1 and result.unstable==0)
 flagShift=true;stable=assert(O.capture(reader,s.ix,s.iz));result=assert(O.compare(s.before,after,stable));assert(result.unstable==1)
 mainShift=true;after=assert(O.capture(reader,s.ix,s.iz));result=assert(O.compare(s.before,after,after));assert(result.flags==1 and result.main==1)
+-- A missed first patch must not terminate the entire mission. The
+-- second patch admits real native contact even when context is offset.
+changed=false;mainShift=false;flagShift=false
+assert(O.start(reader))
+local function acquire()
+    c.worldX=-2;c.worldZ=0
+    O.observe(v,w,c,4);m.time=m.time+250;c.worldX=-1.75
+    O.observe(v,w,c,4)
+    return assert(O.active)
+end
+local r0=reads
+local retryState=acquire();assert(retryState.before and retryState.patches==1)
+m.time=m.time+45001;O.update()
+assert(O.active==retryState and not retryState.before and retryState.patches==1)
+assert(logs[#logs-1]:find("NATIVE_CONTACT_TIMEOUT",1,true))
+retryState=acquire();assert(retryState.patches==2)
+hitX,hitZ=retryState.x,retryState.z
+m.time=m.time+1000;c.worldX=hitX+0.8;c.worldZ=hitZ;changed=true
+O.observe(v,w,c,4);assert(retryState.crossed and retryState.contactProbes==1)
+m.time=m.time+2500;O.update();assert(retryState.after)
+m.time=m.time+500;O.update();assert(not O.active)
+assert(reads-r0==100 and writes==0)
+assert(logs[#logs]:find("CODE_AND_DISPLACEMENT_RAY_CHANGE_CANDIDATE",1,true))
+-- Contact outside the measured patch must not count. The retry budget
+-- terminates after three captured baselines, with no post reads.
+changed=false;assert(O.start(reader))
+r0=reads
+for i=1,3 do
+    retryState=acquire();assert(retryState.patches==i)
+    hitX,hitZ=retryState.x+0.8,retryState.z
+    c.worldX=retryState.x;c.worldZ=retryState.z;m.time=m.time+250
+    O.observe(v,w,c,4)
+    assert(not retryState.crossed and retryState.lastNative=="NATIVE_OUTSIDE_PATCH")
+    m.time=m.time+45001;O.update()
+    if i<3 then assert(O.active and not retryState.before) end
+end
+assert(not O.active and reads-r0==75 and writes==0)
+assert(logs[#logs]:find("OBSERVATION_BUDGET_EXHAUSTED",1,true))
 assert(O.start(reader))
 RealismExtensionsTerrainCareerMainAdmission={copySession={}}
 O.update();assert(not O.active)
