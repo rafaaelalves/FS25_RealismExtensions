@@ -64,6 +64,7 @@ function RealismExtensionsCore:loadMap()
     self.terrainHealthLast=nil
     self.terrainHealthFull=false
     self.terrainCareerAdmissionFailed=false
+    self.terrainFineDensityProbeAttempted=false
     if RealismExtensionsTerrainCareerMainAdmission then RealismExtensionsTerrainCareerMainAdmission.reset() end
     self.terrainDiagPrevious = nil
     self.nativeSpatialProbeElapsedMs = 1000
@@ -381,6 +382,16 @@ function RealismExtensionsCore:update(dt)
                     )
                 end
             end
+        end
+        -- One read-only capability report in normal gameplay after the
+        -- native journal becomes available; never arm a trial or write.
+        local fineDensity=RealismExtensionsTerrainFineDensityProbe
+        if not self.terrainFineDensityProbeAttempted and self.geometryJournalLoadAttempted==true
+            and g_server~=nil and g_currentMission~=nil and g_terrainNode~=nil and g_terrainNode~=0
+            and fineDensity~=nil then
+            self.terrainFineDensityProbeAttempted=true
+            local ok,detail=pcall(fineDensity.inspect,g_currentMission,g_terrainNode)
+            RealismExtensionsDiagnostics.info(ok and detail or "TerrainFineDensity | state=UNSUPPORTED reason=PROBE_EXCEPTION readOnly=true")
         end
         if RealismExtensionsTerrainCausalRecovery ~= nil
             and type(RealismExtensionsTerrainCausalRecovery.update) == "function" then
