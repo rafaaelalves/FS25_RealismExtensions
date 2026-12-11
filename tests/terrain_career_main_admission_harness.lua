@@ -99,3 +99,38 @@ assert(j2.observationCount==0 and j2.pendingCount==0 and rt2.absoluteHeightBudge
 g_currentMission.time=1000;assert(A.update(rt2,true)==nil and A.current==nil)
 g_server=nil
 print("multi-region no-write roster, fair review, cooldown, expiry and fresh invalidation: OK")
+
+-- Adapter test: verify identity/authorization and once-per-mission semantics
+-- separately from the existing real multi-deep coordinator harnesses.
+do
+    local arm,scope=A.armCopy,A.makeLocalScope
+    local calls=0
+    A.armCopy=function(runtime,loaded,q,confirmation,localOnly,fixture,multi,deep)
+        calls=calls+1
+        assert(runtime==rt2 and loaded and q==0.004 and confirmation=="COPY")
+        assert(localOnly and not fixture and multi and deep)
+        return true,"armed"
+    end
+    A.makeLocalScope=function()return {} end
+    local cfg={enabled=false,confirmation="COPY",mapId="multi",savegameDirectory="clone",quantumM=0.004}
+    RealismExtensionsConfig.terrainCareerPlaytest=cfg
+    g_server={};g_currentMission.missionInfo.savegameDirectory="clone"
+    j2.paidPairVerified=true
+    assert(not A.tryConfiguredCopy(rt2,true) and calls==0)
+    cfg.enabled=true;cfg.confirmation="";assert(not A.tryConfiguredCopy(rt2,true))
+    cfg.confirmation="COPY";cfg.savegameDirectory="original";assert(not A.tryConfiguredCopy(rt2,true))
+    cfg.savegameDirectory="clone";g_currentMission.missionInfo.isMultiplayer=true
+    assert(not A.tryConfiguredCopy(rt2,true))
+    g_currentMission.missionInfo.isMultiplayer=false
+    assert(not A.tryConfiguredCopy(rt2,false))
+    assert(A.tryConfiguredCopy(rt2,true) and calls==1)
+    g_currentMission.time=g_currentMission.time+10000
+    A.reset()
+    assert(not A.tryConfiguredCopy(rt2,true) and calls==1)
+    g_currentMission={terrainRootNode=42,missionInfo={isValid=true,mapId="multi",savegameDirectory="clone"},time=0}
+    assert(A.tryConfiguredCopy(rt2,true) and calls==2)
+    A.armCopy,A.makeLocalScope=arm,scope
+    RealismExtensionsConfig.terrainCareerPlaytest=nil
+    g_server=nil
+end
+print("configured copy opt-in, exact identity and once per mission: OK")

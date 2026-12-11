@@ -392,7 +392,8 @@ function RealismExtensionsCore:update(dt)
         -- One read-only capability report in normal gameplay after the
         -- native journal becomes available; never arm a trial or write.
         local fineDensity=RealismExtensionsTerrainFineDensityProbe
-        if not self.terrainFineDensityProbeAttempted and self.geometryJournalLoadAttempted==true
+        if RealismExtensionsConfig.modules.TerrainFineDensityResearch==true
+            and not self.terrainFineDensityProbeAttempted and self.geometryJournalLoadAttempted==true
             and g_server~=nil and g_currentMission~=nil and g_terrainNode~=nil and g_terrainNode~=0
             and fineDensity~=nil then
             self.terrainFineDensityProbeAttempted=true

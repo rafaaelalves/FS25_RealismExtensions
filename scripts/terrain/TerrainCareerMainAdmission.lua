@@ -989,7 +989,53 @@ function A.copyStatus()
         v and v.workCreditedVertices or 0,v and v.workRejectedCredits or 0,
         (v and v.remainingMs or 0)/1000)..scopeLabel
 end
+-- Copied-save gameplay adapter: reuses exactly the existing multi-deep
+-- admission and never grants a new writer, wider scope or persisted lease.
+-- A configured assertion is not proof of a clone. Only one successful
+-- activation per mission; save, cancel, timeout or failure do not rearm.
+function A.tryConfiguredCopy(rt,loaded)
+    local m=g_currentMission
+    local info=m and m.missionInfo
+    local cfg=RealismExtensionsConfig and RealismExtensionsConfig.terrainCareerPlaytest
+    if not cfg or cfg.enabled~=true or cfg.confirmation~="COPY"
+        or type(cfg.mapId)~="string" or cfg.mapId==""
+        or type(cfg.savegameDirectory)~="string" or cfg.savegameDirectory==""
+        or not finite(cfg.quantumM) or cfg.quantumM<0.003 or cfg.quantumM>0.006
+        or not info or info.isValid~=true or info.mapId~=cfg.mapId
+        or info.savegameDirectory~=cfg.savegameDirectory or not finite(m.time)
+        or info.isMultiplayer==true or (m.missionDynamicInfo and m.missionDynamicInfo.isMultiplayer==true)
+        or g_server==nil or loaded~=true then return false end
+    local state=A.configuredCopy
+    if not state or state.mission~=m then
+        state={mission=m,lastPoll=nil,armed=false,attempts=0}
+        A.configuredCopy=state
+    end
+    if state.armed or state.attempts>=120 or A.active() or A.copyActive()
+        or (state.lastPoll and m.time-state.lastPoll<5000) then return false end
+    state.lastPoll=m.time
+    -- Avoid consuming attempts while on foot, outside owned farmland or
+    -- before the existing runtime and journal have become eligible.
+    if not rt or not rt.geometryJournal or rt.geometryJournal.paidPairVerified~=true
+        or rt.geometryJournal.quarantined or rt.nativeDamageQuarantined then return false end
+    local scope=A.makeLocalScope(m,A.COPY_LOCAL_RADIUS_M)
+    if not scope then return false end
+    state.attempts=state.attempts+1
+    local ok,why=A.armCopy(rt,loaded,cfg.quantumM,cfg.confirmation,true,false,true,true)
+    if ok then
+        state.armed=true
+        print("RE Terrain Career Playtest | CONFIGURED_COPY_ARMED one local session; no rearm after save/cancel")
+        return true
+    end
+    if state.lastReason~=why then
+        state.lastReason=why
+        print("RE Terrain Career Playtest | WAIT "..tostring(why))
+    end
+    return false
+end
 function A.update(rt,loaded)
+    if not A.active() and not A.copyActive() and A.tryConfiguredCopy(rt,loaded) then
+        return A.current
+    end
     local c=regionalCoordinator()
     if A.copySession and A.copySession.multi then
         if not c or c~=A.copySession.coordinator then
