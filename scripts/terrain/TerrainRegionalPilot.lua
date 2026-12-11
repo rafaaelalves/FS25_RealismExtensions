@@ -1024,6 +1024,24 @@ function C:park(e)
     self.stats.parked=self.stats.parked+1
     return true
 end
+-- One shared funding predicate for lease acquisition and scope drain.
+-- A mere sub-quantum diagnostic is not a spendable recovery step.
+local function funded(p)
+    for _,v in ipairs(p.selected) do
+        local credit=p.work.previewCredit(p.j,v.key,p.q)
+        local terminal=credit and credit.terminalMeasuredCandidate
+            and p.work.measuredTerminal(p.j,v.key,p.q,p.b)
+        if credit and (credit.nominalWholeSteps>0 or terminal) then return true end
+    end
+    return false
+end
+function C:hasFundedRecovery()
+    if not self:valid() then return false end
+    for _,e in pairs(self.entries) do
+        if e.pilot.state=="WAIT_WORK" and funded(e.pilot) then return true end
+    end
+    return false
+end
 function C:step(now)
     if not self:valid() or not finite(now) or (self.lastClock and now<self.lastClock) then
         self:close("REGIONAL_CONTEXT_CHANGED");return false,self.reason
@@ -1042,17 +1060,8 @@ function C:step(now)
                 self.entries[e.serial]=nil;self.count=self.count-1
                 self.stats.expired=self.stats.expired+1
             elseif not e.retryAfter or now>=e.retryAfter then
-                for _,v in ipairs(p.selected) do
-                    local credit=p.work.previewCredit(self.j,v.key,p.q)
-                    -- A terminal candidate is a diagnostic, not a
-                    -- spendable step. Require the observer's actual
-                    -- fresh-pass/identity proof before taking a lease.
-                    local terminal=credit and credit.terminalMeasuredCandidate
-                        and p.work.measuredTerminal(self.j,v.key,p.q,p.b)
-                    if credit and (credit.nominalWholeSteps>0 or terminal) then
-                        if not best or e.turn<best.turn or (e.turn==best.turn and e.serial<best.serial) then best=e end
-                        break
-                    end
+                if funded(p) then
+                    if not best or e.turn<best.turn or (e.turn==best.turn and e.serial<best.serial) then best=e end
                 end
             end
         end

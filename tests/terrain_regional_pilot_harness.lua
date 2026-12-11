@@ -1472,7 +1472,9 @@ print("local contact yield admits other clear region without weakening native gu
     local j=rt.geometryJournal;j.paidPairVerified=true
     local cfg=RealismExtensionsConfig.modules
     cfg.TerrainControlledWriteTrial=true;cfg.TerrainRecovery=true;cfg.TerrainCausalRecovery=true
-    RealismExtensionsTerrainPassTracker.shadowCloseErrors=0
+    local tracker=RealismExtensionsTerrainPassTracker;tracker.shadowCloseErrors=0
+    local active=0
+    tracker.getDiagnostics=function()return {passActive=active,shadowCloseErrors=0} end
     local oldPlayer,oldManager,oldTranslation=g_localPlayer,g_farmlandManager,getWorldTranslation
     local pos=0
     g_localPlayer={getCurrentVehicle=function()return {rootNode=1} end}
@@ -1497,7 +1499,11 @@ print("local contact yield admits other clear region without weakening native gu
     while (c.count==0 or c.lease) and now<20000 do tick() end
     assert(c.count==1 and not c.lease and calls()==15 and A.cleanHandoff(c),A.copyStatus())
     local count=j.observationCount;assert(count>0)
-    pos=40
+    pos=40;active=1
+    for i=1,150 do tick() end
+    assert(A.copySession==s and not c.closed and calls()==15)
+    assert(s.handoffRequested and s.gate=="HANDOFF_WAIT_WORK_CLOSE")
+    active=0
     local deadline=now+6000
     while A.copySession==s and now<deadline do tick() end
     assert(c.closed and c.reason=="LOCAL_SCOPE_HANDOFF" and calls()==15 and j.observationCount==count and not j.quarantined)
@@ -1526,3 +1532,32 @@ print("local contact yield admits other clear region without weakening native gu
     A.reset();RealismExtensionsTerrainRuntime=nil;g_server=nil
 end)()
 print("continuous COPY clean scope handoff retains settled paid debt: OK")
+
+-- Focused handoff arbitration: an open pass never closes its observers;
+-- funded credit drains first, but blocked funded credit has a bounded wait.
+;(function()
+    local oldMission,oldPlayer,oldManager,oldTranslation=g_currentMission,g_localPlayer,g_farmlandManager,getWorldTranslation
+    local m={time=0,getFarmId=function()return 1 end};g_currentMission=m
+    g_localPlayer={getCurrentVehicle=function()return {rootNode=1} end}
+    getWorldTranslation=function()return 40,0,0 end
+    g_farmlandManager={getFarmlandIdAtWorldPosition=function()return 7 end,getFarmlandOwner=function()return 1 end}
+    local active,funded,closed=1,true,false
+    local j={observationCount=1,stats={}}
+    local c={j=j,expectedCount=1,entries={},valid=function()return true end,
+        idleJournal=function()return true end,hasFundedRecovery=function()return funded end,
+        close=function(self,why)closed=true;self.closed=true;self.reason=why;return true end}
+    local state={mission=m,armed=true};A.configuredCopy=state
+    local s={continuous=true,playtestState=state,mission=m,started=0,scope={x=0,z=0,farm=1,farmland=7,manager=g_farmlandManager},
+        tracker={getDiagnostics=function()return {passActive=active,shadowCloseErrors=0} end},rt={},j=j,planner={}}
+    A.copySession=s
+    assert(A.maybeHandoff(s,c,0) and not closed)
+    active=0
+    assert(A.maybeHandoff(s,c,1000) and not closed and s.handoffFundedSince==1000)
+    assert(A.maybeHandoff(s,c,2000) and not closed)
+    assert(A.maybeHandoff(s,c,30000) and not closed)
+    assert(A.maybeHandoff(s,c,31000) and closed and not state.armed)
+    assert(not A.copySession and j.observationCount==1)
+    A.configuredCopy=nil
+    g_currentMission,g_localPlayer,g_farmlandManager,getWorldTranslation=oldMission,oldPlayer,oldManager,oldTranslation
+end)()
+print("continuous handoff drains closed-pass funded recovery before bounded clean rollover: OK")

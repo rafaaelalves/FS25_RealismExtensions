@@ -12,6 +12,7 @@ A.COPY_SEARCH_MS=1800000
 A.COPY_POLL_MS=1000
 A.COPY_CANDIDATE_MS=30000
 A.COPY_CLEAR_MS=500
+A.HANDOFF_FUNDED_WAIT_MS=30000
 A.INTERVAL_MS=5000
 A.SCAN_LIMIT=32
 A.REGION_HINT_CAP=32
@@ -1044,18 +1045,39 @@ end
 -- and let a new coordinator reacquire references and fresh work credit.
 function A.maybeHandoff(s,c,now)
     if not s.continuous or not s.playtestState
-        or s.playtestState~=A.configuredCopy or s.playtestState.cancelled
-        or (s.handoffPoll and now-s.handoffPoll<1000) then return false end
+        or s.playtestState~=A.configuredCopy or s.playtestState.cancelled then return false end
+    if s.handoffPoll and now-s.handoffPoll<1000 then return s.handoffRequested==true end
     s.handoffPoll=now
     local x,z=controlledPosition(s.mission)
-    if not x then return false end
+    if not x then return s.handoffRequested==true end
     local distance=(x-s.scope.x)^2+(z-s.scope.z)^2
     local farm,parcel=farmAt(s.mission,s.scope.manager,x,z)
     local due=now-s.started>=A.COPY_SEARCH_MS
     if distance<18^2 and farm==s.scope.farm and parcel==s.scope.farmland and not due then
+        s.handoffRequested=nil;s.handoffFundedSince=nil
         return false
     end
-    if not A.cleanHandoff(c) then return false end
+    s.handoffRequested=true
+    -- c:step ran before this function: existing funded UP may continue,
+    -- but do not admit additional DOWN while draining the old region.
+    -- Never close an observer while a tracked agricultural pass is open.
+    local passes=s.tracker.getDiagnostics()
+    if type(passes)~="table" or passes.passActive~=0 or passes.shadowCloseErrors~=0 then
+        s.handoffFundedSince=nil
+        logCopy(s,"HANDOFF_WAIT_WORK_CLOSE")
+        return true
+    end
+    if not A.cleanHandoff(c) then return true end
+    if c:hasFundedRecovery() then
+        s.handoffFundedSince=s.handoffFundedSince or now
+        if now-s.handoffFundedSince<A.HANDOFF_FUNDED_WAIT_MS then
+            logCopy(s,"HANDOFF_DRAIN_FUNDED_RECOVERY")
+            return true
+        end
+        -- A blocked contact/foreign activity cannot hold the moving
+        -- scope forever. Discard only transient credit, never paid debt.
+        logCopy(s,"HANDOFF_FUNDED_WAIT_EXPIRED_SETTLED_DEBT_RETAINED")
+    end
     local state=s.playtestState
     local reason=due and "LOCAL_WINDOW_RENEWAL" or "LOCAL_SCOPE_HANDOFF"
     local safe=c:close(reason)
