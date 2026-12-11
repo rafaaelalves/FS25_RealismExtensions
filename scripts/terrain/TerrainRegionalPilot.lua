@@ -69,6 +69,7 @@ local function newPilot(o,careerRuntime)
             return nil,"PILOT_REENTRY_COPY_REQUIRED"
         end
     end
+    local multi=o.multiVertex==true
     local admission=RealismExtensionsTerrainCareerMainAdmission
     local session=admission and admission.copySession
     local deep=authoritative and multi and not fixture and coordinator~=nil
@@ -89,7 +90,6 @@ local function newPilot(o,careerRuntime)
     -- The planner and executor must use the same exact canonical q.
     q=f.hypothesisQuantumM
     end
-    local multi=o.multiVertex==true
     -- Recovery of already sealed deeper debt must remain possible under
     -- any explicit career COPY, even if the new DOWN profile is shallow.
     local maxVertexSteps=deep and P.DEEP_MAX_STEPS or 2
