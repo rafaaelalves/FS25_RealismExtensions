@@ -1462,3 +1462,53 @@ print("deep natural seam singleton, fixed completed neighbor and mixed reload/re
     A.reset();RealismExtensionsTerrainRuntime=nil;g_server=nil
 end)()
 print("local contact yield admits other clear region without weakening native guards: OK")
+
+-- Real coordinator lifecycle: parked paid debt survives scope renewal,
+-- no write on handoff, next local session uses a fresh immutable scope.
+;(function()
+    local rt,o,sync,calls=runtimeFixture()
+    o.planner=assert(RealismExtensionsTerrainAbsoluteHeightPlanner.new({unitM=1}))
+    rt.absoluteShadow=o.planner
+    local j=rt.geometryJournal;j.paidPairVerified=true
+    local cfg=RealismExtensionsConfig.modules
+    cfg.TerrainControlledWriteTrial=true;cfg.TerrainRecovery=true;cfg.TerrainCausalRecovery=true
+    RealismExtensionsTerrainPassTracker.shadowCloseErrors=0
+    local oldPlayer,oldManager,oldTranslation=g_localPlayer,g_farmlandManager,getWorldTranslation
+    local pos=0
+    g_localPlayer={getCurrentVehicle=function()return {rootNode=1} end}
+    getWorldTranslation=function()return pos,0,0 end
+    g_currentMission.getFarmId=function()return 1 end
+    g_farmlandManager={getFarmlandIdAtWorldPosition=function()return 7 end,
+        getFarmlandOwner=function()return 1 end}
+    RealismExtensionsLoadedContactRegistry.overlapsCircle=function()return false end
+    assert(A.authorizePlaytest(q,"COPY"))
+    assert(A.tryConfiguredCopy(rt,true))
+    local c=assert(P.currentCoordinator())
+    local s=assert(A.copySession);assert(s.continuous)
+    local e={available=true,supportWidthM=0.85,footprintLengthM=0.30,
+        dirX=1,dirZ=0,pathContinuity=true,sweptContacts=true}
+    for i=-2,12 do
+        assert(o.planner:observe("first:"..i,i*0.2,0,0.05,0,nil,e))
+    end
+    local now=0
+    local function tick()
+        now=now+16;g_currentMission.time=now;A.update(rt,true);sync()
+    end
+    while (c.count==0 or c.lease) and now<20000 do tick() end
+    assert(c.count==1 and not c.lease and calls()==15 and A.cleanHandoff(c),A.copyStatus())
+    local count=j.observationCount;assert(count>0)
+    pos=40
+    local deadline=now+6000
+    while A.copySession==s and now<deadline do tick() end
+    assert(c.closed and c.reason=="LOCAL_SCOPE_HANDOFF" and calls()==15 and j.observationCount==count and not j.quarantined)
+    deadline=now+10000
+    while not A.copySession and now<deadline do tick() end
+    local nextSession=assert(A.copySession)
+    assert(nextSession~=s and nextSession.scope.x==40 and s.scope.x==0 and calls()==15)
+    assert(A.beforeSave(true) and A.configuredCopy.pendingSave and not j.quarantined)
+    A.afterSave(false,nil);assert(A.configuredCopy.cancelled)
+    A.cancelPlaytest()
+    getWorldTranslation=oldTranslation;g_localPlayer=oldPlayer;g_farmlandManager=oldManager
+    A.reset();RealismExtensionsTerrainRuntime=nil;g_server=nil
+end)()
+print("continuous COPY clean scope handoff retains settled paid debt: OK")

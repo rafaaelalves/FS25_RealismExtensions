@@ -134,3 +134,31 @@ do
     g_server=nil
 end
 print("configured copy opt-in, exact identity and once per mission: OK")
+
+-- Save callback staging is not promotion. Only the exact pair read back
+-- from the authorized source can unlock fresh admission; cancel is final.
+do
+    local arm,scope=A.armCopy,A.makeLocalScope
+    local calls=0
+    A.armCopy=function()calls=calls+1;return true,"armed" end
+    A.makeLocalScope=function()return {} end
+    g_server={};g_currentMission={terrainRootNode=42,missionInfo={isValid=true,mapId="multi",savegameDirectory="clone"},time=0}
+    assert(A.authorizePlaytest(0.004,"COPY"))
+    assert(A.tryConfiguredCopy(rt2,true) and calls==1)
+    local state=A.configuredCopy
+    state.pendingSave={mission=g_currentMission}
+    A.afterSave(true,"pair2")
+    local result={pairStatus="MATCHED",reason="pair1"}
+    RealismExtensionsTerrainPersistence={assessSaveState=function()return result end}
+    g_currentMission.time=5000;assert(not A.tryConfiguredCopy(rt2,true) and calls==1)
+    result.reason="pair2"
+    g_currentMission.time=10000;assert(A.tryConfiguredCopy(rt2,true) and calls==2)
+    assert(not state.pendingSave)
+    state.pendingSave={mission=g_currentMission}
+    A.afterSave(false,nil)
+    g_currentMission.time=20000;assert(not A.tryConfiguredCopy(rt2,true) and state.cancelled)
+    A.cancelPlaytest();assert(not A.playtestPending())
+    A.armCopy,A.makeLocalScope=arm,scope
+    RealismExtensionsTerrainPersistence=nil;g_server=nil
+end
+print("playtest save promotion and cancellation: OK")

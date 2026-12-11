@@ -265,8 +265,10 @@ function Trial:consoleCommand(action,confirmation,extraConfirmation)
     if action=="careerstatus" then
         return speak(career and career.copyStatus() or "CAREER COPY UNAVAILABLE")
     end
+    if career and action=="cancel" and (career.active() or career.copyActive() or career.playtestPending()) then
+        career.cancelPlaytest();return speak("CAREER COPY STOPPED; explicit rearm required")
+    end
     if career and (career.active() or career.copyActive()) then
-        if action=="cancel" then career.beforeSave();return speak("CAREER COPY STOPPED; explicit rearm required") end
         if action=="status" then return speak(career.copyStatus()) end
         if action~="health" and action~="savestate" then
             return speak("CAREER COPY ACTIVE; careerStatus, health, saveState or cancel only")
@@ -278,7 +280,14 @@ function Trial:consoleCommand(action,confirmation,extraConfirmation)
         and action~="cancel" and action~="observe" then
         return speak("REGIONAL SEARCH ACTIVE; status or cancel only")
     end
-    if action=="careerauto" or action=="careerfixture" or action=="careermulti" or action=="careerdeep" then
+    if action=="careerplaytest" then
+        local core=RealismExtensionsCore
+        if not career or not core or core.geometryJournalLoadAttempted~=true or core.terrainCareerAdmissionFailed
+            or not Trial.isSinglePlayer() then return speak("CAREER PLAYTEST CONTEXT_REQUIRED") end
+        Trial:consoleCommand("probe")
+        local ran,ok,why=pcall(career.authorizePlaytest,tonumber(confirmation),extraConfirmation)
+        return speak(ran and why or ("CAREER PLAYTEST REFUSED "..tostring(ok)))
+    elseif action=="careerauto" or action=="careerfixture" or action=="careermulti" or action=="careerdeep" then
         local q=tonumber(confirmation)
         local core=RealismExtensionsCore
         if not career or extraConfirmation~="COPY" or not finite(q) or q<0.003 or q>0.006
@@ -698,7 +707,7 @@ function Trial:consoleCommand(action,confirmation,extraConfirmation)
             "ONE-SHOT ARMED ONLY near x=%.3f z=%.3f (wheel center within %.2fm). One <=3mm, <=0.60m-radius LOWER, then auto-disarm. COPIED SAVE ONLY.",
             mark.x,mark.z,Trial.MAX_MARK_OFFSET_M))
     end
-    return speak("Usage: reTerrainTrial [status|saveState|health [FULL|QUIET]|rebaseline BACKUP|persistDown <q_m> COPY|persistUp COPY|persistCheck|collisionMain [label]|collisionLag <q_m> COPY|collisionLagStatus|fineAuto|fineBegin|fineEnd|probe|arm|calibrate|absoluteCheck|absoluteStep <quantum_m> COPY|absoluteRoundTrip <quantum_m> COPY|absoluteStageDown <quantum_m> COPY|absoluteStageUp <quantum_m> COPY|projection|patchPlan <candidate_q_m> <max_added_gradient>|patchReconcile <candidate_q_m> <max_added_gradient>|workedCredit <candidate_q_m>|workedPlan <candidate_q_m> <max_gradient>|workedStart <quantum_m> COPY|workedStartFull <quantum_m> COPY|workedStartSettled <quantum_m> COPY|workedAuto <quantum_m> COPY|careerAuto <map_quantum_m> COPY (owned parcel, 30m from controlled vehicle)|careerFixture <map_quantum_m> COPY (synthetic local recovery only)|careerMulti <map_quantum_m> COPY (local multi-region research)|careerDeep <map_quantum_m> COPY (up to 5 supported steps per vertex)|careerStatus|regionalAuto <map_quantum_m> COPY|regionalStatus|workedStatus|workedApply COPY|workedApplySettled COPY|patchRoundTrip <candidate_q_m> COPY|settledPatch <candidate_q_m> COPY|settledPatchStatus|absolutePersist COPY|absoluteVerify|contact|lattice [heightScale]|cancel]")
+    return speak("Usage: reTerrainTrial [status|saveState|health [FULL|QUIET]|rebaseline BACKUP|persistDown <q_m> COPY|persistUp COPY|persistCheck|collisionMain [label]|collisionLag <q_m> COPY|collisionLagStatus|fineAuto|fineBegin|fineEnd|probe|arm|calibrate|absoluteCheck|absoluteStep <quantum_m> COPY|absoluteRoundTrip <quantum_m> COPY|absoluteStageDown <quantum_m> COPY|absoluteStageUp <quantum_m> COPY|projection|patchPlan <candidate_q_m> <max_added_gradient>|patchReconcile <candidate_q_m> <max_added_gradient>|workedCredit <candidate_q_m>|workedPlan <candidate_q_m> <max_gradient>|workedStart <quantum_m> COPY|workedStartFull <quantum_m> COPY|workedStartSettled <quantum_m> COPY|workedAuto <quantum_m> COPY|careerAuto <map_quantum_m> COPY (owned parcel, 30m from controlled vehicle)|careerFixture <map_quantum_m> COPY (synthetic local recovery only)|careerMulti <map_quantum_m> COPY (local multi-region research)|careerDeep <map_quantum_m> COPY (up to 5 supported steps per vertex)|careerPlaytest <map_quantum_m> COPY (continuous copied-save gameplay)|careerStatus|regionalAuto <map_quantum_m> COPY|regionalStatus|workedStatus|workedApply COPY|workedApplySettled COPY|patchRoundTrip <candidate_q_m> COPY|settledPatch <candidate_q_m> COPY|settledPatchStatus|absolutePersist COPY|absoluteVerify|contact|lattice [heightScale]|cancel]")
 end
 
 function Trial.installCommands()
@@ -708,7 +717,7 @@ function Trial.installCommands()
     end
     addConsoleCommand("reTerrainTrial",
         "Protected RE terrain A/B test: observe, additive or isolated absolute diagnostic",
-        "consoleCommand",Trial,"[status|saveState|health [FULL|QUIET]|rebaseline BACKUP|persistDown <q_m> COPY|persistUp COPY|persistCheck|collisionMain [label]|collisionLag <q_m> COPY|collisionLagStatus|fineAuto|fineBegin|fineEnd|probe|arm|calibrate|absoluteCheck|absoluteStep <quantum_m> COPY|absoluteRoundTrip <quantum_m> COPY|absoluteStageDown <quantum_m> COPY|absoluteStageUp <quantum_m> COPY|projection|patchPlan <candidate_q_m> <max_added_gradient>|patchReconcile <candidate_q_m> <max_added_gradient>|workedCredit <candidate_q_m>|workedPlan <candidate_q_m> <max_gradient>|workedStart <quantum_m> COPY|workedStartFull <quantum_m> COPY|workedStartSettled <quantum_m> COPY|workedAuto <quantum_m> COPY|careerAuto <map_quantum_m> COPY (owned parcel, 30m from controlled vehicle)|careerFixture <map_quantum_m> COPY (synthetic local recovery only)|careerMulti <map_quantum_m> COPY (local multi-region research)|careerDeep <map_quantum_m> COPY (up to 5 supported steps per vertex)|careerStatus|regionalAuto <map_quantum_m> COPY|regionalStatus|workedStatus|workedApply COPY|workedApplySettled COPY|patchRoundTrip <candidate_q_m> COPY|settledPatch <candidate_q_m> COPY|settledPatchStatus|absolutePersist COPY|absoluteVerify|contact|lattice [heightScale]|cancel]")
+        "consoleCommand",Trial,"[status|saveState|health [FULL|QUIET]|rebaseline BACKUP|persistDown <q_m> COPY|persistUp COPY|persistCheck|collisionMain [label]|collisionLag <q_m> COPY|collisionLagStatus|fineAuto|fineBegin|fineEnd|probe|arm|calibrate|absoluteCheck|absoluteStep <quantum_m> COPY|absoluteRoundTrip <quantum_m> COPY|absoluteStageDown <quantum_m> COPY|absoluteStageUp <quantum_m> COPY|projection|patchPlan <candidate_q_m> <max_added_gradient>|patchReconcile <candidate_q_m> <max_added_gradient>|workedCredit <candidate_q_m>|workedPlan <candidate_q_m> <max_gradient>|workedStart <quantum_m> COPY|workedStartFull <quantum_m> COPY|workedStartSettled <quantum_m> COPY|workedAuto <quantum_m> COPY|careerAuto <map_quantum_m> COPY (owned parcel, 30m from controlled vehicle)|careerFixture <map_quantum_m> COPY (synthetic local recovery only)|careerMulti <map_quantum_m> COPY (local multi-region research)|careerDeep <map_quantum_m> COPY (up to 5 supported steps per vertex)|careerPlaytest <map_quantum_m> COPY (continuous copied-save gameplay)|careerStatus|regionalAuto <map_quantum_m> COPY|regionalStatus|workedStatus|workedApply COPY|workedApplySettled COPY|patchRoundTrip <candidate_q_m> COPY|settledPatch <candidate_q_m> COPY|settledPatchStatus|absolutePersist COPY|absoluteVerify|contact|lattice [heightScale]|cancel]")
     Trial.commandsInstalled=true
     return true
 end

@@ -294,8 +294,30 @@ local function stopCopy(why)
         A.copySession=nil
     end
 end
-function A.beforeSave()
+-- A continuous session may renew ONLY when all observers are parked
+-- and no native lease, unsettled footprint or foreign ledger delta exists.
+function A.cleanHandoff(c)
+    if not c or c.closed or c.lease or not c:valid() or not c:idleJournal()
+        or c.j.observationCount~=c.expectedCount then return false end
+    for _,e in pairs(c.entries) do
+        local p=e.pilot
+        if p.state~="WAIT_WORK" or p.sequence or p.unsettledFootprint then return false end
+    end
+    return true
+end
+function A.beforeSave(isSave)
     local c=regionalCoordinator()
+    local s=A.copySession
+    local state=A.configuredCopy
+    -- An actual save may permit later reactivation, but only for an
+    -- idle verified continuous session and after promoted pair readback.
+    if state and state.mission==g_currentMission then
+        state.pendingSave=nil
+        if isSave==true and s and s.playtestState==state and s.continuous
+            and A.cleanHandoff(c) then
+            state.pendingSave={id=nil,mission=state.mission}
+        else state.armed=true;state.cancelled=true end
+    end
     local coordinatorSafe=not c or c:close("CAREER_SAVE_INTERRUPTED_COORDINATOR")
     stopCopy("SAVE_OR_CANCEL_REARM_REQUIRED")
     local t=A.transaction
@@ -304,6 +326,17 @@ function A.beforeSave()
     A.lastTransaction=t.pilot:status()
     A.transaction=nil
     return coordinatorSafe and not t.pilot.j.quarantined
+end
+function A.afterSave(pairSaved,id)
+    local state=A.configuredCopy
+    if not state or not state.pendingSave then return end
+    if pairSaved~=true or type(id)~="string" or id=="" then
+        state.pendingSave=nil;state.cancelled=true;state.armed=true
+        print("RE Terrain Career Playtest | SAVE_PAIR_REFUSED; no automatic rearm")
+        return
+    end
+    state.pendingSave.id=id
+    print("RE Terrain Career Playtest | WAIT_PROMOTED_PAIR "..id)
 end
 function A.reset()
     if A.active() or A.copySession then A.beforeSave() end
@@ -548,6 +581,14 @@ local function copyContext(s)
     local cfg=RealismExtensionsConfig and RealismExtensionsConfig.modules
     local tr,cal,regional=RealismExtensionsTerrainControlledWriteTrial,
         RealismExtensionsTerrainAbsoluteSetterCalibration,RealismExtensionsTerrainRegionalSession
+    local state=s.playtestState
+    local authorization=state and state.authorization
+    local configured=RealismExtensionsConfig and RealismExtensionsConfig.terrainCareerPlaytest
+    if state and (state.cancelled or state~=A.configuredCopy or not authorization
+        or (authorization~=configured and authorization~=A.playtestAuthorization)
+        or authorization.enabled~=true or authorization.confirmation~="COPY"
+        or authorization.mapId~=s.map or authorization.savegameDirectory~=s.directory
+        or authorization.quantumM~=s.q) then return false end
     return m==s.mission and m.missionInfo==s.info and s.info.isValid==true
         and s.info.mapId==s.map and s.info.savegameDirectory==s.directory
         and m.terrainRootNode==s.terrain and finite(m.time) and m.time>=s.lastClock
@@ -746,7 +787,9 @@ local function multiSearch(s,c,rt,loaded)
         c:close("MULTI_CONTEXT_CHANGED");stopCopy(c.reason);return
     end
     local now=s.mission.time
-    if now-s.started>A.COPY_SEARCH_MS then c:close("MULTI_SESSION_TIMEOUT");stopCopy(c.reason);return end
+    -- Configured continuous mode does not renew an in-flight lease.
+    -- Its existing per-pilot clock and settlement limits still apply.
+    if not s.continuous and now-s.started>A.COPY_SEARCH_MS then c:close("MULTI_SESSION_TIMEOUT");stopCopy(c.reason);return end
     s.lastClock=now
     if not s.accessChecked or now-s.accessChecked>=1000 then
         s.accessChecked=now
@@ -782,6 +825,7 @@ local function multiSearch(s,c,rt,loaded)
     local wasLeased=c.lease~=nil
     local ran,why=c:step(now)
     if not ran or c.closed then stopCopy(c.reason or why);return end
+    if s.continuous and A.maybeHandoff(s,c,now) then return end
     local progress=table.concat({s.j.stats.mainSettledDownSteps or 0,
         s.j.stats.mainSettledUpSteps or 0,c.stats.completed,c.stats.expired},":")
     if s.lastProgress~=progress or not s.lastStatusMs or now-s.lastStatusMs>=30000 then
@@ -989,14 +1033,69 @@ function A.copyStatus()
         v and v.workCreditedVertices or 0,v and v.workRejectedCredits or 0,
         (v and v.remainingMs or 0)/1000)..scopeLabel
 end
--- Copied-save gameplay adapter: reuses exactly the existing multi-deep
--- admission and never grants a new writer, wider scope or persisted lease.
--- A configured assertion is not proof of a clone. Only one successful
--- activation per mission; save, cancel, timeout or failure do not rearm.
+-- Fresh local scope: never mutate a captured scope or transfer native
+-- authority. Close parked observers, retain only settled journal debt,
+-- and let a new coordinator reacquire references and fresh work credit.
+function A.maybeHandoff(s,c,now)
+    if not s.continuous or not s.playtestState
+        or s.playtestState~=A.configuredCopy or s.playtestState.cancelled
+        or (s.handoffPoll and now-s.handoffPoll<1000) then return false end
+    s.handoffPoll=now
+    local x,z=controlledPosition(s.mission)
+    if not x then return false end
+    local distance=(x-s.scope.x)^2+(z-s.scope.z)^2
+    local farm,parcel=farmAt(s.mission,s.scope.manager,x,z)
+    local due=now-s.started>=A.COPY_SEARCH_MS
+    if distance<18^2 and farm==s.scope.farm and parcel==s.scope.farmland and not due then
+        return false
+    end
+    if not A.cleanHandoff(c) then return false end
+    local state=s.playtestState
+    local reason=due and "LOCAL_WINDOW_RENEWAL" or "LOCAL_SCOPE_HANDOFF"
+    local safe=c:close(reason)
+    stopCopy(reason)
+    if safe and not s.j.quarantined and not s.rt.nativeDamageQuarantined then
+        state.armed=false;state.lastPoll=now;state.handoffs=(state.handoffs or 0)+1
+        print("RE Terrain Career Playtest | "..reason.." settled debt retained; fresh local admission required")
+    else state.cancelled=true end
+    return true
+end
+-- Session-only explicit authorization, pinned to this exact mission and
+-- path. No ZIP edits, inferred copy, persistent opt-in or automatic
+-- activation on the original career. A reload requires a new assertion
+-- unless the owner separately configured the exact copied-save path.
+function A.authorizePlaytest(q,confirmation)
+    local m=g_currentMission
+    local info=m and m.missionInfo
+    if confirmation~="COPY" or not finite(q) or q<0.003 or q>0.006
+        or not info or info.isValid~=true or type(info.mapId)~="string" or info.mapId==""
+        or type(info.savegameDirectory)~="string" or info.savegameDirectory==""
+        or info.savegameDirectory:lower():match("tempsavegame[/\\]*$")
+        or g_server==nil or info.isMultiplayer==true
+        or (m.missionDynamicInfo and m.missionDynamicInfo.isMultiplayer==true)
+        or A.active() or A.copyActive() then return false,"PLAYTEST_COPY_CONTEXT_REQUIRED" end
+    A.playtestAuthorization={mission=m,enabled=true,continuous=true,confirmation="COPY",
+        mapId=info.mapId,savegameDirectory=info.savegameDirectory,quantumM=q}
+    A.configuredCopy=nil
+    return true,"PLAYTEST COPY AUTHORIZED; wait for owned field and verified pair; cancel disables; reassert after reload"
+end
+function A.playtestPending()
+    local s=A.configuredCopy
+    local auth=A.playtestAuthorization
+    return (auth and auth.mission==g_currentMission and not (s and s.cancelled))
+        or (s and s.mission==g_currentMission and not s.cancelled and (s.pendingSave or not s.armed))
+end
+function A.cancelPlaytest()
+    local s=A.configuredCopy
+    if s and s.mission==g_currentMission then s.cancelled=true;s.armed=true;s.pendingSave=nil end
+    A.playtestAuthorization=nil
+    A.beforeSave()
+end
 function A.tryConfiguredCopy(rt,loaded)
     local m=g_currentMission
     local info=m and m.missionInfo
     local cfg=RealismExtensionsConfig and RealismExtensionsConfig.terrainCareerPlaytest
+    if A.playtestAuthorization and A.playtestAuthorization.mission==m then cfg=A.playtestAuthorization end
     if not cfg or cfg.enabled~=true or cfg.confirmation~="COPY"
         or type(cfg.mapId)~="string" or cfg.mapId==""
         or type(cfg.savegameDirectory)~="string" or cfg.savegameDirectory==""
@@ -1007,8 +1106,22 @@ function A.tryConfiguredCopy(rt,loaded)
         or g_server==nil or loaded~=true then return false end
     local state=A.configuredCopy
     if not state or state.mission~=m then
-        state={mission=m,lastPoll=nil,armed=false,attempts=0}
+        state={mission=m,lastPoll=nil,armed=false,attempts=0,authorization=cfg}
         A.configuredCopy=state
+    end
+    if state.authorization~=cfg or state.cancelled then return false end
+    if state.pendingSave then
+        if not state.pendingSave.id or (state.savePoll and m.time-state.savePoll<5000) then return false end
+        state.savePoll=m.time
+        local persistence=RealismExtensionsTerrainPersistence
+        local ok,assessment
+        if persistence and persistence.assessSaveState then
+            ok,assessment=pcall(persistence.assessSaveState,info)
+        end
+        if not ok or not assessment or assessment.pairStatus~="MATCHED"
+            or assessment.reason~=state.pendingSave.id then return false end
+        state.pendingSave=nil;state.armed=false
+        print("RE Terrain Career Playtest | PROMOTED_PAIR_MATCH; fresh admission required")
     end
     if state.armed or state.attempts>=120 or A.active() or A.copyActive()
         or (state.lastPoll and m.time-state.lastPoll<5000) then return false end
@@ -1023,7 +1136,11 @@ function A.tryConfiguredCopy(rt,loaded)
     local ok,why=A.armCopy(rt,loaded,cfg.quantumM,cfg.confirmation,true,false,true,true)
     if ok then
         state.armed=true
-        print("RE Terrain Career Playtest | CONFIGURED_COPY_ARMED one local session; no rearm after save/cancel")
+        if A.copySession then
+            A.copySession.playtestState=state
+            A.copySession.continuous=cfg.continuous==true
+        end
+        print("RE Terrain Career Playtest | CONFIGURED_COPY_ARMED continuous="..tostring(cfg.continuous==true))
         return true
     end
     if state.lastReason~=why then

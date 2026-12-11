@@ -1352,7 +1352,7 @@ addModEventListener(RealismExtensionsCore)
 
 function RealismExtensionsCore.saveToXMLFile(missionInfo)
     local career=RealismExtensionsTerrainCareerMainAdmission
-    if career then career.beforeSave() end
+    if career then career.beforeSave(true) end
     local researchCal=RealismExtensionsTerrainAbsoluteSetterCalibration
     if researchCal and researchCal.abortSettledPatch then researchCal.abortSettledPatch("SAVE_CALLBACK_INTERRUPTED_RESEARCH") end
     if researchCal and researchCal.abortWorkedSettled then researchCal.abortWorkedSettled("SAVE_CALLBACK_INTERRUPTED_WORKED_SETTLEMENT") end
@@ -1371,6 +1371,7 @@ function RealismExtensionsCore.saveToXMLFile(missionInfo)
     local persistence=RealismExtensionsTerrainPersistence
     local rt=RealismExtensionsTerrainRuntime
     local pairSaved=false
+    local pairId=nil
     if requiresGeometry then
         -- Check the loaded source as well as the actual callback path.
         -- GIANTS save remains independent. Refused staging is marked so
@@ -1378,7 +1379,7 @@ function RealismExtensionsCore.saveToXMLFile(missionInfo)
         local ok,detail,geoCount,unknown,id,mode=persistence.saveSession(
             missionInfo,rt.history,rt.geometryJournal,true)
         if ok then
-            pairSaved=true
+            pairSaved=true;pairId=id
             RealismExtensionsDiagnostics.info(string.format(
                 "TerrainSavePair | MATCHED id=%s history=%d geometry=%d unknown=%d pathMode=%s",
                 tostring(id),detail or 0,geoCount or 0,unknown or 0,tostring(mode)))
@@ -1395,6 +1396,7 @@ function RealismExtensionsCore.saveToXMLFile(missionInfo)
             RealismExtensionsDiagnostics.warn("terrain history not saved: "..tostring(detail))
         end
     end
+    if career and career.afterSave then career.afterSave(pairSaved,pairId) end
     -- Experimental-only persistence witness. Nothing is written unless a
     -- specific post-calibration cloned-save confirmation was explicitly
     -- armed by the player, in a singleplayer save.

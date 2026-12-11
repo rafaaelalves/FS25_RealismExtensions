@@ -47,6 +47,7 @@ RealismExtensionsConfig = {
     -- MAIN quantum; no setting is enabled or populated by default.
     terrainCareerPlaytest = {
         enabled = false,
+        continuous = true,
         confirmation = "",
         mapId = "",
         savegameDirectory = "",
