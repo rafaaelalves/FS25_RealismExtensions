@@ -4,7 +4,9 @@
 -- permission. A prepared snapshot expires at the end of inspection.
 RealismExtensionsTerrainCareerMainAdmission=RealismExtensionsTerrainCareerMainAdmission or {}
 local A=RealismExtensionsTerrainCareerMainAdmission
-A.VERSION=10
+A.VERSION=11
+A.LOCAL_CONTACT_YIELD_MS=2500
+A.LOCAL_CONTACT_RETRY_MS=5000
 A.COPY_LOCAL_RADIUS_M=30
 A.COPY_SEARCH_MS=1800000
 A.COPY_POLL_MS=1000
@@ -28,7 +30,7 @@ local Scheduler={}
 function A.newRegionalScheduler()
     return setmetatable({entries={},count=0,serial=0,lastLane="LIVE",
         stats={offered=0,duplicates=0,full=0,expired=0,visited=0,live=0,saved=0,
-            blocked=0,recovery=0,fresh=0,retired=0,replaced=0}}, {__index=Scheduler})
+            blocked=0,recovery=0,fresh=0,retired=0,replaced=0,contactYields=0}}, {__index=Scheduler})
 end
 function Scheduler:remove(k)
     if self.entries[k] then self.entries[k]=nil;self.count=self.count-1 end
@@ -99,12 +101,22 @@ function Scheduler:pick(now)
     end
     return e
 end
+function Scheduler:hasDueOther(e,now,eligible)
+    for _,other in pairs(self.entries) do
+        if other~=e and other.dueMs<=now and now-other.seenMs<A.REGION_HINT_TTL_MS
+            and (not eligible or eligible(other)) then return true end
+    end
+    return false
+end
 function Scheduler:review(e,result,report,now)
     if not e or self.entries[e.key]~=e then return false end
     -- Only scalar diagnosis survives; a new notification must not bypass
     -- cooldown, and a previous success is never an execution permit.
     e.lastState=result.state;e.lastReason=result.reason;e.lastReviewedMs=now
-    if result.state=="BLOCKED" then
+    if result.state=="WAIT_LOCAL_CONTACT" then
+        self.stats.contactYields=self.stats.contactYields+1
+        e.dueMs=now+A.LOCAL_CONTACT_RETRY_MS
+    elseif result.state=="BLOCKED" then
         self.stats.blocked=self.stats.blocked+1;e.dueMs=now+30000
     elseif result.state=="RECOVERY_REFERENCE_READY" then
         self.stats.recovery=self.stats.recovery+1;e.lane="SAVED";e.dueMs=now+15000
@@ -275,6 +287,7 @@ local function stopCopy(why)
         A.lastCopy={state="STOPPED",reason=why,checked=s.checked,refused=s.refused,
             region=s.region,mode=s.mode,scope=s.scope,fixture=s.fixture,skipped=s.skipped or 0,
             multi=s.multi,stats=s.coordinator and s.coordinator.stats or nil,
+            contactYields=s.scheduler and s.scheduler.stats.contactYields or 0,
             settledDown=s.multi and ((s.j.stats.mainSettledDownSteps or 0)-s.startDown) or nil,
             settledUp=s.multi and ((s.j.stats.mainSettledUpSteps or 0)-s.startUp) or nil}
         if s.scope and s.planner.regionalScope==s.scope then s.planner.regionalScope=nil end
@@ -777,7 +790,7 @@ local function multiSearch(s,c,rt,loaded)
     end
     -- Do not inherit a candidate's clear interval across other leases.
     if wasLeased or c.lease or c.count>=RealismExtensionsTerrainRegionalPilot.MAX_REGIONAL_OBSERVERS then
-        s.clearSince=nil;s.clearCounts=nil;return
+        s.clearSince=nil;s.clearCounts=nil;s.contactWaitSince=nil;return
     end
     if s.candidate and now-s.selectedMs>A.COPY_CANDIDATE_MS then
         scheduler:review(s.candidate,{state="BLOCKED",reason="CANDIDATE_EXPIRED"},nil,now)
@@ -789,7 +802,7 @@ local function multiSearch(s,c,rt,loaded)
         local e=scheduler:pick(now)
         if not e then return end
         if registered(e.ix,e.iz) then scheduler:remove(e.key);return end
-        s.candidate=e;s.selectedMs=now;s.clearSince=nil;s.clearCounts=nil
+        s.candidate=e;s.selectedMs=now;s.clearSince=nil;s.clearCounts=nil;s.contactWaitSince=nil
         s.checked=s.checked+1
     end
     local e=s.candidate
@@ -806,10 +819,25 @@ local function multiSearch(s,c,rt,loaded)
     local F=RealismExtensionsTerrainRegionalPreflight
     local ctx=F.runtimeContext(rt,s.tracker.getDiagnostics())
     if not ctx.trialIdle or not ctx.workIdle or not ctx.writerIdle or not ctx.observersIntact()
-        or not c:idleJournal() or not ctx.contactClear
-        or not ctx.contactClear(e.ix*s.unit,e.iz*s.unit,6*s.unit,now) then
-        s.clearSince=nil;logCopy(s,"MULTI WAIT_CLEAR "..e.key);return
+        or not c:idleJournal() or not ctx.contactClear then
+        s.clearSince=nil;s.contactWaitSince=nil
+        logCopy(s,"MULTI WAIT_GLOBAL_IDLE "..e.key);return
     end
+    if not ctx.contactClear(e.ix*s.unit,e.iz*s.unit,6*s.unit,now) then
+        s.clearSince=nil;s.clearCounts=nil
+        s.contactWaitSince=s.contactWaitSince or now
+        -- A parked vehicle near one candidate is not a global work or
+        -- native-writer conflict. Release only the coordinate hint,
+        -- never a native lease, after bounded local waiting.
+        if now-s.contactWaitSince>=A.LOCAL_CONTACT_YIELD_MS
+            and scheduler:hasDueOther(e,now,function(other)return not registered(other.ix,other.iz) end) then
+            scheduler:review(e,{state="WAIT_LOCAL_CONTACT",reason="LOCAL_CONTACT_YIELD"},nil,now)
+            s.candidate=nil;s.contactWaitSince=nil
+            logCopy(s,"MULTI YIELD_LOCAL_CONTACT "..e.key);return
+        end
+        logCopy(s,"MULTI WAIT_LOCAL_CONTACT "..e.key);return
+    end
+    s.contactWaitSince=nil
     local counts=table.concat({s.tracker.started,s.qStats.submissions,s.sStats.directSubmissions,s.sStats.queueSubmissions},":")
     if not s.clearSince or counts~=s.clearCounts then s.clearSince=now;s.clearCounts=counts;return end
     if now-s.clearSince<A.COPY_CLEAR_MS then return end
@@ -893,17 +921,17 @@ function A.copyStatus()
         end
         table.sort(regions)
         local scope=s.scope
-        return string.format("CAREER COPY %s state=%s gate=%s anchor=(%.2f,%.2f) radius=%.0fm farm=%d parcel=%d observers=%d lease=%s roster=%d checked=%d refused=%d skipped=%d completed=%d reacquired=%d deferred=%d expired=%d settledDown=%d settledUp=%d remainingSec=%.0f regions=[%s]",
+        return string.format("CAREER COPY %s state=%s gate=%s anchor=(%.2f,%.2f) radius=%.0fm farm=%d parcel=%d observers=%d lease=%s roster=%d checked=%d refused=%d skipped=%d completed=%d reacquired=%d deferred=%d expired=%d contactYields=%d settledDown=%d settledUp=%d remainingSec=%.0f regions=[%s]",
             s.mode,c.closed and "STOPPED" or "ACTIVE",s.gate or "-",scope.x,scope.z,scope.radius,scope.farm,scope.farmland,
             c.count,c.lease and c.lease.pilot.region.region or "-",s.scheduler.count,s.checked,s.refused,s.skipped,
-            c.stats.completed,c.stats.reacquired,c.stats.deferred,c.stats.expired,
+            c.stats.completed,c.stats.reacquired,c.stats.deferred,c.stats.expired,s.scheduler.stats.contactYields,
             (s.j.stats.mainSettledDownSteps or 0)-s.startDown,(s.j.stats.mainSettledUpSteps or 0)-s.startUp,
             math.max(0,A.COPY_SEARCH_MS-(s.lastClock-s.started))/1000,table.concat(regions,"; "))
     end
     if not s and A.lastCopy and A.lastCopy.multi then
         local last=A.lastCopy
-        return string.format("CAREER COPY %s state=STOPPED reason=%s checked=%d refused=%d completed=%d settledDown=%d settledUp=%d",
-            last.mode or "MULTI_LOCAL",last.reason,last.checked,last.refused,last.stats and last.stats.completed or 0,last.settledDown or 0,last.settledUp or 0)
+        return string.format("CAREER COPY %s state=STOPPED reason=%s checked=%d refused=%d completed=%d contactYields=%d settledDown=%d settledUp=%d",
+            last.mode or "MULTI_LOCAL",last.reason,last.checked,last.refused,last.stats and last.stats.completed or 0,last.contactYields or 0,last.settledDown or 0,last.settledUp or 0)
     end
     local t=A.transaction
     local last=A.lastCopy

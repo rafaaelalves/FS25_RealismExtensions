@@ -1355,8 +1355,110 @@ print("model-driven regional lifecycle with real tillage profiles: OK")
     recover(p,v)
     assert(calls()==8 and j.observationCount==0 and j.recoveryFenceCount==2 and c.stats.completed==2)
     assert(j.recoveryFences[oldKey]==oldFence)
+    -- Actual export/import: both completed fences survive. A new
+    -- planner must discard pre-discovery demand and demand a new epoch.
+    assert(A.beforeSave() and not j.quarantined)
+    local oldJournal=j
+    local snapshot=assert(j:exportSnapshot())
+    local loaded=J.new(999,{unitM=1,sample=function(x,z)return oldJournal:getHeight(x,z)end})
+    assert(loaded:importSnapshot(snapshot));loaded.paidPairVerified=true
+    j=loaded;rt.geometryJournal=loaded
+    o.planner=assert(RealismExtensionsTerrainAbsoluteHeightPlanner.new({unitM=1}))
+    rt.absoluteShadow=o.planner
+    local fixedKey=v.key
+    local fixedFence=j.recoveryFences[fixedKey]
+    local repeatX=other==2 and 3 or 2
+    assert(A.armCopy(rt,true,0.0038910505836576,"COPY",true,false,true,true))
+    c=assert(P.currentCoordinator())
+    for i=-5,5 do assert(o.planner:observe("stale:"..i,repeatX+i*0.1,0,0.06,0,nil,e)) end
+    untilCondition(function()return o.planner.completedEpochCount==2 end)
+    for i=1,200 do tick() end
+    assert(calls()==8 and c.count==0)
+    for i=-5,5 do
+        assert(o.planner:observe("reload:"..i,repeatX+i*0.1,0,0.02,0.08,nil,e).state=="POST_COMPLETION_BASELINE")
+    end
+    for i=-5,5 do assert(o.planner:observe("reload:"..i,repeatX+i*0.1,0,0.06,0,nil,e)) end
+    p,v=pilot()
+    assert(v.key==oldKey and p.reentry and p.grid[fixedKey].fixedCompleted and calls()==10)
+    assert(j.stats.mainReentryDownSteps==1 and j.recoveryFences[fixedKey]==fixedFence)
+    work(v);untilCondition(function()return p.recoverySettled==1 and not c.lease end)
+    assert(J.validPaidPartial(j.recoveryFences[oldKey]) and calls()==11)
+    -- Save midway through this mixed regional lifecycle, then recover
+    -- only the remaining exact quantum on the normal shallow profile.
+    assert(A.beforeSave() and not j.quarantined)
+    local old2=j
+    loaded=J.new(999,{unitM=1,sample=function(x,z)return old2:getHeight(x,z)end})
+    assert(loaded:importSnapshot(assert(j:exportSnapshot())));loaded.paidPairVerified=true
+    j=loaded;rt.geometryJournal=loaded
+    rt.absoluteShadow=assert(RealismExtensionsTerrainAbsoluteHeightPlanner.new({unitM=1}))
+    fixedFence=j.recoveryFences[fixedKey]
+    assert(A.armCopy(rt,true,q,"COPY",true,false,true))
+    c=assert(P.currentCoordinator())
+    untilCondition(function()return c.count==1 and not c.lease end)
+    for _,row in pairs(c.entries) do p=row.pilot end
+    assert(p.resumed and #p.selected==1 and p.limit==1 and calls()==11)
+    v=p.selected[1]
+    assert(v.key==oldKey and not p.work.previewCredit(j,v.key,q))
+    work(v);untilCondition(function()return c.count==0 end)
+    assert(calls()==12 and j.observationCount==0 and j.recoveryFenceCount==2)
+    assert(j.recoveryFences[fixedKey]==fixedFence and J.validPaidCompleted(j.recoveryFences[oldKey]))
     assert(A.beforeSave() and not j.quarantined)
     getWorldTranslation=oldTranslation;g_localPlayer=oldPlayer;g_farmlandManager=oldManager
     A.reset();RealismExtensionsTerrainRuntime=nil;g_server=nil
 end)()
-print("deep natural seam singleton and fixed completed neighbor lifecycle: OK")
+print("deep natural seam singleton, fixed completed neighbor and mixed reload/reentry lifecycle: OK")
+
+-- A blocked candidate may yield the hint, not a native lease or
+-- geometry permission. Another distant clear region can progress.
+;(function()
+    local rt,o,sync,calls=runtimeFixture()
+    o.planner=assert(RealismExtensionsTerrainAbsoluteHeightPlanner.new({unitM=1}))
+    rt.absoluteShadow=o.planner
+    local j=rt.geometryJournal;j.paidPairVerified=true
+    local cfg=RealismExtensionsConfig.modules
+    cfg.TerrainControlledWriteTrial=true;cfg.TerrainRecovery=true;cfg.TerrainCausalRecovery=true
+    local tracker=RealismExtensionsTerrainPassTracker;tracker.shadowCloseErrors=0
+    local oldPlayer,oldManager,oldTranslation=g_localPlayer,g_farmlandManager,getWorldTranslation
+    local blocked=true
+    g_localPlayer={getCurrentVehicle=function()return {rootNode=1} end}
+    getWorldTranslation=function()return 10,0,0 end
+    g_currentMission.getFarmId=function()return 1 end
+    g_farmlandManager={getFarmlandIdAtWorldPosition=function()return 7 end,
+        getFarmlandOwner=function()return 1 end}
+    RealismExtensionsLoadedContactRegistry.overlapsCircle=function(x,z,r,now)
+        return blocked and x<9
+    end
+    assert(A.armCopy(rt,true,q,"COPY",true,false,true,true))
+    local c=assert(P.currentCoordinator())
+    local e={available=true,supportWidthM=0.85,footprintLengthM=0.30,
+        dirX=1,dirZ=0,pathContinuity=true,sweptContacts=true}
+    for i=-2,12 do
+        assert(o.planner:observe("waitA:"..i,i*0.2,0,0.05,0,nil,e))
+    end
+    local now=0
+    local function tick()
+        now=now+16;g_currentMission.time=now;A.update(rt,true);sync()
+        assert(not c.closed,c.reason)
+    end
+    for i=1,80 do tick() end
+    assert(calls()==0 and A.copySession.candidate and A.copySession.candidate.ix==1)
+    for i=-2,12 do
+        assert(o.planner:observe("clearB:"..i,18+i*0.2,0,0.05,0,nil,e))
+    end
+    local deadline=now+20000
+    while (c.count==0 or c.lease) and now<deadline do tick() end
+    assert(c.count==1 and not c.lease and calls()==15 and now<20000,A.copyStatus())
+    assert(A.copySession.scheduler.stats.contactYields>=1)
+    for _,row in pairs(c.entries) do
+        assert(row.pilot.region.regionIx==19)
+        for _,p in ipairs(row.pilot.selected) do assert(p.x>=18 and p.x<=20) end
+    end
+    blocked=false
+    deadline=now+20000
+    while (c.count<2 or c.lease) and now<deadline do tick() end
+    assert(c.count==2 and not c.lease and calls()==30,A.copyStatus())
+    assert(A.beforeSave() and not j.quarantined)
+    getWorldTranslation=oldTranslation;g_localPlayer=oldPlayer;g_farmlandManager=oldManager
+    A.reset();RealismExtensionsTerrainRuntime=nil;g_server=nil
+end)()
+print("local contact yield admits other clear region without weakening native guards: OK")
