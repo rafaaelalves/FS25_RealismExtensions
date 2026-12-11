@@ -930,11 +930,15 @@ function P.newCoordinator(rt,confirmation,guard)
     coordinator=c
     return c
 end
-function C:valid()
+function C:valid(forSave)
+    local persistence=RealismExtensionsTerrainPersistence
+    local directoryOK=self.info.savegameDirectory==self.directory
+        or (forSave==true and persistence and persistence.isStagingForSource
+            and persistence.isStagingForSource(self.info,self.directory))
     return coordinator==self and not self.closed and g_server~=nil
         and g_currentMission==self.mission and self.mission.missionInfo==self.info
         and self.info.isValid==true and self.info.mapId==self.map
-        and self.info.savegameDirectory==self.directory and self.mission.terrainRootNode==self.terrain
+        and directoryOK and self.mission.terrainRootNode==self.terrain
         and self.info.isMultiplayer~=true
         and not (self.mission.missionDynamicInfo and self.mission.missionDynamicInfo.isMultiplayer==true)
         and RealismExtensionsTerrainRuntime==self.rt and self.rt.geometryJournal==self.j
@@ -942,7 +946,7 @@ function C:valid()
         and self.rt.writer==self.writer and not self.rt.nativeDamageQuarantined
         and self.j.terrain==self.terrain and self.j.paidPairVerified==true
         and self.j.observations==self.observations
-        and self.j.recoveryFences==self.fences and not self.j.quarantined and yes(self.guard)
+        and self.j.recoveryFences==self.fences and not self.j.quarantined and yes(self.guard,forSave==true)
 end
 function C:owns(p)return self.lease~=nil and self.lease.pilot==p and self:valid() end
 function C:idleJournal()

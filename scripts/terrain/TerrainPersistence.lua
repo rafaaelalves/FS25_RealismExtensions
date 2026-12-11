@@ -516,6 +516,12 @@ local function destination(s,info)
     if parent and parent~="" and dest==parent.."/tempsavegame" then return "GIANTS_STAGING" end
     return nil,"RE_SAVE_DESTINATION_CHANGED"
 end
+-- Read-only recognition of the actual callback destination. This is
+-- never an authorization to write geometry in the staging directory.
+function Persistence.isStagingForSource(info,sourcePath)
+    return session~=nil and session.sourcePath==sourcePath
+        and destination(session,info)=="GIANTS_STAGING"
+end
 local function writeRefusal(info,reason)
     local path=Persistence.refusalPath(info)
     if not path then return false end

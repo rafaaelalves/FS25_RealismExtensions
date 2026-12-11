@@ -296,8 +296,8 @@ local function stopCopy(why)
 end
 -- A continuous session may renew ONLY when all observers are parked
 -- and no native lease, unsettled footprint or foreign ledger delta exists.
-function A.cleanHandoff(c)
-    if not c or c.closed or c.lease or not c:valid() or not c:idleJournal()
+function A.cleanHandoff(c,forSave)
+    if not c or c.closed or c.lease or not c:valid(forSave==true) or not c:idleJournal()
         or c.j.observationCount~=c.expectedCount then return false end
     for _,e in pairs(c.entries) do
         local p=e.pilot
@@ -314,11 +314,13 @@ function A.beforeSave(isSave)
     if state and state.mission==g_currentMission then
         state.pendingSave=nil
         if isSave==true and s and s.playtestState==state and s.continuous
-            and A.cleanHandoff(c) then
-            state.pendingSave={id=nil,mission=state.mission}
+            and A.cleanHandoff(c,true) then
+            state.pendingSave={id=nil,mission=state.mission,polls=0}
+            state.savePoll=nil
         else state.armed=true;state.cancelled=true end
     end
     local coordinatorSafe=not c or c:close("CAREER_SAVE_INTERRUPTED_COORDINATOR")
+    if not coordinatorSafe and state then state.pendingSave=nil;state.cancelled=true;state.armed=true end
     stopCopy("SAVE_OR_CANCEL_REARM_REQUIRED")
     local t=A.transaction
     if not t then return coordinatorSafe end
@@ -574,7 +576,7 @@ end
 -- Explicit one-region automatic COPY session. The operator's COPY is
 -- an assertion, not proof that this directory is a duplicate. No config
 -- enablement persists, and no stale authorization crosses a save/load.
-local function copyContext(s)
+local function copyContext(s,forSave)
     local m=g_currentMission
     local rt=s.rt
     local j=s.j
@@ -589,8 +591,12 @@ local function copyContext(s)
         or authorization.enabled~=true or authorization.confirmation~="COPY"
         or authorization.mapId~=s.map or authorization.savegameDirectory~=s.directory
         or authorization.quantumM~=s.q) then return false end
+    local persistence=RealismExtensionsTerrainPersistence
+    local directoryOK=s.info.savegameDirectory==s.directory
+        or (forSave==true and persistence and persistence.isStagingForSource
+            and persistence.isStagingForSource(s.info,s.directory))
     return m==s.mission and m.missionInfo==s.info and s.info.isValid==true
-        and s.info.mapId==s.map and s.info.savegameDirectory==s.directory
+        and s.info.mapId==s.map and directoryOK
         and m.terrainRootNode==s.terrain and finite(m.time) and m.time>=s.lastClock
         and RealismExtensionsTerrainRuntime==rt and rt.geometryJournal==j
         and rt.absoluteShadow==s.planner and rt.writer==s.writer and j.unitM==s.unit
@@ -669,8 +675,8 @@ function A.armCopy(rt,loaded,quantum,confirmation,localOnly,fixture,multi,deep)
         s.region=s.candidate.region;s.selectedMs=m.time;s.checked=1
     end
     if multi==true then
-        local function guard()
-            if not copyContext(s) then return false end
+        local function guard(forSave)
+            if not copyContext(s,forSave==true) then return false end
             local scope=s.scope
             if not scope or scope.mission~=g_currentMission or scope.manager~=g_farmlandManager then return false end
             local farm,id=farmAt(scope.mission,scope.manager,scope.x,scope.z)
@@ -1113,13 +1119,20 @@ function A.tryConfiguredCopy(rt,loaded)
     if state.pendingSave then
         if not state.pendingSave.id or (state.savePoll and m.time-state.savePoll<5000) then return false end
         state.savePoll=m.time
+        state.pendingSave.polls=(state.pendingSave.polls or 0)+1
         local persistence=RealismExtensionsTerrainPersistence
         local ok,assessment
         if persistence and persistence.assessSaveState then
             ok,assessment=pcall(persistence.assessSaveState,info)
         end
         if not ok or not assessment or assessment.pairStatus~="MATCHED"
-            or assessment.reason~=state.pendingSave.id then return false end
+            or assessment.reason~=state.pendingSave.id then
+            if state.pendingSave.polls>=12 or (assessment and assessment.pairStatus=="CONFLICT") then
+                state.pendingSave=nil;state.cancelled=true;state.armed=true
+                print("RE Terrain Career Playtest | SAVE_PROMOTION_UNVERIFIED; no automatic rearm")
+            end
+            return false
+        end
         state.pendingSave=nil;state.armed=false
         print("RE Terrain Career Playtest | PROMOTED_PAIR_MATCH; fresh admission required")
     end

@@ -1505,8 +1505,22 @@ print("local contact yield admits other clear region without weakening native gu
     while not A.copySession and now<deadline do tick() end
     local nextSession=assert(A.copySession)
     assert(nextSession~=s and nextSession.scope.x==40 and s.scope.x==0 and calls()==15)
+    -- GIANTS temporarily points missionInfo to staging during save.
+    -- Normal native authority MUST reject it; only close/readback may
+    -- recognize a staging destination proven by the save session.
+    local newC=assert(P.currentCoordinator())
+    local info=g_currentMission.missionInfo
+    local dir=info.savegameDirectory
+    local oldPersistence=RealismExtensionsTerrainPersistence
+    info.savegameDirectory="tempsavegame"
+    RealismExtensionsTerrainPersistence={isStagingForSource=function(i,p)
+        return i==info and i.savegameDirectory=="tempsavegame" and p==dir
+    end}
+    assert(not newC:valid() and A.cleanHandoff(newC,true))
     assert(A.beforeSave(true) and A.configuredCopy.pendingSave and not j.quarantined)
     A.afterSave(false,nil);assert(A.configuredCopy.cancelled)
+    info.savegameDirectory=dir
+    RealismExtensionsTerrainPersistence=oldPersistence
     A.cancelPlaytest()
     getWorldTranslation=oldTranslation;g_localPlayer=oldPlayer;g_farmlandManager=oldManager
     A.reset();RealismExtensionsTerrainRuntime=nil;g_server=nil

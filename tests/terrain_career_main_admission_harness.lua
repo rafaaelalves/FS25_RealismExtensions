@@ -158,6 +158,17 @@ do
     A.afterSave(false,nil)
     g_currentMission.time=20000;assert(not A.tryConfiguredCopy(rt2,true) and state.cancelled)
     A.cancelPlaytest();assert(not A.playtestPending())
+    -- A missing promotion must not parse full paired XML indefinitely.
+    assert(A.authorizePlaytest(0.004,"COPY"))
+    assert(A.tryConfiguredCopy(rt2,true) and calls==3)
+    state=A.configuredCopy;state.pendingSave={mission=g_currentMission,polls=0}
+    A.afterSave(true,"pair3")
+    for i=1,12 do
+        g_currentMission.time=g_currentMission.time+5000
+        assert(not A.tryConfiguredCopy(rt2,true))
+    end
+    assert(state.cancelled and not state.pendingSave and calls==3)
+    A.cancelPlaytest()
     A.armCopy,A.makeLocalScope=arm,scope
     RealismExtensionsTerrainPersistence=nil;g_server=nil
 end
