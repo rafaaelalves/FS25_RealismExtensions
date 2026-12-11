@@ -149,4 +149,186 @@ assert(line:find("Contact point coordinate frame inferred",1,true))
 assert(line:find("nearestWheelReprM=0.00",1,true))
 assert(line:find("terrainTotal=1",1,true))
 assert(calls>0)
+-- Fixed-point physics-ray readback can distinguish a stale collision
+-- surface even when the MAIN sampler shows the new depression.
+CollisionFlag={TERRAIN=16}
+local mainY,rayY=152.5525360107421875,152.5525360107421875
+local q=0.0038909912109375
+local rayMode="OK"
+local rayCalls=0
+getTerrainHeightAtWorldPos=function(node,x,y,z)
+    assert(node==999 and y==0)
+    return x==100 and z==100 and mainY or 152.5525360107421875
+end
+raycastClosest=function(x,y,z,dx,dy,dz,len,callback,object,mask)
+    rayCalls=rayCalls+1
+    assert(dx==0 and dy==-1 and dz==0 and len==6 and mask==16)
+    if rayMode=="MISS" then return 0 end
+    local hy=x==100 and z==100 and rayY or 152.5525360107421875
+    if rayMode=="UNSTABLE" then hy=hy+(rayCalls%2)*0.001 end
+    local node=rayMode=="FOREIGN" and 1000 or 999
+    object[callback](object,node,x,hy,z,y-hy,0,1,0,0,7,true)
+    if rayMode=="DRIFT" then mainY=mainY+0.001 end
+    return 1
+end
+local baseline=assert(P.scanMainRay(mission,100.11,100.12,1))
+assert(baseline.valid==9 and rayCalls==27 and baseline.points[5].residualM==0)
+mainY=mainY-q
+local stale=assert(P.scanMainRay(mission,100,100,1))
+assert(stale.valid==9 and stale.points[5].residualM==q)
+rayY=mainY
+local moved=assert(P.scanMainRay(mission,100,100,1))
+assert(moved.valid==9 and moved.points[5].residualM==0)
+assert(not moved.provesWheelCollision and not moved.authorizesTerrainWrite)
+for _,m in ipairs({"MISS","FOREIGN","UNSTABLE"}) do
+    rayMode=m
+    local rejected=assert(P.scanMainRay(mission,100,100,1))
+    assert(rejected.state=="INCOMPLETE" and rejected.valid==0,m)
+end
+rayMode="DRIFT"
+local drifted=assert(P.scanMainRay(mission,100,100,1))
+assert(drifted.points[5].reason=="MAIN_CHANGED_DURING_RAYS")
+rayMode="OK";mainY=rayY
+RealismExtensionsTerrainRuntime={geometryJournal={terrain=999,unitM=1}}
+local rayOk,rayLog=P.consoleMainRay("afterDown")
+assert(rayOk and rayLog:find("valid=9/9",1,true)
+    and rayLog:find("NOT_WHEEL_OR_FINE_PROOF",1,true))
+assert(P.scanMainRay(mission,100,100,0)==nil)
+assert(P.scanMainRay({},100,100,1)==nil)
+-- Temporal read-only monitor: same-frame agreement is not sufficient.
+mission.missionInfo={isValid=true,mapId="map",savegameDirectory="/copy"}
+RealismExtensionsConfig={modules={TerrainControlledWriteTrial=true,TerrainPermanentActuator="SHADOW"}}
+local original=152.5525360107421875
+local function setupLag(up,immediateMatch)
+    P.resetLag()
+    mission.time=10000
+    mainY=up and original-q or original
+    rayY=mainY;rayMode="OK"
+    local before=assert(P.scanMainRay(mission,100,100,1))
+    local w={x=100,z=100,unitM=1,stage=up and "RECOVERY_UP" or "RECOVERY_DOWN",points={}}
+    local expected=up and original or original-q
+    for _,v in ipairs(before.points) do
+        w.points[#w.points+1]={x=v.x,z=v.z,beforeY=v.mainY,
+            afterY=v.x==100 and v.z==100 and expected or v.mainY}
+    end
+    mainY=expected
+    if immediateMatch then rayY=mainY end
+    local instant=assert(P.scanMainRay(mission,100,100,1))
+    assert(P.startLag(w,before,instant))
+    return w,before,instant
+end
+local function tick(elapsed)
+    mission.time=10000+elapsed;P.updateLag()
+end
+local w,b,i=setupLag(false,false)
+assert(P.lagStatus().lastMismatchMs==0)
+local beforeCalls=rayCalls
+tick(0);assert(rayCalls==beforeCalls)
+tick(16);tick(32)
+rayY=mainY
+tick(48);tick(64);tick(80);tick(96);tick(112);tick(128)
+assert(P.lagStatus().state=="OBSERVING")
+tick(148);tick(180)
+local s=P.lagStatus()
+assert(s.state=="RAY_CONVERGED" and s.lastMismatchMs==32
+    and s.firstAgreeMs==48 and s.confirmedMs==180 and not s.authorizesTerrainWrite)
+beforeCalls=rayCalls;tick(1000);assert(rayCalls==beforeCalls)
+setupLag(true,true)
+tick(16);tick(32);assert(P.lagStatus().state=="OBSERVING")
+tick(100);assert(P.lagStatus().state=="RAY_CONVERGED")
+-- Interrupted agreement must restart the stability window.
+setupLag(false,false);rayY=mainY;tick(16)
+rayMode="MISS";tick(32)
+assert(P.lagStatus().firstAgreeMs==nil)
+rayMode="OK";tick(48);tick(98);tick(148)
+assert(P.lagStatus().state=="RAY_CONVERGED" and P.lagStatus().firstAgreeMs==48)
+setupLag(false,false);mainY=mainY-q;tick(16)
+assert(P.lagStatus().reason=="MAIN_CHANGED")
+setupLag(false,false);tick(16);tick(15)
+assert(P.lagStatus().reason=="CLOCK_REWIND")
+setupLag(false,false);mission.missionInfo.savegameDirectory="/other";tick(16)
+assert(P.lagStatus().reason=="CONTEXT_CHANGED")
+mission.missionInfo.savegameDirectory="/copy"
+setupLag(false,false);tick(60001)
+assert(P.lagStatus().state=="TIMEOUT")
+setupLag(false,false)
+for _,ms in ipairs({16,32,48,64,80,96,112,128,250,500,1000,2000,4000,8000,15000,30000,45000,60000}) do tick(ms) end
+assert(P.lagStatus().state=="TIMEOUT" and P.lagStatus().samples<=32)
+P.resetLag();assert(P.lagStatus().state=="IDLE")
+-- Fixed pitch does not imply native cell access.
+P.resetLag();mission.time=10000
+local changedFine,changedMain=false,false
+getTerrainHeightAtWorldPos=function(_,x,_,z)
+    return original+(changedMain and x==100 and z==100 and -q or 0)
+end
+raycastClosest=function(x,y,z,dx,dy,dz,len,callback,object,mask)
+    local v=original
+    if changedFine and x==100.125 and z==100.125 then v=v-0.004 end
+    if changedMain and x==100 and z==100 then v=v-q end
+    object[callback](object,999,x,v,z,y-v,0,1,0,0,7,true)
+    return 1
+end
+local clear=true
+RealismExtensionsLoadedContactRegistry={overlapsCircle=function()return not clear end}
+RealismExtensionsTerrainNativeQueueProbe={owner={},stats={submissions=0},pollIntegrity=function()return true end}
+RealismExtensionsTerrainNativeSpatialProbe={owner={},stats={directSubmissions=0,queueSubmissions=0},checkIntegrity=function()return true end}
+local grid=assert(P.scanFineGrid(mission,100,100,1))
+assert(#grid.points==81 and #grid.control==9 and not grid.provesFineSurfaceHeight)
+clear=false;assert(not P.beginFine(100,100));clear=true
+assert(P.beginFine(100,100))
+origin={100,153.1025360107421875,100};reprOrigin=origin
+mode="LOCAL";contactObject=999
+mission.time=10200;P.observeFineWheel(vehicle,wheel)
+changedFine=true;clear=false
+assert(not P.finishFine())
+clear=true;mission.time=11000
+local good,result=P.finishFine()
+assert(good and result:find("SUB_MAIN_RAY_CHANGE_CANDIDATE",1,true)
+    and result:find("changed=1",1,true))
+changedFine=false;assert(P.beginFine(100,100))
+mission.time=11200;P.observeFineWheel(vehicle,wheel)
+changedMain=true
+good,result=P.finishFine()
+assert(good and result:find("MAIN_CHANGED_MIXED_SURFACE",1,true))
+changedMain=false;assert(P.beginFine(100,100))
+mission.time=11400;P.observeFineWheel(vehicle,wheel)
+RealismExtensionsTerrainNativeQueueProbe.stats.submissions=1
+changedFine=true
+good,result=P.finishFine()
+assert(good and result:find("state=INCONCLUSIVE",1,true))
+changedFine=false;assert(P.beginFine(100,100))
+mission.time=11400+180001;P.updateFine();assert(not P.finishFine())
+P.resetFine()
+-- Automatic acquisition from measured wheel context, not the player's
+-- presumed tire path. Select an untouched ahead patch then require
+-- actual same-wheel native contact and context passage before finish.
+mission.time=20000
+changedFine=false;changedMain=false
+clear=true
+assert(P.armFineAuto(98,100))
+assert(not P.armFineAuto(98,100))
+origin={97,153.1025360107421875,100};reprOrigin=origin
+P.observeFineWheel(vehicle,wheel,97,100)
+mission.time=20250
+origin={97.5,153.1025360107421875,100};reprOrigin=origin
+P.observeFineWheel(vehicle,wheel,97.5,100) -- baseline at 100:100
+mission.time=21500
+origin={100,153.1025360107421875,100};reprOrigin=origin
+P.observeFineWheel(vehicle,wheel,100,100)
+changedFine=true
+mission.time=22501;clear=false;P.updateFine()
+mission.time=24000;clear=true
+-- Auto finish reports a candidate; capture only diagnostic text.
+local logs={}
+local oldPrint=print
+print=function(line) logs[#logs+1]=line end
+P.updateFine()
+print=oldPrint
+assert(table.concat(logs,"\n"):find("SUB_MAIN_RAY_CHANGE_CANDIDATE",1,true))
+assert(table.concat(logs,"\n"):find("contextHits=1",1,true))
+assert(not P.finishFine())
+P.resetFine()
+assert(P.armFineAuto(98,100))
+mission.time=84001;P.updateFine()
+assert(P.armFineAuto(98,100));P.resetFine()
 print("terrain_wheel_collision_probe_harness: OK")

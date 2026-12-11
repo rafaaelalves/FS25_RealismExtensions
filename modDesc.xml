@@ -33,6 +33,38 @@
             <en>Release PTO hand throttle (ROAD)</en>
             <br>Liberar acelerador manual PTO (ROAD)</br>
         </text>
+        <text name="re_terrainSaveAbsent">
+            <en>RE: no previous terrain history in this save. New tracking only. Back up the whole save folder.</en>
+            <br>RE: sem histórico de terreno neste save. Novo acompanhamento. Faça backup da pasta inteira.</br>
+        </text>
+        <text name="re_terrainSaveConflict">
+            <en>RE: inconsistent terrain save files. Restore both XMLs from the same backup. See log.</en>
+            <br>RE: arquivos de terreno inconsistentes. Restaure os dois XMLs do mesmo backup. Consulte o log.</br>
+        </text>
+        <text name="re_terrainSaveIncomplete">
+            <en>RE: incomplete old terrain history. Check the save backup and log.</en>
+            <br>RE: histórico antigo de terreno incompleto. Verifique o backup e o log.</br>
+        </text>
+        <text name="re_workedAuto_ready">
+            <en>RE trial: ready. Work the marked point, lift and drive clear.</en>
+            <br>RE teste: pronto. Trabalhe o ponto marcado, levante o implemento e afaste-se.</br>
+        </text>
+        <text name="re_workedAuto_clear">
+            <en>RE trial: enough work. Lift the implement and drive clear.</en>
+            <br>RE teste: trabalho suficiente. Levante o implemento e afaste-se.</br>
+        </text>
+        <text name="re_workedAuto_partial">
+            <en>RE trial: partial recovery confirmed. Make another pass.</en>
+            <br>RE teste: recuperação parcial confirmada. Faça outra passagem.</br>
+        </text>
+        <text name="re_workedAuto_complete">
+            <en>RE trial: recovery confirmed. Exit without saving.</en>
+            <br>RE teste: recuperação confirmada. Saia sem salvar.</br>
+        </text>
+        <text name="re_workedAuto_failed">
+            <en>RE trial stopped. Exit without saving; see log.</en>
+            <br>RE teste interrompido. Saia sem salvar e consulte o log.</br>
+        </text>
     </l10n>
 
     <extraSourceFiles>
@@ -65,12 +97,17 @@
         <sourceFile filename="scripts/terrain/RecoveryTargetOutcome.lua"/>
         <sourceFile filename="scripts/terrain/TillageRecoveryProfiles.lua"/>
         <sourceFile filename="scripts/terrain/TerrainPassTracker.lua"/>
+        <sourceFile filename="scripts/terrain/TerrainWorkedPatchShadow.lua"/>
+        <sourceFile filename="scripts/terrain/TerrainWorkedRecoveryPlanner.lua"/>
+        <sourceFile filename="scripts/terrain/TerrainWorkedRecoveryExecutor.lua"/>
         <sourceFile filename="scripts/terrain/TerrainWorkContext.lua"/>
         <sourceFile filename="scripts/terrain/TerrainActorPolicy.lua"/>
         <sourceFile filename="scripts/terrain/TerrainMaintenancePolicy.lua"/>
         <sourceFile filename="scripts/terrain/TerrainMaintenance.lua"/>
         <sourceFile filename="scripts/terrain/TerrainTelemetry.lua"/>
         <sourceFile filename="scripts/terrain/TerrainGeometryProbe.lua"/>
+        <sourceFile filename="scripts/terrain/TerrainFineDensityProbe.lua"/>
+        <sourceFile filename="scripts/terrain/TerrainFineDensityObservation.lua"/>
         <sourceFile filename="scripts/terrain/TerrainMainHeightLatticeProbe.lua"/>
         <sourceFile filename="scripts/terrain/LoadedContactRegistry.lua"/>
         <sourceFile filename="scripts/terrain/TerrainNativeWheelBridge.lua"/>
@@ -82,6 +119,12 @@
         <sourceFile filename="scripts/terrain/TerrainWheelPathContinuity.lua"/>
         <sourceFile filename="scripts/terrain/TerrainMainFootprintGate.lua"/>
         <sourceFile filename="scripts/terrain/TerrainAbsoluteHeightPlanner.lua"/>
+        <sourceFile filename="scripts/terrain/TerrainRegionalPreflight.lua"/>
+        <sourceFile filename="scripts/terrain/TerrainMainPatchReconciliation.lua"/>
+        <sourceFile filename="scripts/terrain/TerrainMainPatchExecutor.lua"/>
+        <sourceFile filename="scripts/terrain/TerrainMainSettledSequence.lua"/>
+        <sourceFile filename="scripts/terrain/TerrainMainSettledPatch.lua"/>
+        <sourceFile filename="scripts/terrain/TerrainRegionalPilot.lua"/>
         <sourceFile filename="scripts/terrain/TerrainFreshWheelSource.lua"/>
         <sourceFile filename="scripts/terrain/TerrainQuantizedHeightBudget.lua"/>
         <sourceFile filename="scripts/terrain/TerrainAbsoluteVertexCandidate.lua"/>
@@ -89,6 +132,8 @@
         <sourceFile filename="scripts/terrain/TerrainAbsoluteHeightExperimentalBackend.lua"/>
         <sourceFile filename="scripts/terrain/TerrainAbsolutePersistenceWitness.lua"/>
         <sourceFile filename="scripts/terrain/TerrainAbsoluteSetterCalibration.lua"/>
+        <sourceFile filename="scripts/terrain/TerrainRegionalSession.lua"/>
+        <sourceFile filename="scripts/terrain/TerrainCareerMainAdmission.lua"/>
         <sourceFile filename="scripts/terrain/TerrainWriter.lua"/>
         <sourceFile filename="scripts/terrain/TerrainDeformationRegistration.lua"/>
         <sourceFile filename="scripts/terrain/TerrainRecoveryRegistration.lua"/>

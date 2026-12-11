@@ -7,7 +7,7 @@
 RealismExtensionsTerrainAbsoluteVertexCandidate =
     RealismExtensionsTerrainAbsoluteVertexCandidate or {}
 local Candidate=RealismExtensionsTerrainAbsoluteVertexCandidate
-Candidate.VERSION=1
+Candidate.VERSION=2
 
 local function finite(v)
     return type(v)=="number" and v==v
@@ -86,6 +86,24 @@ function Candidate:applyOne(x,z,damageM,contract,epochTicket)
         self.stats.refused=self.stats.refused+1
         return nil,reason or "NO_TRUSTED_NATIVE_HEIGHT_BUDGET"
     end
+    -- A new empty quantizer must not bypass a certified recovery fence.
+    -- The regional first-step authorization or the older verified fresh
+    -- damage ticket is mandatory even when the caller supplies a valid q.
+    local J=RealismExtensionsTerrainGeometryJournal
+    local fence=journal.recoveryFences and journal.recoveryFences[key]
+    if J and J.validPaidFence(fence) then
+        local item=budget.entries and budget.entries[key]
+        local regional=item and item.regionalReentry
+        local anchor=item and item.recoveryAnchor
+        if contract~="CUMULATIVE" or not epochTicket or not item
+            or item.epochTicket~=epochTicket
+            or not ((regional and regional.journal==journal and regional.fence==fence)
+                or (anchor and anchor.journal==journal and anchor.key==key
+                    and anchor.afterY==fence.observedHeightM and anchor.originalY==fence.originalY)) then
+            self.stats.refused=self.stats.refused+1
+            return nil,"PAID_RECOVERY_FENCE_REQUIRES_FRESH_TICKET"
+        end
+    end
     -- A saved MAIN height may already be RE-owned and physically lowered,
     -- while this in-memory quantizer ledger was re-created at map load.
     -- Reconcile from the journal's VERIFIED original-vs-current MAIN
@@ -146,6 +164,9 @@ function Candidate:applyOne(x,z,damageM,contract,epochTicket)
         self.stats.refused=self.stats.refused+1
         return nil,reason
     end
+    if #token.points~=9 then
+        return abort("ABSOLUTE_3X3_NOT_VERIFIED")
+    end
     -- Read/validate the entire 3x3 neighborhood again just before the
     -- physical setter. A broad 2mm queue-drift allowance is too large
     -- when we are proving a single ~3.9mm quantized vertex step.
@@ -166,9 +187,21 @@ function Candidate:applyOne(x,z,damageM,contract,epochTicket)
         end
         return abort(preReason)
     end
+    -- Bracket the second exclusivity check with geometry validation.
+    -- Native sampling can reveal a changed session; the exclusivity
+    -- adapter can in turn change geometry. Neither check replaces the other.
     local stillOk,stillExclusive=pcall(self.verifyExclusive)
     if not stillOk or stillExclusive~=true then
         return abort("EXCLUSIVITY_CHANGED")
+    end
+    -- Compare with the already validated footprint without rebasing it.
+    for _,p in ipairs(token.points) do
+        local y=journal:getHeight(p.x,p.z)
+        if not finite(y) or math.abs(y-p.beforeY)>strictDriftM then
+            budget.quarantined=true
+            journal:validateBeforeSubmit(token,strictDriftM)
+            return abort("QUEUED_GEOMETRY_DRIFT")
+        end
     end
     local before=journal:getHeight(x,z)
     if not finite(before) then return abort("PRE_HEIGHT_UNAVAILABLE") end
@@ -229,9 +262,13 @@ function Candidate:applyOne(x,z,damageM,contract,epochTicket)
             or measurementReason or footprintReason or "UNTRUSTED_NATIVE_SIDE_EFFECT"
     end
     self.stats.verified=self.stats.verified+1
+    local owner=journal.observations[key]
     return {
         verified=true,plannedStepM=plan.stepM,beforeY=before,
-        afterY=after,footprint=footprint
+        afterY=after,footprint=footprint,
+        -- RAM-only linkage; never serialize Lua identities.
+        paidJournal=journal,paidBudget=budget,paidOwner=owner,
+        paidRevision=owner and owner.paidRevision or nil
     },nil
 end
 

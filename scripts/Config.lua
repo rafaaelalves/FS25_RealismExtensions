@@ -41,7 +41,20 @@ RealismExtensionsConfig = {
         transportWarningKph = 25,
         warningBlinkIntervalMs = 600
     },
+    -- Explicit opt-in for the copied-save gameplay candidate only.
+    -- Never infer COPY from a save slot number or map name. The operator
+    -- supplies the exact mission map ID, full save directory and measured
+    -- MAIN quantum; no setting is enabled or populated by default.
+    terrainCareerPlaytest = {
+        enabled = false,
+        continuous = true,
+        confirmation = "",
+        mapId = "",
+        savegameDirectory = "",
+        quantumM = nil
+    },
     modules = {
+        TerrainFineDensityResearch = false,
         PTOControl = true,
         TerrainDeformation = true,
         -- OBSERVATION ONLY: record the native fine wheel-displacement

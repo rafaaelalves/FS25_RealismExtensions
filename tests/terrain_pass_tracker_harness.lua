@@ -88,3 +88,17 @@ T.reset()
 assert(T.observe(op(implement,2000,10,10,false))==nil)
 assert(T.getDiagnostics().passStarted==0)
 print("terrain_pass_tracker_harness: OK")
+
+-- Diagnostic classification must not change pass admission or closure.
+T.reset()
+assert(T.observe(op(implement,1000,1,2,false))==nil)
+assert(T.observe(op(implement,1100,0,2,true,0.1))==nil)
+assert(T.observe(op(implement,1200,0,0,true))==nil)
+assert(T.observe(op(implement,1300,1,2,true))==1)
+local admission=T.admission.CULTIVATOR
+assert(admission.callbacks==4 and admission.accepted==1)
+assert(admission.notWorking==1 and admission.positiveAreaNotWorking==1)
+assert(admission.slow==1 and admission.noArea==1)
+assert(T.admissionSummary():find("CULTIVATOR=1/4",1,true))
+T.reset()
+assert(T.admission.CULTIVATOR==nil)

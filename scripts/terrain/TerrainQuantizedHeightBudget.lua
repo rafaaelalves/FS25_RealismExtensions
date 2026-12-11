@@ -121,6 +121,7 @@ function Model:requestTarget(key,cumulativeDepthM,remainingGeometryBudgetM,epoch
         self.entries[key]=item
     end
     if item.mode~="TARGET" then return nil,"MIXED_DEBT_CONTRACT" end
+    if item.restoredRecoveryOnly then return nil,"PERSISTED_PAID_DOWN_RECOVERY_ONLY" end
     if item.pending~=nil then return nil,"VERTEX_PENDING" end
     if item.recoveryEpochPending then
         -- Old wheel/model demand remains invalid, even if it asks for
@@ -218,9 +219,280 @@ function Model:seedOwnedTarget(key,committedDepthM)
     return true,"OWNED_GEOMETRY_SEEDED"
 end
 
+-- Seal a continuous chain of actual completed collision-settled DOWN
+-- sequences from immutable original height. No actuator authorization.
+-- Regional re-entry is separate from the older one-wheel ticket.
+-- It funds exactly the first quantum from a freshly reset raster and
+-- never removes the old completed fence until collision-settled seal.
+function Model:authorizeRegionalReentry(pilot,point)
+    local P=RealismExtensionsTerrainRegionalPilot
+    local c=P and P.currentCoordinator()
+    local j=pilot and pilot.j
+    local planner=pilot and pilot.planner
+    if self.quarantined or not c or not c:owns(pilot) or pilot.b~=self
+        or pilot.reentry~=true or pilot.activeVertex~=point or point.calls~=0
+        or self.entries[point.key] or not j or not planner then return nil,"REGIONAL_REENTRY_CONTEXT" end
+    local e=planner:completedEpochVertex(j,point.ix,point.iz,self.quantumM)
+    if not e or e.fence~=point.fence then return nil,"REGIONAL_REENTRY_EVIDENCE" end
+    local patch=planner:planMainPatch(pilot.region.regionIx,pilot.region.regionIz,1,self.quantumM,0.02)
+    local supported=false
+    for _,v in ipairs(patch and patch.points or {}) do
+        if v.key==point.key and v.steps>=2 and v.targetDepthM>=2*self.quantumM then supported=true;break end
+    end
+    if not supported then return nil,"REGIONAL_REENTRY_PATCH" end
+    self.nextDamageEpochId=self.nextDamageEpochId+1
+    local ticket={key=point.key,id=self.nextDamageEpochId}
+    self.entries[point.key]={mode="TARGET",debtM=0,demandTargetM=0,committedM=0,
+        epochTicket=ticket,authorizedTargetM=self.quantumM,
+        regionalReentry={epoch=e,fence=e.fence,originalY=e.fence.originalY,
+            journal=j,planner=planner,pilot=pilot}}
+    return ticket
+end
+
+function Model:sealSettledDown(journal,key,sequences)
+    local S=RealismExtensionsTerrainMainSettledSequence
+    local J=RealismExtensionsTerrainGeometryJournal
+    if self.quarantined or not S or not J or type(journal)~="table"
+        or journal.quarantined or journal.pendingCount~=0 or journal.reservedObservationSlots~=0
+        or type(key)~="string" or type(sequences)~="table" or #sequences<1 or #sequences>34
+        or journal.recoveryProofs[key] then
+        return false,"PAID_SEAL_CONTEXT_INVALID"
+    end
+    local e,item=journal.observations[key],self.entries[key]
+    local reentry=item and item.regionalReentry
+    local fence=journal.recoveryFences[key]
+    if reentry then
+        local P=RealismExtensionsTerrainRegionalPilot
+        local c=P and P.currentCoordinator()
+        if not c or not c:owns(reentry.pilot) or reentry.pilot.b~=self
+            or reentry.journal~=journal or not item.epochTicket
+            or item.authorizedTargetM~=self.quantumM or #sequences~=1
+            or fence~=reentry.fence or not fence or fence.trusted~=true or fence.accounted~=true
+            or fence.completed~=false or fence.pendingProof or fence.paidQuantumM~=nil
+            or not e or e.preREHeightM~=reentry.originalY or fence.originalY~=e.preREHeightM
+            or fence.x~=e.x or fence.z~=e.z or fence.observedHeightM~=e.observedHeightM
+            or reentry.planner.completedEpochs[key]~=reentry.epoch then
+            return false,"PAID_REENTRY_SEAL_CONTEXT_INVALID"
+        end
+    elseif fence then return false,"PAID_SEAL_CONTEXT_INVALID" end
+    if not e or e.owned~=true or not item or item.mode~="TARGET"
+        or item.pending or item.recoveryEpochPending or (item.epochTicket and not reentry)
+        or item.restoredRecoveryOnly or journal:getHeight(e.x,e.z)~=e.observedHeightM then
+        return false,"PAID_SEAL_REFERENCE_UNVERIFIED"
+    end
+    local y=e.preREHeightM
+    local count=0
+    for _,seq in ipairs(sequences) do
+        if getmetatable(seq)==nil or getmetatable(seq).__index~=S or seq.state~="COMPLETE"
+            or seq.q~=self.quantumM or seq.unit~=journal.unitM or #seq.steps~=#seq.receipts
+            or seq.settled~=#seq.steps or seq.verified~=#seq.steps or seq.attempts~=#seq.steps then
+            return false,"PAID_SEAL_SETTLEMENT_REQUIRED"
+        end
+        for i,step in ipairs(seq.steps) do
+            local receipt=seq.receipts[i]
+            if step.direction~="DOWN" or step.key~=key or step.x~=e.x or step.z~=e.z
+                or not receipt or receipt.collisionSettled~=true or receipt.beforeY~=y
+                or receipt.afterY~=step.afterY or receipt.beforeY~=step.beforeY
+                or not finite(receipt.confirmedMs) or receipt.confirmedMs<100
+                or not finite(receipt.afterY) or receipt.afterY>=y
+                or math.abs(y-receipt.afterY-self.quantumM)>0.000001
+                or y-receipt.afterY>self.quantumM+0.000000001 then
+                return false,"PAID_SEAL_CHAIN_MISMATCH"
+            end
+            local candidate=receipt.candidateReceipt
+            if type(candidate)~="table" or candidate.verified~=true
+                or candidate.paidJournal~=journal or candidate.paidBudget~=self
+                or candidate.paidOwner~=e or candidate.paidRevision~=count+1
+                or candidate.beforeY~=receipt.beforeY or candidate.afterY~=receipt.afterY then
+                return false,"PAID_SEAL_CANDIDATE_IDENTITY_MISMATCH"
+            end
+            y=receipt.afterY;count=count+1
+        end
+    end
+    local depth=e.preREHeightM-y
+    if y~=e.observedHeightM or item.committedM~=depth or count>34 or e.paidRevision~=count
+        or not finite(depth) or depth<=0 or depth>math.min(0.10,self.maxDebtM) then
+        return false,"PAID_SEAL_LEDGER_MISMATCH"
+    end
+    e.paidQuantumM=self.quantumM;e.paidDepthM=depth;e.paidSteps=count
+    if not J.validPaidDown(e) then
+        e.paidQuantumM=nil;e.paidDepthM=nil;e.paidSteps=nil
+        return false,"PAID_SEAL_INVALID"
+    end
+    if reentry then
+        -- New settled ownership supersedes the completed tombstone.
+        -- No earlier receipt, cancellation or bare model target removes it.
+        journal.recoveryFences[key]=nil
+        journal.recoveryFenceCount=journal.recoveryFenceCount-1
+        if not reentry.planner:retireCompletedEpoch(journal,key,reentry.epoch) then
+            journal:quarantine("REGIONAL_REENTRY_EPOCH_RETIRE_FAILED")
+            return false,"REGIONAL_REENTRY_EPOCH_RETIRE_FAILED"
+        end
+        item.epochTicket=nil;item.authorizedTargetM=nil;item.regionalReentry=nil
+        return true,"PAID_REGIONAL_REENTRY_SEALED"
+    end
+    return true,"PAID_DOWN_SEALED"
+end
+
+-- Restore only measured depth from exact paired import. No old debt,
+-- tickets, or pass credit. This budget is explicitly recovery-only.
+function Model:seedSettledPersisted(journal,key)
+    local J=RealismExtensionsTerrainGeometryJournal
+    if self.quarantined or not J or type(journal)~="table"
+        or journal.quarantined or journal.paidPairVerified~=true
+        or journal.pendingCount~=0 or journal.reservedObservationSlots~=0
+        or type(key)~="string" or self.entries[key] or journal.recoveryFences[key]
+        or journal.recoveryProofs[key] then return false,"PERSISTED_PAID_CONTEXT_UNVERIFIED" end
+    local e=journal.observations[key]
+    if not J.validPaidDown(e) or e.paidQuantumM~=self.quantumM
+        or journal:getHeight(e.x,e.z)~=e.observedHeightM
+        or e.paidDepthM>self.maxDebtM then return false,"PERSISTED_PAID_REFERENCE_UNVERIFIED" end
+    local ok,why=self:seedOwnedTarget(key,e.paidDepthM)
+    if not ok then return false,why end
+    self.entries[key].restoredRecoveryOnly=true
+    return true,"PERSISTED_PAID_DOWN_RESTORED"
+end
+
+-- Seal only after the actual UP candidate and MAIN ray settle, and
+-- only when the candidate consumed a previously sealed paid reference.
+function Model:sealSettledPartial(journal,key,seq)
+    local S,J=RealismExtensionsTerrainMainSettledSequence,RealismExtensionsTerrainGeometryJournal
+    if self.quarantined or not S or not J or not journal or journal.quarantined
+        or journal.pendingCount~=0 or journal.reservedObservationSlots~=0
+        or journal.recoveryProofs[key] or type(seq)~="table" or not getmetatable(seq)
+        or getmetatable(seq).__index~=S or seq.state~="COMPLETE" or seq.q~=self.quantumM
+        or seq.unit~=journal.unitM or #seq.steps~=1 or #seq.receipts~=1
+        or seq.settled~=1 or seq.verified~=1 or seq.attempts~=1 then
+        return false,"PAID_PARTIAL_SETTLEMENT_REQUIRED"
+    end
+    local s,r=seq.steps[1],seq.receipts[1]
+    local c=r.candidateReceipt
+    local f,o,item=journal.recoveryFences[key],journal.observations[key],self.entries[key]
+    local a=item and item.recoveryAnchor
+    if s.key~=key or s.direction~="UP" or not r.collisionSettled
+        or not finite(r.confirmedMs) or r.confirmedMs<100
+        or not c or c.verified~=true or c.paidPrior~=true or c.completed
+        or c.paidJournal~=journal or c.paidBudget~=self or c.paidFence~=f or c.paidOwner~=o
+        or c.paidAnchor~=a or not f or not o or o.owned~=true or not item or not a
+        or f.trusted~=true or f.accounted~=true or f.completed or f.pendingProof
+        or o.preREHeightM~=f.originalY or o.observedHeightM~=f.observedHeightM
+        or o.x~=f.x or o.z~=f.z or journal:getHeight(f.x,f.z)~=f.observedHeightM
+        or r.beforeY~=s.beforeY or r.afterY~=s.afterY
+        or c.beforeY~=r.beforeY or c.afterY~=r.afterY or r.afterY~=f.observedHeightM
+        or c.actualRaiseM~=r.afterY-r.beforeY
+        or item.mode~="TARGET" or item.pending or item.epochTicket or not item.recoveryEpochPending
+        or item.debtM~=0 or item.authorizedTargetM~=nil
+        or item.committedM~=f.originalY-f.observedHeightM or item.demandTargetM~=item.committedM
+        or a.journal~=journal or a.key~=key or a.afterY~=f.observedHeightM
+        or a.originalY~=f.originalY or a.recoveredDepthM~=item.committedM or a.completed then
+        return false,"PAID_PARTIAL_REFERENCE_UNVERIFIED"
+    end
+    f.paidQuantumM=self.quantumM;f.paidRemainingM=item.committedM;f.paidLastRaiseM=c.actualRaiseM
+    if not J.validPaidPartial(f) then
+        f.paidQuantumM=nil;f.paidRemainingM=nil;f.paidLastRaiseM=nil
+        return false,"PAID_PARTIAL_INVALID"
+    end
+    return true,"PAID_PARTIAL_SEALED"
+end
+
+-- The terminal receipt must close the original height exactly, after
+-- collision settlement, and originate from a previously paid reference.
+function Model:sealSettledCompleted(journal,key,seq)
+    local S,J=RealismExtensionsTerrainMainSettledSequence,RealismExtensionsTerrainGeometryJournal
+    if self.quarantined or not S or not J or not journal or journal.quarantined
+        or journal.pendingCount~=0 or journal.reservedObservationSlots~=0
+        or journal.recoveryProofs[key] or type(seq)~="table" or not getmetatable(seq)
+        or getmetatable(seq).__index~=S or seq.state~="COMPLETE"
+        or seq.q~=self.quantumM or seq.unit~=journal.unitM
+        or #seq.steps~=1 or #seq.receipts~=1 or seq.settled~=1 or seq.verified~=1 or seq.attempts~=1 then
+        return false,"PAID_COMPLETED_SETTLEMENT_REQUIRED"
+    end
+    local s,r=seq.steps[1],seq.receipts[1]
+    local c=r.candidateReceipt
+    local f,item=journal.recoveryFences[key],self.entries[key]
+    local a=item and item.recoveryAnchor
+    if s.key~=key or s.direction~="UP" or r.collisionSettled~=true
+        or not finite(r.confirmedMs) or r.confirmedMs<100
+        or not c or c.verified~=true or c.paidPrior~=true or c.completed~=true
+        or c.paidJournal~=journal or c.paidBudget~=self or c.paidFence~=f or c.paidAnchor~=a
+        or journal.observations[key]~=nil or not f or not item or not a
+        or f.trusted~=true or f.accounted~=true or f.completed~=true or f.pendingProof
+        or f.originalY~=f.observedHeightM or journal:getHeight(f.x,f.z)~=f.originalY
+        or s.x~=f.x or s.z~=f.z or r.beforeY~=s.beforeY or r.afterY~=s.afterY
+        or c.beforeY~=r.beforeY or c.afterY~=r.afterY or r.afterY~=f.originalY
+        or c.actualRaiseM~=r.afterY-r.beforeY
+        or item.mode~="TARGET" or item.pending or item.epochTicket or not item.recoveryEpochPending
+        or item.debtM~=0 or item.authorizedTargetM~=nil or item.committedM~=0 or item.demandTargetM~=0
+        or a.journal~=journal or a.key~=key or a.afterY~=f.originalY or a.originalY~=f.originalY
+        or a.recoveredDepthM~=0 or a.completed~=true or a.x~=f.x or a.z~=f.z then
+        return false,"PAID_COMPLETED_REFERENCE_UNVERIFIED"
+    end
+    f.paidQuantumM=self.quantumM;f.paidRemainingM=0;f.paidLastRaiseM=c.actualRaiseM
+    if not J.validPaidCompleted(f) then
+        f.paidQuantumM=nil;f.paidRemainingM=nil;f.paidLastRaiseM=nil
+        return false,"PAID_COMPLETED_INVALID"
+    end
+    return true,"PAID_COMPLETED_SEALED"
+end
+
+function Model:seedSettledCompleted(journal,key)
+    local J=RealismExtensionsTerrainGeometryJournal
+    if self.quarantined or not J or not journal or journal.quarantined
+        or journal.paidPairVerified~=true or journal.pendingCount~=0
+        or journal.reservedObservationSlots~=0 or journal.recoveryProofs[key]
+        or self.entries[key] or journal.observations[key] then return false,"PAID_COMPLETED_PAIR_REQUIRED" end
+    local f=journal.recoveryFences[key]
+    if not J.validPaidCompleted(f) or f.paidQuantumM~=self.quantumM
+        or journal:getHeight(f.x,f.z)~=f.originalY then return false,"PAID_COMPLETED_REFERENCE_UNVERIFIED" end
+    local ok,why=self:seedPersistedRecovery(journal,key)
+    if not ok then return false,why end
+    self.entries[key].restoredRecoveryOnly=true
+    return true,"PAID_COMPLETED_RESTORED"
+end
+
+function Model:seedSettledPartial(journal,key)
+    local J=RealismExtensionsTerrainGeometryJournal
+    if self.quarantined or not J or not journal or journal.quarantined
+        or journal.paidPairVerified~=true or journal.pendingCount~=0
+        or journal.reservedObservationSlots~=0 or journal.recoveryProofs[key]
+        or self.entries[key] then return false,"PAID_PARTIAL_PAIR_REQUIRED" end
+    local f,o=journal.recoveryFences[key],journal.observations[key]
+    if not J.validPaidPartial(f) or f.paidQuantumM~=self.quantumM
+        or not o or not o.owned or o.preREHeightM~=f.originalY
+        or o.observedHeightM~=f.observedHeightM or o.x~=f.x or o.z~=f.z
+        or journal:getHeight(f.x,f.z)~=f.observedHeightM
+        or f.paidRemainingM>self.maxDebtM then return false,"PAID_PARTIAL_REFERENCE_UNVERIFIED" end
+    local ok,why=self:seedPersistedRecovery(journal,key)
+    if not ok then return false,why end
+    self.entries[key].restoredRecoveryOnly=true
+    return true,"PAID_PARTIAL_RESTORED"
+end
+
 -- Apply only a ONE-SHOT receipt issued by the geometry journal from
 -- an independently verified native recovery callback with no collateral.
 -- An ordinary 'worked area' event or Lua boolean is not physical proof.
+-- Pure admission check for an isolated physical recovery. Settlement
+-- still independently checks the actual journal-issued receipt.
+function Model:preflightRecovery(key,depthM,quantumM)
+    if self.quarantined then return false,"QUARANTINED" end
+    if not finite(depthM) or not finite(quantumM)
+        or not finite(self.quantumM)
+        or math.abs(self.quantumM-quantumM)>0.000000001
+        or depthM<quantumM-0.00001 then
+        return false,"RECOVERY_QUANTUM_OR_DEPTH_MISMATCH"
+    end
+    local item=self.entries[key]
+    if item==nil or item.mode~="TARGET" then
+        return false,"NO_CUMULATIVE_TARGET"
+    end
+    if item.pending~=nil then return false,"VERTEX_PENDING" end
+    if not finite(item.committedM)
+        or math.abs(item.committedM-depthM)>0.00001 then
+        return false,"RECOVERY_LEDGER_OR_DEPTH_MISMATCH"
+    end
+    return true,nil
+end
+
 function Model:syncVerifiedRecovery(journal,proof)
     if self.quarantined then return false,"QUARANTINED" end
     if type(journal)~="table"
@@ -361,6 +633,7 @@ function Model:observeFreshDamage(key,journal,sample)
     if self.quarantined then return nil,"QUARANTINED" end
     local item=self.entries[key]
     local anchor=item~=nil and item.recoveryAnchor or nil
+    if item and item.restoredRecoveryOnly then return nil,"PERSISTED_PAID_RECOVERY_ONLY" end
     if item==nil or item.mode~="TARGET" or anchor==nil
         or (not item.recoveryEpochPending and item.epochTicket==nil) then
         return nil,"NO_VERIFIED_RECOVERY_EPOCH"

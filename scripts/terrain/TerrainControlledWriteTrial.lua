@@ -141,12 +141,178 @@ function Trial.isSinglePlayer()
     return true
 end
 
+-- Explicit per-session orchestration; no auto-save, no startup writer,
+-- no bypass of any existing absolute setter or witness guard. Use typed
+-- return values, never parse printed console text to decide success.
+function Trial.persistenceSequence(stage,quantum,confirmation,lagOnly)
+    local function stop(reason)
+        return false,speak("PERSIST SEQUENCE STOP stage="..tostring(stage)
+            .." reason="..tostring(reason).."; NO SAVE OR AUTOMATIC RETRY")
+    end
+    if stage~="DOWN" and stage~="UP" and stage~="CHECK" then
+        return stop("INVALID_STAGE")
+    end
+    if stage~="CHECK" and confirmation~="COPY" then return stop("COPY_REQUIRED") end
+    if lagOnly and stage~="DOWN" then return stop("INVALID_LAG_STAGE") end
+    local cfg=RealismExtensionsConfig and RealismExtensionsConfig.modules
+    local cal=RealismExtensionsTerrainAbsoluteSetterCalibration
+    local gp=RealismExtensionsTerrainGeometryProbe
+    local W=RealismExtensionsTerrainAbsolutePersistenceWitness
+    local P=RealismExtensionsTerrainPersistence
+    local ray=RealismExtensionsTerrainWheelCollisionProbe
+    local rt=RealismExtensionsTerrainRuntime
+    local mission=g_currentMission
+    local info=mission and mission.missionInfo
+    local j=rt and rt.geometryJournal
+    if not Trial.enabled() or not Trial.isSinglePlayer()
+        or not cfg or cfg.TerrainPermanentActuator~="SHADOW"
+        or not cal or not gp or not W or not P or not j
+        or not info or info.isValid~=true or type(fileExists)~="function" then
+        return stop("RESEARCH_CONTEXT_UNAVAILABLE")
+    end
+    if stage~="CHECK" and (cal.used or Trial.armed or Trial.pending
+        or Trial.reserved~=nil or j.quarantined or rt.nativeDamageQuarantined) then
+        return stop("SESSION_NOT_IDLE_OR_ALREADY_USED")
+    end
+    local disk=P.assessSaveState(info)
+    speak("PERSIST SEQUENCE disk="..disk.state.." reason="..tostring(disk.reason))
+    if disk.state=="CONFLICT" then return stop(disk.reason) end
+    local q,x,z
+    if stage=="DOWN" then
+        q=tonumber(quantum)
+        if not finite(q) or q<0.003 or q>0.012 then return stop("INVALID_QUANTUM") end
+        local path=W.path(info)
+        if not path or fileExists(path) then return stop("FRESH_COPY_WITHOUT_WITNESS_REQUIRED") end
+    else
+        if disk.state~="PAIRED" then return stop("PAIRED_SAVE_REQUIRED") end
+        local ok,why,evidence=cal.verifyReload()
+        if not ok then return stop(why) end
+        local expected=stage=="UP" and "RECOVERY_DOWN" or "RECOVERY_UP"
+        if not evidence or evidence.stage~=expected or evidence.exactStage~=true
+            or evidence.witnessVersion~=W.VERSION or evidence.maxDriftM~=0
+            or evidence.matchedVertices~=9 or evidence.unitM~=j.unitM
+            or not finite(evidence.x) or not finite(evidence.z)
+            or not finite(evidence.requestedM) then return stop("WRONG_OR_INEXACT_WITNESS_STAGE") end
+        q,x,z=evidence.requestedM,evidence.x,evidence.z
+    end
+    -- Never reuse a previous mark after a failed player-position query.
+    gp.position=nil;gp.previous=nil
+    if x~=nil then gp:consoleMark(x,z) else gp:consoleMark() end
+    if not gp.position or (x~=nil and (gp.position.x~=x or gp.position.z~=z)) then
+        return stop("MARK_FAILED")
+    end
+    local function observe(label)
+        if not ray or type(ray.consoleMainRay)~="function" then
+            speak("PERSIST SEQUENCE RAY_OPTIONAL_UNAVAILABLE "..label)
+            return
+        end
+        local ran,ok,reason,result=pcall(ray.consoleMainRay,label)
+        if not ran or not ok then
+            speak("PERSIST SEQUENCE RAY_OPTIONAL_INCOMPLETE "..label.." "..tostring(ran and reason or ok))
+        end
+        return ran and ok and result or nil
+    end
+    if stage=="CHECK" then
+        observe("reloadedUp")
+        return true,speak("PERSIST SEQUENCE COMPLETE exact UP readback; no save required; QUIT WITHOUT SAVING. Ray evidence separate.")
+    end
+    Trial:consoleCommand("probe")
+    Trial:consoleCommand("status")
+    if not gp.capture("beforeAbsolute") then return stop("BASELINE_SNAPSHOT_FAILED") end
+    local ok,why=cal.inspect()
+    if not ok then return stop(why or "PREFLIGHT_FAILED") end
+    local baseline=observe(stage=="DOWN" and "beforeDown" or "reloadedDown")
+    if lagOnly then
+        if not ray or type(ray.canStartLag)~="function" or type(ray.startLag)~="function"
+            or not ray.canStartLag(baseline) then return stop("LAG_BASELINE_REQUIRED") end
+    end
+    ok,why=cal.runRoundTrip(q,"COPY",stage=="DOWN" and "RECOVERY_DOWN" or "RECOVERY_UP")
+    if not ok then return stop(why or "PHYSICAL_STEP_FAILED") end
+    local immediate=observe(stage=="DOWN" and "afterDown" or "afterUp")
+    local witness=cal.pendingWitness
+    -- Lag-only is deliberately non-persistable, even if a user later
+    -- tries the old absolutePersist command. Keep the consumed one-shot.
+    if lagOnly then cal.pendingWitness=nil end
+    local watching=false
+    if baseline and immediate and witness and ray and type(ray.startLag)=="function" then
+        local ran,started,detail=pcall(ray.startLag,witness,baseline,immediate)
+        watching=ran and started==true
+        if not watching then speak("MAIN RAY LAG unavailable "..tostring(ran and detail or started)) end
+    end
+    local snap=gp.capture(stage=="DOWN" and "afterStageDown" or "afterStageUp")
+    if not snap then
+        -- A valid physical receipt can exist, but this sequence must
+        -- never arm persistence after a failed required diagnostic.
+        return stop("POST_SNAPSHOT_FAILED")
+    end
+    if lagOnly then
+        if not watching then return stop("LAG_OBSERVATION_UNAVAILABLE_AFTER_WRITE") end
+        return true,speak("MAIN RAY LAG OBSERVING; leave game running until RESULT (max 60 mission seconds); QUIT COPY WITHOUT SAVING. No additional commands required.")
+    end
+    ok,why=cal.armPersistence("COPY")
+    if not ok then return stop(why or "WITNESS_ARM_FAILED") end
+    return true,speak("PERSIST SEQUENCE READY_TO_SAVE stage="..stage
+        .."; manually save ONCE, confirm PERSIST SEQUENCE SAVE_OK, quit and restart SAME copy. Next: reTerrainTrial "
+        ..(stage=="DOWN" and "persistUp COPY" or "persistCheck"))
+end
+
 function Trial:consoleCommand(action,confirmation,extraConfirmation)
     if not Trial.enabled() then
         return speak("Inactive in this build; no trial controls installed")
     end
     action=tostring(action or "status"):lower()
-    if action=="status" then
+    local career=RealismExtensionsTerrainCareerMainAdmission
+    if action=="careerstatus" then
+        return speak(career and career.copyStatus() or "CAREER COPY UNAVAILABLE")
+    end
+    if career and action=="cancel" and (career.active() or career.copyActive() or career.playtestPending()) then
+        career.cancelPlaytest();return speak("CAREER COPY STOPPED; explicit rearm required")
+    end
+    if career and (career.active() or career.copyActive()) then
+        if action=="status" then return speak(career.copyStatus()) end
+        if action~="health" and action~="savestate" then
+            return speak("CAREER COPY ACTIVE; careerStatus, health, saveState or cancel only")
+        end
+    end
+    local regional=RealismExtensionsTerrainRegionalSession
+    if regional and regional.isSearching() and action~="regionalstatus"
+        and action~="status" and action~="workedstatus" and action~="health"
+        and action~="cancel" and action~="observe" then
+        return speak("REGIONAL SEARCH ACTIVE; status or cancel only")
+    end
+    if action=="careerplaytest" then
+        local core=RealismExtensionsCore
+        if not career or not core or core.geometryJournalLoadAttempted~=true or core.terrainCareerAdmissionFailed
+            or not Trial.isSinglePlayer() then return speak("CAREER PLAYTEST CONTEXT_REQUIRED") end
+        Trial:consoleCommand("probe")
+        local ran,ok,why=pcall(career.authorizePlaytest,tonumber(confirmation),extraConfirmation)
+        return speak(ran and why or ("CAREER PLAYTEST REFUSED "..tostring(ok)))
+    elseif action=="careerauto" or action=="careerfixture" or action=="careermulti" or action=="careerdeep" then
+        local q=tonumber(confirmation)
+        local core=RealismExtensionsCore
+        if not career or extraConfirmation~="COPY" or not finite(q) or q<0.003 or q>0.006
+            or not core or core.geometryJournalLoadAttempted~=true or core.terrainCareerAdmissionFailed
+            or not Trial.isSinglePlayer() then return speak("CAREER AUTO EXPLICIT_MAP_Q_AND_COPY_REQUIRED") end
+        Trial:consoleCommand("probe")
+        local ran,ok,why=pcall(career.armCopy,RealismExtensionsTerrainRuntime,true,q,extraConfirmation,true,action=="careerfixture",action=="careermulti" or action=="careerdeep",action=="careerdeep")
+        return speak(ran and why or ("CAREER AUTO REFUSED "..tostring(ok)))
+    elseif action=="regionalauto" or action=="regionalstatus" then
+        if not regional then return speak("REGIONAL SESSION UNAVAILABLE") end
+        if action=="regionalstatus" then local _,msg=regional.status();return msg end
+        local q=tonumber(confirmation)
+        if extraConfirmation~="COPY" or not finite(q) or q<0.003 or q>0.006
+            or not Trial.isSinglePlayer() then return speak("REGIONAL AUTO EXPLICIT_MAP_Q_AND_COPY_REQUIRED") end
+        Trial:consoleCommand("probe")
+        local ok,armed,msg=pcall(regional.arm,q,extraConfirmation)
+        return ok and msg or speak("REGIONAL AUTO REFUSED "..tostring(armed))
+    elseif action=="collisionlag" or action=="persistdown" or action=="persistup" or action=="persistcheck" then
+        local stage=(action=="persistdown" or action=="collisionlag") and "DOWN" or action=="persistup" and "UP" or "CHECK"
+        local ran,ok,msg=pcall(Trial.persistenceSequence,stage,
+            stage=="DOWN" and confirmation or nil,
+            stage=="DOWN" and extraConfirmation or confirmation,action=="collisionlag")
+        if not ran then return speak("PERSIST SEQUENCE STOP exception="..tostring(ok).."; NO SAVE OR AUTOMATIC RETRY") end
+        return msg
+    elseif action=="status" then
         local q=RealismExtensionsTerrainNativeQueueProbe
         local sp=RealismExtensionsTerrainNativeSpatialProbe
         return speak(string.format(
@@ -164,6 +330,75 @@ function Trial:consoleCommand(action,confirmation,extraConfirmation)
             tostring(RealismExtensionsTerrainAbsoluteSetterCalibration~=nil
                 and RealismExtensionsTerrainAbsoluteSetterCalibration.used==true)
         ))
+    elseif action=="fineauto" or action=="finebegin" or action=="fineend" then
+        local probe=RealismExtensionsTerrainWheelCollisionProbe
+        if not probe or not Trial.isSinglePlayer() then return speak("FINE_UNAVAILABLE") end
+        local ok,why
+        if action=="finebegin" or action=="fineauto" then
+            local gp=RealismExtensionsTerrainGeometryProbe
+            if not gp then return speak("FINE_MARK_UNAVAILABLE") end
+            Trial:consoleCommand("probe")
+            gp.position=nil;gp.previous=nil
+            gp:consoleMark()
+            if not gp.position then return speak("FINE_MARK_FAILED") end
+            if action=="fineauto" then ok,why=probe.armFineAuto(gp.position.x,gp.position.z)
+            else ok,why=probe.beginFine(gp.position.x,gp.position.z) end
+        else ok,why=probe.finishFine() end
+        return speak((ok and "FINE " or "FINE REFUSED ")..tostring(why))
+    elseif action=="collisionlagstatus" then
+        local probe=RealismExtensionsTerrainWheelCollisionProbe
+        if not probe or not probe.lagStatus then return speak("LAG_UNAVAILABLE") end
+        local s=probe.lagStatus()
+        return speak(string.format("MAIN RAY LAG state=%s reason=%s samples=%s lastMismatchMs=%s firstAgreeMs=%s confirmedMs=%s NO_WRITE",
+            s.state,tostring(s.reason),tostring(s.samples),tostring(s.lastMismatchMs),
+            tostring(s.firstAgreeMs),tostring(s.confirmedMs)))
+    elseif action=="collisionmain" then
+        local probe=RealismExtensionsTerrainWheelCollisionProbe
+        if not probe then return speak("MAIN_RAY_UNAVAILABLE") end
+        local ok,why=probe.consoleMainRay(confirmation)
+        if not ok then return speak("MAIN_RAY_INCOMPLETE "..tostring(why)) end
+        return speak("MAIN_RAY_OBSERVED; compare fixed-coordinate snapshots; no write")
+    elseif action=="health" then
+        local core=RealismExtensionsCore
+        if not core then return speak("HEALTH_UNAVAILABLE") end
+        if confirmation=="FULL" then
+            core.terrainHealthFull=true
+            return speak("HEALTH full periodic telemetry enabled for this session")
+        elseif confirmation=="QUIET" then
+            core.terrainHealthFull=false
+            return speak("HEALTH compact periodic telemetry requested")
+        end
+        local snapshot=core.terrainHealthSnapshot
+        if not snapshot then return speak("HEALTH no periodic snapshot yet") end
+        for _,line in ipairs(snapshot) do speak(line) end
+        return speak("HEALTH latest periodic snapshot; not a live measurement")
+    elseif action=="rebaseline" then
+        local p=RealismExtensionsTerrainPersistence
+        local rt=RealismExtensionsTerrainRuntime
+        local cfg=RealismExtensionsConfig and RealismExtensionsConfig.modules
+        local cal=RealismExtensionsTerrainAbsoluteSetterCalibration
+        if confirmation~="BACKUP" or not Trial.isSinglePlayer()
+            or Trial.armed or Trial.pending or Trial.reserved or not cal or cal.used
+            or not cfg or cfg.TerrainPermanentActuator~="SHADOW"
+            or not p or not rt or not rt.writer or rt.writer.nativeCausalPending
+            or rt.writer:getQueueSize()~=0 or rt.absoluteHeightBudget~=nil then
+            return speak("REBASELINE_REFUSED: whole-slot backup, idle SHADOW, unused research session required")
+        end
+        local ran,ok,why=pcall(p.armRebaseline,g_currentMission.missionInfo,rt.history,
+            rt.geometryJournal,confirmation)
+        return speak(ran and tostring(why) or "REBASELINE_EXCEPTION:"..tostring(ok))
+    elseif action=="savestate" then
+        local persistence=RealismExtensionsTerrainPersistence
+        local core=RealismExtensionsCore
+        if not persistence then return speak("SAVE_STATE_UNAVAILABLE") end
+        local info=g_currentMission and g_currentMission.missionInfo
+        local disk=persistence.assessSaveState(info)
+        local boot=core and core.terrainSaveLoadState
+        return speak("SAVE STATE boot="..tostring(boot and boot.state or "UNKNOWN")
+            .." disk="..disk.state.." reason="..tostring(disk.reason)
+            .." history="..tostring(disk.historyPresent).." geometry="..tostring(disk.geometryPresent)
+            .." NO_WRITE; "..(boot and boot.message or disk.message)
+            .." Files are inside savegameDirectory, not modSettings.")
     elseif action=="probe" then
         RealismExtensionsConfig.modules.TerrainQueueSubmissionProbe=true
         local q=RealismExtensionsTerrainNativeQueueProbe
@@ -181,6 +416,195 @@ function Trial:consoleCommand(action,confirmation,extraConfirmation)
         local ok,reason=c.run()
         return ok and speak("Calibration queued with isolated native writer")
             or speak("Calibration refused; check native journal and RE Terrain Calibration output")
+    elseif action=="projection" then
+        local rt=RealismExtensionsTerrainRuntime
+        local gp=RealismExtensionsTerrainGeometryProbe
+        local planner=rt and rt.absoluteShadow
+        if not planner or type(planner.projectMain)~="function"
+            or not gp or not gp.position then
+            return speak("PROJECTION_REQUIRES_SHADOW_AND_REGEOMARK")
+        end
+        local u=planner.unitM
+        local x,z=gp.position.x,gp.position.z
+        if type(x)~="number" or type(z)~="number" or x~=x or z~=z then
+            return speak("PROJECTION_INVALID_MARK")
+        end
+        local result,why=planner:projectMain(math.floor(x/u+0.5),
+            math.floor(z/u+0.5))
+        if not result then return speak("PROJECTION_REFUSED "..tostring(why)) end
+        return speak(string.format("PROJECTION x=%.3f z=%.3f cells=%d inspected=%d coverage=%.4f broadCoverage=%.4f areaDepthM=%.8f peakDepthM=%.8f broadDepthM=%.8f researchTargetM=%s state=%s NO_WRITE NOT_NATIVE_SURFACE",
+            result.x,result.z,result.cellCount,result.inspectedMembers,
+            result.modeledCoverage01,result.broadModeledCoverage01,
+            result.projectedNewDepthM,result.maxSourceDepthM,
+            result.broadProjectedDepthM,tostring(result.researchTargetM),result.state))
+    elseif action=="workedauto" or action=="workedstartsettled" or action=="workedstart" or action=="workedstartfull" or action=="workedstatus" or action=="workedapply" or action=="workedapplysettled" then
+        local cal=RealismExtensionsTerrainAbsoluteSetterCalibration
+        if not cal then return speak("WORKED_TRIAL_UNAVAILABLE") end
+        local ok,why
+        if action=="workedstartsettled" or action=="workedauto" then
+            local gp=RealismExtensionsTerrainGeometryProbe
+            if not gp or extraConfirmation~="COPY" or not Trial.isSinglePlayer() or cal.used then
+                return speak("WORKED_SETTLED_COPY_AND_IDLE_REQUIRED")
+            end
+            Trial:consoleCommand("probe")
+            gp.position=nil;gp.previous=nil
+            gp:consoleMark()
+            if not gp.position or not gp.capture("beforeAbsolute") then return speak("WORKED_SETTLED_MARK_FAILED") end
+            ok,why=cal.startWorkedTrial(confirmation,extraConfirmation,true,true,action=="workedauto")
+        elseif action=="workedstart" or action=="workedstartfull" then
+            ok,why=cal.startWorkedTrial(confirmation,extraConfirmation,action=="workedstartfull")
+        elseif action=="workedstatus" then ok,why=cal.workedStatus()
+        else ok,why=cal.applyWorkedTrial(confirmation,action=="workedapplysettled") end
+        return speak("WORKED TRIAL "..tostring(ok).." "..tostring(why))
+    elseif action=="workedplan" then
+        local rt=RealismExtensionsTerrainRuntime
+        local gp=RealismExtensionsTerrainGeometryProbe
+        local P=RealismExtensionsTerrainWorkedRecoveryPlanner
+        local j=rt and rt.geometryJournal
+        local q,g=tonumber(confirmation),tonumber(extraConfirmation)
+        local cfg=RealismExtensionsConfig and RealismExtensionsConfig.modules
+        if not P or not j or not gp or not gp.position or not j.unitM
+            or j.unitM<=0 or not cfg or cfg.TerrainPermanentActuator~="SHADOW" then
+            return speak("WORKEDPLAN_REQUIRES_MARK_AND_SHADOW_JOURNAL")
+        end
+        local x,z=gp.position.x,gp.position.z
+        if type(x)~="number" or type(z)~="number" or x~=x or z~=z
+            or math.abs(x)==math.huge or math.abs(z)==math.huge then
+            return speak("WORKEDPLAN_INVALID_MARK")
+        end
+        local p,why=P.plan(j,math.floor(x/j.unitM+0.5),
+            math.floor(z/j.unitM+0.5),2,q,g,16)
+        if not p then return speak("WORKEDPLAN_REFUSED "..tostring(why).." NO_WRITE") end
+        for i,v in ipairs(p.steps) do
+            speak(string.format("WORKEDPLAN step=%d key=%s before=%.9f nominalAfter=%.9f original=%.9f NO_WRITE",
+                i,v.key,v.beforeY,v.nominalAfterY,v.originalY))
+        end
+        return speak(string.format("WORKEDPLAN RESULT state=%s vertices=%d credits=%d requested=%d planned=%d remaining=%d locallyWithheld=%d terminal=%d NOMINAL_ONLY NO_WRITE",
+            p.state,#p.points,p.creditVertices,p.requestedSteps,p.plannedSteps,
+            p.remainingSteps,p.locallyWithheldSteps,p.terminalCandidates))
+    elseif action=="workedcredit" then
+        local rt=RealismExtensionsTerrainRuntime
+        local gp=RealismExtensionsTerrainGeometryProbe
+        local W=RealismExtensionsTerrainWorkedPatchShadow
+        local j=rt and rt.geometryJournal
+        local q=tonumber(confirmation)
+        if not W or not j or not gp or not gp.position
+            or not j.unitM or j.unitM<=0 then
+            return speak("WORKEDCREDIT_REQUIRES_MARK_AND_SHADOW_JOURNAL")
+        end
+        local x,z=gp.position.x,gp.position.z
+        if type(x)~="number" or type(z)~="number" or x~=x or z~=z
+            or math.abs(x)==math.huge or math.abs(z)==math.huge then
+            return speak("WORKEDCREDIT_INVALID_MARK")
+        end
+        local k=tostring(math.floor(x/j.unitM+0.5))..":"..tostring(math.floor(z/j.unitM+0.5))
+        local p,why=W.previewCredit(j,k,q)
+        if not p then return speak("WORKEDCREDIT "..tostring(why).." NO_WRITE") end
+        return speak(string.format("WORKEDCREDIT key=%s passes=%d depthM=%.9f creditM=%.9f nominalSteps=%d subQuantumM=%.9f terminalMeasuredCandidate=%s NO_WRITE",
+            p.key,p.passes,p.depthM,p.creditM,p.nominalWholeSteps,
+            p.subQuantumM,tostring(p.terminalMeasuredCandidate)))
+    elseif action=="patchreconcile" then
+        local rt=RealismExtensionsTerrainRuntime
+        local gp=RealismExtensionsTerrainGeometryProbe
+        local R=RealismExtensionsTerrainMainPatchReconciliation
+        local planner=rt and rt.absoluteShadow
+        local j=rt and rt.geometryJournal
+        local q,gradient=tonumber(confirmation),tonumber(extraConfirmation)
+        if not R or not planner or not j or not gp or not gp.position
+            or not q or q~=q or not gradient or gradient~=gradient then
+            return speak("PATCHRECONCILE_REQUIRES_SHADOW_MARK_Q_GRADIENT")
+        end
+        local u=planner.unitM
+        local x,z=gp.position.x,gp.position.z
+        if type(x)~="number" or type(z)~="number" or x~=x or z~=z
+            or math.abs(x)==math.huge or math.abs(z)==math.huge then
+            return speak("PATCHRECONCILE_INVALID_MARK")
+        end
+        local a,why=R.capture(planner,j,math.floor(x/u+0.5),
+            math.floor(z/u+0.5),2,q,gradient,rt.absoluteHeightBudget)
+        if not a then return speak("PATCHRECONCILE_REFUSED "..tostring(why)) end
+        for _,b in ipairs(a.blockers) do
+            speak("PATCHRECONCILE blocker="..b.key.." reason="..b.reason)
+        end
+        speak(string.format("PATCHRECONCILE state=%s vertices=%d owned=%d existingDepthSumM=%.8f blockers=%d NO_WRITE",
+            a.state,#a.points,a.ownedCount,a.existingDepthSumM,#a.blockers))
+        if a.state~="FRESH_RESEARCH_ANCHOR" then return end
+        local next,reason=R.previewNext(a,j,rt.absoluteHeightBudget)
+        if not next then return speak("PATCHRECONCILE_REFUSED "..tostring(reason)) end
+        return speak(string.format("PATCHRECONCILE preview=%s paidSteps=%d remainingSteps=%d nextVertex=%s NO_WRITE ANCHOR_DISCARDED",
+            next.state,next.paidSteps,next.remainingSteps,
+            next.nextStep and next.nextStep.key or "-"))
+    elseif action=="patchplan" then
+        local rt=RealismExtensionsTerrainRuntime
+        local gp=RealismExtensionsTerrainGeometryProbe
+        local planner=rt and rt.absoluteShadow
+        if not planner or type(planner.planMainPatch)~="function"
+            or not gp or not gp.position then
+            return speak("PATCHPLAN_REQUIRES_SHADOW_AND_REGEOMARK")
+        end
+        local u=planner.unitM
+        local x,z=gp.position.x,gp.position.z
+        if type(x)~="number" or type(z)~="number" or x~=x or z~=z
+            or math.abs(x)==math.huge or math.abs(z)==math.huge then
+            return speak("PATCHPLAN_INVALID_MARK")
+        end
+        local result,why=planner:planMainPatch(math.floor(x/u+0.5),
+            math.floor(z/u+0.5),2,tonumber(confirmation),
+            tonumber(extraConfirmation))
+        if not result then return speak("PATCHPLAN_REFUSED "..tostring(why)) end
+        for _,p in ipairs(result.points) do
+            if p.rawTargetM>0 then
+                speak(string.format("PATCHPLAN vertex=%s rawM=%.8f rawSteps=%d plannedSteps=%d plannedM=%.8f withheldM=%.8f broadCoverage=%.4f",
+                    p.key,p.rawTargetM,p.rawSteps,p.steps,p.targetDepthM,
+                    p.withheldM,p.broadCoverage01 or 0))
+            end
+        end
+        return speak(string.format("PATCHPLAN RESULT state=%s q=%.9f gradientLimit=%.5f maxAddedGradient=%.5f vertices=%d steps=%d rawDepthSumM=%.8f plannedDepthSumM=%.8f quantizationWithheldM=%.8f slopeWithheldM=%.8f sweeps=%d NO_WRITE NEW_DEPTH_ONLY NOT_EXECUTION_PLAN",
+            result.state,result.quantumM,result.gradientLimit,
+            result.maxAddedGradient,result.candidateVertices,result.wholeSteps,
+            result.rawDepthSumM,result.plannedDepthSumM,
+            result.quantizationWithheldM,result.slopeWithheldM,result.sweeps))
+    elseif action=="settledpatchstatus" then
+        local cal=RealismExtensionsTerrainAbsoluteSetterCalibration
+        if not cal or not cal.settledPatchStatus then return speak("SETTLED_PATCH_UNAVAILABLE") end
+        local _,msg=cal.settledPatchStatus()
+        return speak(msg)
+    elseif action=="settledpatch" then
+        local cal=RealismExtensionsTerrainAbsoluteSetterCalibration
+        local gp=RealismExtensionsTerrainGeometryProbe
+        if not cal or not cal.startSettledPatch or not gp or extraConfirmation~="COPY"
+            or not Trial.isSinglePlayer() or cal.used then return speak("SETTLED_PATCH_COPY_AND_IDLE_REQUIRED") end
+        Trial:consoleCommand("probe")
+        gp.position=nil;gp.previous=nil
+        gp:consoleMark()
+        if not gp.position or not gp.capture("beforeAbsolute") then return speak("SETTLED_PATCH_MARK_FAILED") end
+        local ran,ok,msg=pcall(cal.startSettledPatch,confirmation,extraConfirmation)
+        return speak(ran and msg or ("SETTLED_PATCH_EXCEPTION "..tostring(ok)))
+    elseif action=="patchroundtrip" then
+        local c=RealismExtensionsTerrainAbsoluteSetterCalibration
+        if not c or type(c.runPatchRoundTrip)~="function" then
+            return speak("PATCH_ROUNDTRIP_UNAVAILABLE")
+        end
+        local matched,why=c.runPatchRoundTrip(confirmation,extraConfirmation)
+        return speak("PATCH ROUNDTRIP "..tostring(matched).." "..tostring(why)
+            .."; QUIT DISPOSABLE COPY WITHOUT SAVING")
+    elseif action=="absoluteroundtrip" then
+        local c=RealismExtensionsTerrainAbsoluteSetterCalibration
+        if c==nil or type(c.runRoundTrip)~="function" then
+            return speak("ROUNDTRIP_UNAVAILABLE")
+        end
+        local matched,why=c.runRoundTrip(confirmation,extraConfirmation)
+        return speak("ROUNDTRIP "..tostring(matched).." "..tostring(why)
+            .."; QUIT DISPOSABLE COPY WITHOUT SAVING")
+    elseif action=="absolutestagedown" or action=="absolutestageup" then
+        local c=RealismExtensionsTerrainAbsoluteSetterCalibration
+        if c==nil or type(c.runRoundTrip)~="function" then
+            return speak("STAGED_RECOVERY_UNAVAILABLE")
+        end
+        local stage=action=="absolutestagedown" and "RECOVERY_DOWN" or "RECOVERY_UP"
+        local matched,why=c.runRoundTrip(confirmation,extraConfirmation,stage)
+        return speak(stage.." "..tostring(matched).." "..tostring(why)
+            ..(matched and "; see explicit persistence option" or "; QUIT COPY WITHOUT SAVING"))
     elseif action=="absolutestep" then
         local c=RealismExtensionsTerrainAbsoluteSetterCalibration
         if c==nil or type(c.runOneStep)~="function" then
@@ -233,6 +657,9 @@ function Trial:consoleCommand(action,confirmation,extraConfirmation)
         return speak("MAIN absolute witness reload comparison: "
             ..tostring(status).." (read-only)")
     elseif action=="cancel" or action=="observe" then
+        local cal=RealismExtensionsTerrainAbsoluteSetterCalibration
+        if cal and cal.abortSettledPatch then cal.abortSettledPatch("USER_CANCELLED") end
+        if cal and cal.abortWorkedSettled then cal.abortWorkedSettled("USER_CANCELLED") end
         if Trial.pending then
             return speak("A native RE job is already in flight; cannot undo it. Further RE writes remain disarmed.")
         end
@@ -280,7 +707,7 @@ function Trial:consoleCommand(action,confirmation,extraConfirmation)
             "ONE-SHOT ARMED ONLY near x=%.3f z=%.3f (wheel center within %.2fm). One <=3mm, <=0.60m-radius LOWER, then auto-disarm. COPIED SAVE ONLY.",
             mark.x,mark.z,Trial.MAX_MARK_OFFSET_M))
     end
-    return speak("Usage: reTerrainTrial [status|probe|arm|calibrate|absoluteCheck|absoluteStep <quantum_m> COPY|absolutePersist COPY|absoluteVerify|contact|lattice [heightScale]|cancel]")
+    return speak("Usage: reTerrainTrial [status|saveState|health [FULL|QUIET]|rebaseline BACKUP|persistDown <q_m> COPY|persistUp COPY|persistCheck|collisionMain [label]|collisionLag <q_m> COPY|collisionLagStatus|fineAuto|fineBegin|fineEnd|probe|arm|calibrate|absoluteCheck|absoluteStep <quantum_m> COPY|absoluteRoundTrip <quantum_m> COPY|absoluteStageDown <quantum_m> COPY|absoluteStageUp <quantum_m> COPY|projection|patchPlan <candidate_q_m> <max_added_gradient>|patchReconcile <candidate_q_m> <max_added_gradient>|workedCredit <candidate_q_m>|workedPlan <candidate_q_m> <max_gradient>|workedStart <quantum_m> COPY|workedStartFull <quantum_m> COPY|workedStartSettled <quantum_m> COPY|workedAuto <quantum_m> COPY|careerAuto <map_quantum_m> COPY (owned parcel, 30m from controlled vehicle)|careerFixture <map_quantum_m> COPY (synthetic local recovery only)|careerMulti <map_quantum_m> COPY (local multi-region research)|careerDeep <map_quantum_m> COPY (up to 5 supported steps per vertex)|careerPlaytest <map_quantum_m> COPY (continuous copied-save gameplay)|careerStatus|regionalAuto <map_quantum_m> COPY|regionalStatus|workedStatus|workedApply COPY|workedApplySettled COPY|patchRoundTrip <candidate_q_m> COPY|settledPatch <candidate_q_m> COPY|settledPatchStatus|absolutePersist COPY|absoluteVerify|contact|lattice [heightScale]|cancel]")
 end
 
 function Trial.installCommands()
@@ -290,7 +717,7 @@ function Trial.installCommands()
     end
     addConsoleCommand("reTerrainTrial",
         "Protected RE terrain A/B test: observe, additive or isolated absolute diagnostic",
-        "consoleCommand",Trial,"[status|probe|arm|calibrate|absoluteCheck|absoluteStep <quantum_m> COPY|absolutePersist COPY|absoluteVerify|contact|lattice [heightScale]|cancel]")
+        "consoleCommand",Trial,"[status|saveState|health [FULL|QUIET]|rebaseline BACKUP|persistDown <q_m> COPY|persistUp COPY|persistCheck|collisionMain [label]|collisionLag <q_m> COPY|collisionLagStatus|fineAuto|fineBegin|fineEnd|probe|arm|calibrate|absoluteCheck|absoluteStep <quantum_m> COPY|absoluteRoundTrip <quantum_m> COPY|absoluteStageDown <quantum_m> COPY|absoluteStageUp <quantum_m> COPY|projection|patchPlan <candidate_q_m> <max_added_gradient>|patchReconcile <candidate_q_m> <max_added_gradient>|workedCredit <candidate_q_m>|workedPlan <candidate_q_m> <max_gradient>|workedStart <quantum_m> COPY|workedStartFull <quantum_m> COPY|workedStartSettled <quantum_m> COPY|workedAuto <quantum_m> COPY|careerAuto <map_quantum_m> COPY (owned parcel, 30m from controlled vehicle)|careerFixture <map_quantum_m> COPY (synthetic local recovery only)|careerMulti <map_quantum_m> COPY (local multi-region research)|careerDeep <map_quantum_m> COPY (up to 5 supported steps per vertex)|careerPlaytest <map_quantum_m> COPY (continuous copied-save gameplay)|careerStatus|regionalAuto <map_quantum_m> COPY|regionalStatus|workedStatus|workedApply COPY|workedApplySettled COPY|patchRoundTrip <candidate_q_m> COPY|settledPatch <candidate_q_m> COPY|settledPatchStatus|absolutePersist COPY|absoluteVerify|contact|lattice [heightScale]|cancel]")
     Trial.commandsInstalled=true
     return true
 end
