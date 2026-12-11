@@ -5,7 +5,7 @@
 RealismExtensionsTerrainRegionalPilot =
     RealismExtensionsTerrainRegionalPilot or {}
 local P=RealismExtensionsTerrainRegionalPilot
-P.VERSION=14
+P.VERSION=15
 P.DEEP_MAX_STEPS=5
 P.DEEP_MAX_REGION_STEPS=20
 P.REGIONAL_RETRY_MS=5000
@@ -69,10 +69,15 @@ local function newPilot(o,careerRuntime)
             return nil,"PILOT_REENTRY_COPY_REQUIRED"
         end
     end
+    local admission=RealismExtensionsTerrainCareerMainAdmission
+    local session=admission and admission.copySession
+    local deep=authoritative and multi and not fixture and coordinator~=nil
+        and session and session.multi==true and session.deep==true
+        and session.coordinator==coordinator and session.rt==careerRuntime
     local f
     if not resume then
     -- Re-run preflight now, not a previously logged snapshot.
-    f=F.inspect(planner,region,live,ctx,fixture,reentry)
+    f=F.inspect(planner,region,live,ctx,fixture,reentry,deep==true)
     if f.state~="RESEARCH_PLAN_ONLY" then
         return nil,"PILOT_PREFLIGHT_"..tostring(f.reason)
     end
@@ -85,11 +90,6 @@ local function newPilot(o,careerRuntime)
     q=f.hypothesisQuantumM
     end
     local multi=o.multiVertex==true
-    local admission=RealismExtensionsTerrainCareerMainAdmission
-    local session=admission and admission.copySession
-    local deep=authoritative and multi and not fixture and coordinator~=nil
-        and session and session.multi==true and session.deep==true
-        and session.coordinator==coordinator and session.rt==careerRuntime
     -- Recovery of already sealed deeper debt must remain possible under
     -- any explicit career COPY, even if the new DOWN profile is shallow.
     local maxVertexSteps=deep and P.DEEP_MAX_STEPS or 2
@@ -185,11 +185,12 @@ local function newPilot(o,careerRuntime)
     -- Choose one genuinely funded vertex. Max two quanta, only when both
     -- were supported by the actual model envelope. No artificial target,
     -- no summing fine-wheel samples, no expanding to unfunded neighbors.
-    local best=nil
+    local best,single=nil,nil
     local funded=0
     for _,p in ipairs(f.snapshot.patch.points) do
         if p.steps>=(multi and 2 or 1) then
             funded=funded+1
+            if not single or p.steps>single.steps or (p.steps==single.steps and p.key<single.key) then single=p end
             -- An isolated high target must not mask a lower funded
             -- connected pair elsewhere in the same 3x3 patch.
             local connected=not multi
@@ -204,6 +205,10 @@ local function newPilot(o,careerRuntime)
                 or (p.steps==best.steps and p.key<best.key)) then best=p end
         end
     end
+    -- Explicit deep COPY only: a truly supported lone MAIN cell
+    -- can straddle the artificial canonical 3x3 partition. Do not
+    -- synthesize a neighbor. Keep isolated lowering at two quanta.
+    if not best and deep and single then best=single;self.singleFallback=true end
     if not best then
         return nil,funded>0 and "PILOT_CONNECTED_SUPPORT_REQUIRED" or "PILOT_NO_FUNDED_VERTEX"
     end
@@ -231,14 +236,22 @@ local function newPilot(o,careerRuntime)
             if not nextTarget then break end
             targets[#targets+1]=nextTarget;included[nextTarget.key]=true
         end
-        if #targets<2 then return nil,"PILOT_CONNECTED_SUPPORT_REQUIRED" end
+        if #targets<2 and not self.singleFallback then return nil,"PILOT_CONNECTED_SUPPORT_REQUIRED" end
     end
     if reentry then
         -- First supported repeat lifecycle requires all completed fences
         -- in the guard halo to be actual funded targets. Never delete
         -- a fixed neighbor just to simplify recovery.
         for _,point in ipairs(self.points) do
-            if point.fence and not included[point.key] then return nil,"PILOT_REENTRY_FIXED_FENCE_UNSUPPORTED" end
+            if point.fence and not included[point.key] then
+                if not deep or not J.validPaidCompleted(point.fence)
+                    or point.fence.paidQuantumM~=q or point.fence.originalY~=point.y then
+                    return nil,"PILOT_REENTRY_FIXED_FENCE_UNSUPPORTED"
+                end
+                point.fixedCompleted=true
+                included[point.key]=true
+                restoreFences[#restoreFences+1]=point.key
+            end
         end
     end
     self.limit=0
@@ -252,7 +265,7 @@ local function newPilot(o,careerRuntime)
         -- existing measured shape / collision checks per prefix.
         local axial=math.floor(0.02*u/q)
         if axial*q>0.02*u then axial=axial-1 end
-        point.cap=math.min(maxVertexSteps,target.steps,deep and axial or maxVertexSteps)
+        point.cap=math.min(self.singleFallback and 2 or maxVertexSteps,target.steps,deep and axial or maxVertexSteps)
         if point.cap<(multi and 2 or 1) then return nil,"PILOT_SELECTED_DEPTH_UNSUPPORTED" end
         point.calls=0;point.settled=0;point.sequences={}
         self.limit=self.limit+point.cap
@@ -515,8 +528,20 @@ local function newPilot(o,careerRuntime)
                 or p.owner.paidSteps~=p.cap then return false,"MULTI_RECOVERY_PAID_REFERENCE" end
         end
         if authoritative then
-            self.work=W.newCareerObserver(careerRuntime,self.j,self.b,included)
+            -- Completed neighbors are immutable references during DOWN,
+            -- then seeded as zero-debt recovery-only references. Never
+            -- grant a work target or credit to those fixed neighbors.
+            for _,k in ipairs(restoreFences) do
+                local ok,why=self.b:seedSettledCompleted(self.j,k)
+                if not ok then return false,why end
+                self.grid[k].item=self.b.entries[k]
+            end
+            self.work=W.newCareerObserver(careerRuntime,self.j,self.b,workKeys)
             if not self.work then return false,"MULTI_RECOVERY_OBSERVER_UNBOUND" end
+            if #restoreFences>0 then
+                local ok,why=self.work.restorePersistedRegion(self.j,restoreFences,self.b,now)
+                if not ok then return false,why end
+            end
         else self.work=W.newObserver({privateContinuation=true,multiContinuation=true}) end
         self.workBoundary=now;self.recoveryCalls=0;self.recoverySettled=0
         self.preDamage={}

@@ -4,7 +4,7 @@
 -- permission. A prepared snapshot expires at the end of inspection.
 RealismExtensionsTerrainCareerMainAdmission=RealismExtensionsTerrainCareerMainAdmission or {}
 local A=RealismExtensionsTerrainCareerMainAdmission
-A.VERSION=9
+A.VERSION=10
 A.COPY_LOCAL_RADIUS_M=30
 A.COPY_SEARCH_MS=1800000
 A.COPY_POLL_MS=1000
@@ -840,13 +840,19 @@ local function multiSearch(s,c,rt,loaded)
         end
         local evidence,why=s.planner:completedEpochReport(s.j,e.ix,e.iz,admission.savedQuantumM)
         if not evidence then refuse(why,false);return end
-        if evidence.references<2 or evidence.references~=evidence.haloReferences
-            or evidence.ready~=evidence.references then
+        if not s.deep and (evidence.references<2 or evidence.references~=evidence.haloReferences
+            or evidence.ready~=evidence.references) then
             logCopy(s,string.format("MULTI COMPLETED_EPOCH %s opened=%d refs=%d ready=%d peakM=%.6f NO_WRITE",
                 e.key,opened,evidence.references,evidence.ready,evidence.peakM))
             scheduler:remove(e.key);s.candidate=nil;s.clearSince=nil;return
         end
         report=s.planner:inspectRegionalRegion(e.ix,e.iz,s.j,s.tracker.getDiagnostics())
+        if s.deep and (report.broad==0 or report.peakBroadM<2*s.q) then
+            scheduler:review(e,{state="FRESH_MODEL_REGION",reason="COMPLETED_EPOCH_WAIT_NEW_DEMAND"},report,now)
+            s.candidate=nil;s.clearSince=nil
+            logCopy(s,string.format("MULTI COMPLETED_EPOCH %s opened=%d refs=%d ready=%d peakM=%.6f NO_WRITE",
+                e.key,opened,evidence.references,evidence.ready,evidence.peakM));return
+        end
         report.reentry=true
     else refuse(admission.reason,false);return end
     local ok,pilot=startAuthoritative(rt,loaded,report,s.q,"COPY",resume,c)

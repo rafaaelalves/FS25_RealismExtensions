@@ -5,7 +5,7 @@
 RealismExtensionsTerrainRegionalPreflight =
     RealismExtensionsTerrainRegionalPreflight or {}
 local F=RealismExtensionsTerrainRegionalPreflight
-F.VERSION=4
+F.VERSION=5
 local function finite(x)
     return type(x)=="number" and x==x and math.abs(x)~=math.huge
 end
@@ -30,7 +30,7 @@ function F.fixturePatch(ix,iz,u,q)
         candidateVertices=2,wholeSteps=4,peakDepthM=2*q,
         state="SYNTHETIC_RECOVERY_FIXTURE_ONLY",doesNotWrite=true,authorizesMainWrite=false}
 end
-function F.inspect(planner,report,journal,ctx,fixture,reentry)
+function F.inspect(planner,report,journal,ctx,fixture,reentry,allowFixedCompleted)
     local r={state="REFUSED",reason="NO_BROAD_REGION",region="-",map="-",
         heightSamples=0,lattice="NOT_CHECKED",hypothesisQuantumM=nil,
         candidateVertices=0,wholeSteps=0,peakDepthM=0,
@@ -130,7 +130,8 @@ function F.inspect(planner,report,journal,ctx,fixture,reentry)
         if not savedQ then return stop("COMPLETED_EPOCH_REFERENCE_MISSING") end
         q=savedQ
         local e,why=planner:completedEpochReport(journal,ix,iz,q)
-        if not e or e.references<1 or e.references~=e.haloReferences or e.ready~=e.references then
+        if not e or (allowFixedCompleted and e.haloReferences<1)
+            or (not allowFixedCompleted and (e.references<1 or e.references~=e.haloReferences or e.ready~=e.references)) then
             return stop(why or "COMPLETED_EPOCH_FULL_SUPPORT_REQUIRED")
         end
     end

@@ -1264,3 +1264,99 @@ local subsoil,subsoilFirst=profileCycle("SUBSOILER")
 assert(plowFirst>=cultivatorFirst and cultivatorFirst>=discFirst and discFirst>=harrowFirst and harrowFirst>=subsoilFirst)
 assert(plow<=subsoil and cultivator<=subsoil)
 print("model-driven regional lifecycle with real tillage profiles: OK")
+
+-- Natural raster across the canonical x=2/3 seam. Each 3x3
+-- region has just one funded target. Deep COPY may lower one,
+-- but never invent a neighbor, or reuse old support after recovery.
+;(function()
+    local rt,o,sync,calls=runtimeFixture()
+    o.planner=assert(RealismExtensionsTerrainAbsoluteHeightPlanner.new({unitM=1}))
+    rt.absoluteShadow=o.planner
+    local j=rt.geometryJournal;j.paidPairVerified=true
+    local cfg=RealismExtensionsConfig.modules
+    cfg.TerrainControlledWriteTrial=true;cfg.TerrainRecovery=true;cfg.TerrainCausalRecovery=true
+    local tracker=RealismExtensionsTerrainPassTracker;tracker.shadowCloseErrors=0
+    local oldPlayer,oldManager,oldTranslation=g_localPlayer,g_farmlandManager,getWorldTranslation
+    local travel,active=0,0
+    g_localPlayer={getCurrentVehicle=function()return {rootNode=1} end}
+    getWorldTranslation=function(node)if node==1 then return 2,0,0 end;return travel,0,0 end
+    g_currentMission.getFarmId=function()return 1 end
+    g_farmlandManager={getFarmlandIdAtWorldPosition=function()return 7 end,
+        getFarmlandOwner=function()return 1 end}
+    tracker.getDiagnostics=function()return {passActive=active,shadowCloseErrors=0} end
+    assert(A.armCopy(rt,true,0.0038910505836576,"COPY",true,false,true,true))
+    local c=assert(P.currentCoordinator())
+    local now=0
+    local e={available=true,supportWidthM=0.85,footprintLengthM=0.30,
+        dirX=1,dirZ=0,pathContinuity=true,sweptContacts=true}
+    for i=15,35 do assert(o.planner:observe("seam:"..i,i*0.1,0,0.05,0,nil,e)) end
+    assert(o.planner:projectMain(2,0).researchTargetM>=2*q)
+    assert(o.planner:projectMain(3,0).researchTargetM>=2*q)
+    local function tick()
+        now=now+16;g_currentMission.time=now;A.update(rt,true);sync()
+        assert(not c.closed,c.reason)
+    end
+    local function untilCondition(fn)
+        local deadline=now+30000
+        while not fn() and now<deadline do tick() end
+        assert(fn(),A.copyStatus())
+    end
+    local vehicle={rootNode=2}
+    local id=0
+    local function work(v)
+        id=id+1;tracker.started=tracker.started+1;active=1
+        local start=now+300
+        local op={vehicle=vehicle,physicallyWorking=true,processedArea=1,speedKph=5,
+            operationKind="CULTIVATOR",geometry={xs=v.x-0.5,zs=v.z-0.5,ux=1,uz=0,vx=0,vz=1},
+            toolProfile={id="TEST",surfaceRegrade01=1}}
+        local before=calls()
+        for i=0,2 do
+            now=start+i*300;g_currentMission.time=now;op.nowMs=now;travel=travel+0.5
+            assert(A.observeWork(op,id));A.update(rt,true);assert(calls()==before)
+        end
+        assert(A.closeWork(vehicle,"CULTIVATOR",{passId=id,reason="INACTIVE",
+            startedMs=start,lastActiveMs=now,distanceM=1.2})==1)
+        active=0
+    end
+    local function pilot()
+        untilCondition(function()return c.count==1 and not c.lease end)
+        local p
+        for _,row in pairs(c.entries) do p=row.pilot end
+        assert(p.singleFallback and #p.selected==1 and p.limit==2 and p.state=="WAIT_WORK")
+        return p,p.selected[1]
+    end
+    local function recover(p,v)
+        for pass=1,2 do
+            local goal=p.recoverySettled+1
+            work(v);untilCondition(function()return p.recoverySettled==goal and not c.lease end)
+        end
+        assert(v.y==v.original and J.validPaidCompleted(j.recoveryFences[v.key]))
+        assert(c.count==0)
+    end
+    local p,v=pilot()
+    assert(calls()==2 and (v.x==2 or v.x==3) and v.z==0)
+    recover(p,v);assert(calls()==4)
+    local oldKey,oldFence=v.key,j.recoveryFences[v.key]
+    local other=v.x==2 and 3 or 2
+    -- Fresh wheel generation near the completed cell. First sample
+    -- establishes baseline; no new write even if it reports old depth.
+    for i=-5,5 do
+        local id="next:"..i
+        assert(o.planner:observe(id,other+i*0.1,0,0.02,0.08,{rutDepthM=0.02},e).state=="POST_COMPLETION_BASELINE")
+    end
+    for i=1,200 do tick() end
+    assert(calls()==4 and j.recoveryFences[oldKey]==oldFence)
+    for i=-5,5 do
+        assert(o.planner:observe("next:"..i,other+i*0.1,0,0.06,0,{rutDepthM=0.06},e))
+    end
+    p,v=pilot()
+    assert(v.x==other and p.reentry and p.grid[oldKey].fixedCompleted and calls()==6)
+    assert(j.recoveryFences[oldKey]==oldFence and J.validPaidCompleted(oldFence))
+    recover(p,v)
+    assert(calls()==8 and j.observationCount==0 and j.recoveryFenceCount==2 and c.stats.completed==2)
+    assert(j.recoveryFences[oldKey]==oldFence)
+    assert(A.beforeSave() and not j.quarantined)
+    getWorldTranslation=oldTranslation;g_localPlayer=oldPlayer;g_farmlandManager=oldManager
+    A.reset();RealismExtensionsTerrainRuntime=nil;g_server=nil
+end)()
+print("deep natural seam singleton and fixed completed neighbor lifecycle: OK")
