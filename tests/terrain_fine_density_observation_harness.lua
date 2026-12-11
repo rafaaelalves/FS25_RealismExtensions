@@ -21,7 +21,10 @@ getDensityMapSize=function()return 128 end
 getTerrainDetailNumChannels=function()return 6 end
 getDensityAtWorldPos=function(id,x,y,z)reads=reads+1;return at(x,z) and (flagShift and 20 or 84) or 96 end
 DensityCoordType={POINT_POINT_POINT=1}
-DensityMapModifier={new=function()return {setParallelogramWorldCoords=function()end,executeGet=function()return 32,1,1 end,
+local areaX,areaZ
+DensityMapModifier={new=function()return {setParallelogramWorldCoords=function(_,x,z,xw,zw,xh,zh)
+        areaX,areaZ=(x+xw)/2,(z+zh)/2
+    end,executeGet=function()return at(areaX,areaZ) and 20 or 32,1,1 end,
     executeSet=function()writes=writes+1;error("no write")end}end}
 getTerrainHeightAtWorldPos=function(id,x,y,z)return 50+(mainShift and at(x,z) and .01 or 0)end
 RealismExtensionsTerrainWheelCollisionProbe={sampleDisplacementRay=function(id,x,z,y)rays=rays+1;return {y=y-(at(x,z) and .025 or 0)}end,

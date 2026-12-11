@@ -48,6 +48,14 @@ function P.inspect(mission,terrain)
         local z=(iz+0.5)*step-self.size/2
         local ok,raw=pcall(getDensityAtWorldPos,id,x,0,z)
         if not ok or not integer(raw,0,127) then return nil end
+        -- Independently verify local addressing, not just map centre.
+        local inset=step*0.1
+        local areaOK=pcall(modifier.setParallelogramWorldCoords,modifier,
+            x-step/2+inset,z-step/2+inset,x+step/2-inset,z-step/2+inset,
+            x-step/2+inset,z+step/2-inset,DensityCoordType.POINT_POINT_POINT)
+        if not areaOK then return nil end
+        local got,sum,area,total=pcall(modifier.executeGet,modifier)
+        if not got or sum~=raw%64 or area~=1 or (total~=nil and total~=1) then return nil end
         return raw,x,z
     end
     local mid=math.floor(res/2)

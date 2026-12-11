@@ -143,7 +143,8 @@ function O.update()
     if not s.before then return end
     if now-s.started>45000 then O.stop("PASS_OR_CLEAR_TIMEOUT");return end
     if not s.crossed or now-s.lastNear<2500 or not clear(s) then
-        s.after=nil;s.afterTime=nil;return
+        if s.after then O.stop("CONTACT_RETURNED_AFTER_CAPTURE") end
+        return
     end
     if s.after and now-s.afterTime<500 then return end
     local sample,why=O.capture(s.reader,s.ix,s.iz)
