@@ -1,6 +1,6 @@
-# Integrated terrain gameplay acceptance — build #2083
+# Integrated terrain gameplay acceptance — build #2095
 
-Candidate: 446ebe6fcff74081af2ccc1e70cc7d66ae7f8d39. [Artifact](https://github.com/rafaaelalves/FS25_RealismExtensions/actions/runs/48537020565/artifacts/16400569761). CI push and PR passed. Purpose: first natural-wheel, automatic multi-region deep MAIN lifecycle in live FS25, not a release or synthetic fixture test.
+Candidate: 50cae8056e954b0dee1b5b0bd5ac23146346bf3a. [Artifact](https://github.com/rafaaelalves/FS25_RealismExtensions/actions/runs/48762266957/artifacts/16509373997). CI #2095 and #2096 passed. Purpose: first natural-wheel, automatic multi-region deep MAIN lifecycle in live FS25, not a release or synthetic fixture test.
 
 ## Setup
 - Preserve original save untouched; use disposable copy, same map with verified q=255/65535m (~3.89105mm). COPY is operator assertion, not verified clone. Replace RE ZIP only, keep RC/current mod stack unchanged; do not introduce competing terrain writers. If map differs, do not reuse q without evidence.
@@ -15,3 +15,7 @@ Candidate: 446ebe6fcff74081af2ccc1e70cc7d66ae7f8d39. [Artifact](https://github.c
 
 ## Evidence
 Send game log and ModMixer log, ideally screenshots of visible terrain and status if convenient, note machine/implement and whether saved/reloaded. Main acceptance: build identity correct, paid settlement counters >0 for natural DOWN, causal local work credit/UP, no unintended neighbor deformation or errors, expected scope, normal performance. No fixture credit counted as natural evidence. Mixed/recurrent and save/reload are optional incremental evidence. If no natural admission, inspect broad coverage, pressure/yield, footprint path continuity, quantum, scope and contacts; don't ask for repeat synthetic test. Do not approve production until live evidence; native fine persistence unsupported.
+
+## 11-Dec update after the #2083 live refusal
+
+Same commands and local copy. Deep mode may now accept a fully supported singleton (max2q, about 7.78mm); fixed completed references can coexist with fresh/repeat targets. A blocked local contact hint yields to another due region after 2.5s, no change to global work/exclusivity requirements. Look for settledDown >0 and actual local targets, not visibility alone. If no DOWN after a few normal passes, send log: WAIT_BROAD_TWO_QUANTA includes broad count, local peak coverage/projected/eligible/required depth and projectionErrors; WAIT_GLOBAL_IDLE and WAIT_LOCAL_CONTACT distinguish blocking guards. REENTRY_DOWN label alone does not prove selected vertex was previously deformed. Do not increase widths, force terrain changes or repeat fixture.
