@@ -1480,7 +1480,7 @@ print("local contact yield admits other clear region without weakening native gu
     g_localPlayer={getCurrentVehicle=function()return {rootNode=1} end}
     getWorldTranslation=function()return pos,0,0 end
     g_currentMission.getFarmId=function()return 1 end
-    g_farmlandManager={getFarmlandIdAtWorldPosition=function()return 7 end,
+    g_farmlandManager={getFarmlandIdAtWorldPosition=function(x)return x>=100 and 8 or 7 end,
         getFarmlandOwner=function()return 1 end}
     RealismExtensionsLoadedContactRegistry.overlapsCircle=function()return false end
     assert(A.authorizePlaytest(q,"COPY"))
@@ -1499,7 +1499,15 @@ print("local contact yield admits other clear region without weakening native gu
     while (c.count==0 or c.lease) and now<20000 do tick() end
     assert(c.count==1 and not c.lease and calls()==15 and A.cleanHandoff(c),A.copyStatus())
     local count=j.observationCount;assert(count>0)
-    pos=40;active=1
+    assert(s.scope.parcelWide and A.scopeAllows(s.scope,40,1,1))
+    assert(not A.scopeAllows(s.scope,100,1,1)) -- halo crosses parcel edge
+    pos=40
+    for i=1,150 do tick() end
+    assert(A.copySession==s and not c.closed and not s.handoffRequested)
+    -- Candidate far beyond the old radius is retained in bounded queue.
+    o.planner:noteRegion(60,0,true)
+    assert(o.planner.regionalSeen["61:1"])
+    pos=120;active=1
     for i=1,150 do tick() end
     assert(A.copySession==s and not c.closed and calls()==15)
     assert(s.handoffRequested and s.gate=="HANDOFF_WAIT_WORK_CLOSE")
@@ -1507,10 +1515,16 @@ print("local contact yield admits other clear region without weakening native gu
     local deadline=now+6000
     while A.copySession==s and now<deadline do tick() end
     assert(c.closed and c.reason=="LOCAL_SCOPE_HANDOFF" and calls()==15 and j.observationCount==count and not j.quarantined)
+    -- Save immediately in the clean gap (as in the live log).
+    assert(A.beforeSave(true) and A.configuredCopy.pendingSave)
+    A.afterSave(true,"gap-pair")
+    local gapPersistence=RealismExtensionsTerrainPersistence
+    RealismExtensionsTerrainPersistence={assessSaveState=function()return {pairStatus="MATCHED",reason="gap-pair"} end}
     deadline=now+10000
     while not A.copySession and now<deadline do tick() end
+    RealismExtensionsTerrainPersistence=gapPersistence
     local nextSession=assert(A.copySession)
-    assert(nextSession~=s and nextSession.scope.x==40 and s.scope.x==0 and calls()==15)
+    assert(nextSession~=s and nextSession.scope.x==120 and nextSession.scope.farmland==8 and s.scope.x==0 and calls()==15)
     -- GIANTS temporarily points missionInfo to staging during save.
     -- Normal native authority MUST reject it; only close/readback may
     -- recognize a staging destination proven by the save session.

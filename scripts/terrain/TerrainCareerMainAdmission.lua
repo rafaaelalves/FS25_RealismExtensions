@@ -182,7 +182,7 @@ function A.scopeAllows(scope,ix,iz,u,positionOnly)
     -- fits within center +/-4 vertices. Include half-cell outer margin.
     local dx=math.abs(ix*u-scope.x)+4.5*u
     local dz=math.abs(iz*u-scope.z)+4.5*u
-    if dx*dx+dz*dz>scope.radius*scope.radius then return false,"OUTSIDE_LOCAL_RADIUS" end
+    if not scope.parcelWide and dx*dx+dz*dz>scope.radius*scope.radius then return false,"OUTSIDE_LOCAL_RADIUS" end
     if positionOnly then return true end
     if scope.mission~=g_currentMission or scope.manager~=g_farmlandManager then return false,"LOCAL_ACCESS_CONTEXT_CHANGED" end
     -- Conservative sampled parcel test; one farm/owner lookup, then a
@@ -314,8 +314,17 @@ function A.beforeSave(isSave)
     -- idle verified continuous session and after promoted pair readback.
     if state and state.mission==g_currentMission then
         state.pendingSave=nil
-        if isSave==true and s and s.playtestState==state and s.continuous
-            and A.cleanHandoff(c,true) then
+        local rt=RealismExtensionsTerrainRuntime
+        local j=rt and rt.geometryJournal
+        local cleanGap=not s and not c and not A.transaction and state.cleanGap
+            and not state.cancelled and not state.armed and j and j==state.gapJournal
+            and j.observationCount==state.gapCount and j.paidPairVerified==true
+            and not j.quarantined and not rt.nativeDamageQuarantined
+            and j.pendingCount==0 and j.reservedObservationSlots==0
+            and next(j.pendingByVertex)==nil and next(j.recoveryProofs)==nil
+        state.cleanGap=nil;state.gapJournal=nil;state.gapCount=nil
+        if isSave==true and ((s and s.playtestState==state and s.continuous
+            and A.cleanHandoff(c,true)) or cleanGap) then
             state.pendingSave={id=nil,mission=state.mission,polls=0}
             state.savePoll=nil
         else state.armed=true;state.cancelled=true end
@@ -619,7 +628,14 @@ local function copyContext(s,forSave)
         and RealismExtensionsTerrainWheelCollisionProbe==s.ray and s.ray.scanMainRay==s.scan
         and setTerrainHeightAtWorldPos==s.setter
 end
-function A.armCopy(rt,loaded,quantum,confirmation,localOnly,fixture,multi,deep)
+function A.armCopy(rt,loaded,quantum,confirmation,localOnly,fixture,multi,deep,playtest)
+    -- Only the configured, identity-bound continuous adapter may widen
+    -- discovery to the current owned parcel; manual research remains 30m.
+    if playtest and (playtest~=A.configuredCopy or playtest.cancelled
+        or not playtest.authorization or playtest.authorization.continuous~=true
+        or not localOnly or not multi or not deep or fixture) then
+        return false,"CONTINUOUS_PLAYTEST_REQUIRED"
+    end
     if deep==true and (multi~=true or localOnly~=true or fixture==true) then return false,"DEEP_MULTI_COPY_REQUIRED" end
     if multi==true and (localOnly~=true or fixture==true) then return false,"MULTI_LOCAL_SCOPE_REQUIRED" end
     if fixture==true and localOnly~=true then return false,"FIXTURE_LOCAL_SCOPE_REQUIRED" end
@@ -659,6 +675,7 @@ function A.armCopy(rt,loaded,quantum,confirmation,localOnly,fixture,multi,deep)
     if localOnly then
         local scope,why=A.makeLocalScope(m,A.COPY_LOCAL_RADIUS_M)
         if not scope then return false,why end
+        scope.parcelWide=playtest~=nil
         s.scope=scope;s.skipped=0
     end
     local ok,valid=pcall(copyContext,s)
@@ -690,10 +707,13 @@ function A.armCopy(rt,loaded,quantum,confirmation,localOnly,fixture,multi,deep)
         s.startDown=j.stats.mainSettledDownSteps or 0
         s.startUp=j.stats.mainSettledUpSteps or 0
     end
-    p.regionalQueue={};p.regionalSeen={};p.regionalScope=s.scope
+    -- Coordinate hints carry no authority. Preserve the bounded queue
+    -- on continuous rearm; each candidate is freshly validated.
+    if not playtest then p.regionalQueue={};p.regionalSeen={} end
+    p.regionalScope=s.scope
     A.copySession=s;A.lastCopy=nil;A.lastTransaction=nil
     if s.multi then
-        logCopy(s,string.format("ARMED COPY %s radius=%.0fm anchor=(%.2f,%.2f) farm=%d parcel=%d; max4 independent observers; one native lease; max%d q/vertex",s.mode,s.scope.radius,s.scope.x,s.scope.z,s.scope.farm,s.scope.farmland,s.deep and 5 or 2))
+        logCopy(s,string.format("ARMED COPY %s scope=%s anchor=(%.2f,%.2f) farm=%d parcel=%d; max4 independent observers; one native lease; max%d q/vertex",s.mode,s.scope.parcelWide and "OWNED_PARCEL" or "30m",s.scope.x,s.scope.z,s.scope.farm,s.scope.farmland,s.deep and 5 or 2))
         return true,"CAREER "..s.mode.." COPY ARMED; local owned parcel; save/cancel disarms; copy assertion is operator responsibility"
     elseif s.fixture then
         logCopy(s,string.format("ARMED COPY RECOVERY_FIXTURE_ONLY region=%s world=(%.2f,%.2f); two adjacent vertices, two quanta each; move wheels >=8m away; NOT wheel-demand evidence",s.region,s.candidate.regionIx*s.unit,s.candidate.regionIz*s.unit))
@@ -818,7 +838,14 @@ local function multiSearch(s,c,rt,loaded)
     if now-s.lastPoll>=A.COPY_POLL_MS then
         s.lastPoll=now;scheduler:prune(now)
         local live=s.planner:takeRegion()
-        if live and not registered(live.ix,live.iz) then scheduler:offer(live.ix,live.iz,"LIVE",now) end
+        if live and not registered(live.ix,live.iz) then
+            local inParcel=true
+            if s.scope.parcelWide then
+                local farm,id=farmAt(s.mission,s.scope.manager,live.ix*s.unit,live.iz*s.unit)
+                inParcel=farm==s.scope.farm and id==s.scope.farmland
+            end
+            if inParcel then scheduler:offer(live.ix,live.iz,"LIVE",now) end
+        end
         if s.scanDone then
             s.scanDoneMs=s.scanDoneMs or now
             if now-s.scanDoneMs>=A.SAVED_RESCAN_MS then
@@ -972,8 +999,8 @@ function A.copyStatus()
         end
         table.sort(regions)
         local scope=s.scope
-        return string.format("CAREER COPY %s state=%s gate=%s anchor=(%.2f,%.2f) radius=%.0fm farm=%d parcel=%d observers=%d lease=%s roster=%d checked=%d refused=%d skipped=%d completed=%d reacquired=%d deferred=%d expired=%d contactYields=%d settledDown=%d settledUp=%d remainingSec=%.0f regions=[%s]",
-            s.mode,c.closed and "STOPPED" or "ACTIVE",s.gate or "-",scope.x,scope.z,scope.radius,scope.farm,scope.farmland,
+        return string.format("CAREER COPY %s state=%s gate=%s anchor=(%.2f,%.2f) scope=%s farm=%d parcel=%d observers=%d lease=%s roster=%d checked=%d refused=%d skipped=%d completed=%d reacquired=%d deferred=%d expired=%d contactYields=%d settledDown=%d settledUp=%d remainingSec=%.0f regions=[%s]",
+            s.mode,c.closed and "STOPPED" or "ACTIVE",s.gate or "-",scope.x,scope.z,scope.parcelWide and "OWNED_PARCEL" or "30m",scope.farm,scope.farmland,
             c.count,c.lease and c.lease.pilot.region.region or "-",s.scheduler.count,s.checked,s.refused,s.skipped,
             c.stats.completed,c.stats.reacquired,c.stats.deferred,c.stats.expired,s.scheduler.stats.contactYields,
             (s.j.stats.mainSettledDownSteps or 0)-s.startDown,(s.j.stats.mainSettledUpSteps or 0)-s.startUp,
@@ -1053,7 +1080,7 @@ function A.maybeHandoff(s,c,now)
     local distance=(x-s.scope.x)^2+(z-s.scope.z)^2
     local farm,parcel=farmAt(s.mission,s.scope.manager,x,z)
     local due=now-s.started>=A.COPY_SEARCH_MS
-    if distance<18^2 and farm==s.scope.farm and parcel==s.scope.farmland and not due then
+    if (s.scope.parcelWide or distance<18^2) and farm==s.scope.farm and parcel==s.scope.farmland and not due then
         s.handoffRequested=nil;s.handoffFundedSince=nil
         return false
     end
@@ -1084,6 +1111,7 @@ function A.maybeHandoff(s,c,now)
     stopCopy(reason)
     if safe and not s.j.quarantined and not s.rt.nativeDamageQuarantined then
         state.armed=false;state.lastPoll=now;state.handoffs=(state.handoffs or 0)+1
+        state.cleanGap=true;state.gapJournal=s.j;state.gapCount=s.j.observationCount
         print("RE Terrain Career Playtest | "..reason.." settled debt retained; fresh local admission required")
     else state.cancelled=true end
     return true
@@ -1168,9 +1196,10 @@ function A.tryConfiguredCopy(rt,loaded)
     local scope=A.makeLocalScope(m,A.COPY_LOCAL_RADIUS_M)
     if not scope then return false end
     state.attempts=state.attempts+1
-    local ok,why=A.armCopy(rt,loaded,cfg.quantumM,cfg.confirmation,true,false,true,true)
+    local ok,why=A.armCopy(rt,loaded,cfg.quantumM,cfg.confirmation,true,false,true,true,cfg.continuous==true and state or nil)
     if ok then
-        state.armed=true
+        state.armed=true;state.attempts=0
+        state.cleanGap=nil;state.gapJournal=nil;state.gapCount=nil
         if A.copySession then
             A.copySession.playtestState=state
             A.copySession.continuous=cfg.continuous==true

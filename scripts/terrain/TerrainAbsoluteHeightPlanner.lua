@@ -905,7 +905,7 @@ end
 function Planner:noteRegion(ix,iz,broad)
     local cx,cz=math.floor(ix/3)*3+1,math.floor(iz/3)*3+1
     local scope=self.regionalScope
-    if scope then
+    if scope and not scope.parcelWide then
         local dx=math.abs(cx*self.unitM-scope.x)+4.5*self.unitM
         local dz=math.abs(cz*self.unitM-scope.z)+4.5*self.unitM
         if dx*dx+dz*dz>scope.radius*scope.radius then return end
