@@ -1480,7 +1480,7 @@ print("local contact yield admits other clear region without weakening native gu
     g_localPlayer={getCurrentVehicle=function()return {rootNode=1} end}
     getWorldTranslation=function()return pos,0,0 end
     g_currentMission.getFarmId=function()return 1 end
-    g_farmlandManager={getFarmlandIdAtWorldPosition=function(x)return x>=100 and 8 or 7 end,
+    g_farmlandManager={getFarmlandIdAtWorldPosition=function(_,x)return x>=100 and 8 or 7 end,
         getFarmlandOwner=function()return 1 end}
     RealismExtensionsLoadedContactRegistry.overlapsCircle=function()return false end
     assert(A.authorizePlaytest(q,"COPY"))
