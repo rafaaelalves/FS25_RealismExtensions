@@ -764,6 +764,19 @@ function Planner:projectMain(ix,iz)
         broadCoverage=sweepCoverage;supported=sweepProjected
     end
     local eligible=broadCoverage+1e-9>=self.minMainCellCoverage01
+    -- MAIN is a coarse square-support approximation, not the fine rut.
+    -- A majority of independently covered raster tiles may fund a
+    -- shallow two-quantum approximation in the explicit COPY playtest.
+    -- Never extrapolate width, fill uncovered tiles or use legacy
+    -- rectangular demand for this path. Full-depth mode keeps 75%.
+    local scope=self.regionalScope
+    local q=scope and scope.parcelWide and scope.majorityQuantumM
+    local majority=not eligible and finite(q) and q>=0.003 and q<=0.006
+        and scope.mission==g_currentMission
+        and sweepCoverage>0.5 and sweepProjected>=2*q
+    if majority then
+        broadCoverage=sweepCoverage;supported=sweepProjected
+    end
     if sweepArea>0 and count==0 then count=1 end
     return {x=x,z=z,cellCount=count,inspectedMembers=inspected,inspectedSweepTiles=tileInspected,
         modeledCoverage01=coverage,broadModeledCoverage01=broadCoverage,
@@ -772,9 +785,11 @@ function Planner:projectMain(ix,iz)
         broadProjectedDepthM=supported,
         -- A ceiling for comparison ONLY; neither area nor the 10cm
         -- safety cap establishes a safe physical command.
-        researchTargetM=eligible and math.min(0.10,supported) or nil,
+        researchTargetM=eligible and math.min(0.10,supported) or majority and 2*q or nil,
+        majorityShallow=majority==true,
         state=count==0 and "NO_MODEL_DEMAND"
             or eligible and "BROAD_MODEL_RESEARCH_ONLY"
+            or majority and "MAJORITY_SHALLOW_COPY_RESEARCH_ONLY"
             or "INSUFFICIENT_BROAD_MODEL_SUPPORT",
         doesNotWrite=true,authorizesMainWrite=false}
 end
@@ -819,13 +834,18 @@ function Planner:planMainPatch(ix,iz,radius,quantumM,maxGradient)
             sweepInspected=sweepInspected+(p.inspectedSweepTiles or 0)
             if sweepInspected>262144 then return nil,"PATCH_SWEEP_LIMIT" end
             local cap=p.researchTargetM or 0
+            -- The preflight's measured q, not a rounded console decimal,
+            -- fixes the ceiling. Recheck the actual raster volume here.
+            if p.majorityShallow then
+                cap=p.sweptProjectedDepthM>=2*q and 2*q or 0
+            end
             if not finite(cap) or cap<0 or cap>0.10 then
                 return nil,"PATCH_INVALID_PROJECTED_CAP"
             end
             local n=whole(cap)
             local item={ix=x,iz=z,key=key(x,z),x=x*u,z=z*u,
                 rawTargetM=cap,rawSteps=n,steps=n,
-                broadCoverage01=p.broadModeledCoverage01}
+                broadCoverage01=p.broadModeledCoverage01,majorityShallow=p.majorityShallow==true}
             grid[item.key]=item
             points[#points+1]=item
             rawSum=rawSum+cap
@@ -958,7 +978,7 @@ function Planner:inspectRegionalRegion(ix,iz,journal,passes)
     local queue=self.regionalQueue
     local out={state="NO_NEW_REGION_SAMPLE",region="-",queued=#queue,
         dropped=self.regionalDropped,checked=0,empty=0,fineOnly=0,
-        insufficientBroad=0,broad=0,quantumUnknown=0,subQuantum=0,
+        insufficientBroad=0,broad=0,majorityShallow=0,quantumUnknown=0,subQuantum=0,
         quantumReady=0,projectionErrors=0,firstError="-",peakBroadM=0,peakLocalCoverage=0,peakLocalProjectedM=0,
         haloObserved=0,haloPending=0,haloFenced=0,haloProofs=0,
         journalState="UNAVAILABLE",passStarted=0,passCompleted=0,
@@ -1007,6 +1027,7 @@ function Planner:inspectRegionalRegion(ix,iz,journal,passes)
                 out.insufficientBroad=out.insufficientBroad+1
             else
                 out.broad=out.broad+1
+                if p.majorityShallow then out.majorityShallow=out.majorityShallow+1 end
                 out.peakBroadM=math.max(out.peakBroadM,p.researchTargetM)
                 if not q then out.quantumUnknown=out.quantumUnknown+1
                 elseif p.researchTargetM<q then out.subQuantum=out.subQuantum+1

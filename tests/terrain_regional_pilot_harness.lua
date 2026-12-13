@@ -1575,3 +1575,58 @@ print("continuous COPY clean scope handoff retains settled paid debt: OK")
     g_currentMission,g_localPlayer,g_farmlandManager,getWorldTranslation=oldMission,oldPlayer,oldManager,oldTranslation
 end)()
 print("continuous handoff drains closed-pass funded recovery before bounded clean rollover: OK")
+
+-- Regression for the live 51-66.75% raster candidates. Real accumulated
+-- swept contact geometry; no mocked projection, no manufactured width.
+;(function()
+    local rt,o,sync,calls=runtimeFixture()
+    o.planner=assert(RealismExtensionsTerrainAbsoluteHeightPlanner.new({unitM=1}))
+    rt.absoluteShadow=o.planner
+    local j=rt.geometryJournal;j.paidPairVerified=true
+    local cfg=RealismExtensionsConfig.modules
+    cfg.TerrainControlledWriteTrial=true;cfg.TerrainRecovery=true;cfg.TerrainCausalRecovery=true
+    RealismExtensionsTerrainPassTracker.shadowCloseErrors=0
+    local oldPlayer,oldManager,oldTranslation=g_localPlayer,g_farmlandManager,getWorldTranslation
+    g_localPlayer={getCurrentVehicle=function()return {rootNode=1} end}
+    getWorldTranslation=function()return 1,0,0 end
+    g_currentMission.getFarmId=function()return 1 end
+    g_farmlandManager={getFarmlandIdAtWorldPosition=function()return 7 end,getFarmlandOwner=function()return 1 end}
+    RealismExtensionsLoadedContactRegistry.overlapsCircle=function()return false end
+    local function drive(z,width,tag)
+        local e={available=true,supportWidthM=width,footprintLengthM=0.30,
+            dirX=1,dirZ=0,pathContinuity=true,sweptContacts=true}
+        for i=-3,13 do
+            assert(o.planner:observe(tag..":"..i,i*0.2,z,0.08,0,nil,e))
+        end
+    end
+    drive(0,0.65,"majority")
+    drive(15,0.45,"minority")
+    local before=assert(o.planner:projectMain(1,0))
+    assert(before.sweptCoverage01>0.5 and before.sweptCoverage01<0.75 and not before.researchTargetM)
+    assert(A.authorizePlaytest(q,"COPY"))
+    assert(A.tryConfiguredCopy(rt,true))
+    local selected=assert(o.planner:projectMain(1,0))
+    assert(selected.majorityShallow and selected.researchTargetM==2*q and selected.sweptProjectedDepthM>=2*q)
+    local narrow=assert(o.planner:projectMain(1,15))
+    assert(narrow.sweptCoverage01<0.5 and not narrow.researchTargetM)
+    local patch=assert(o.planner:planMainPatch(1,1,1,q,0.02))
+    for _,v in ipairs(patch.points) do assert(v.steps<=2) end
+    local c=assert(P.currentCoordinator())
+    local now=0
+    while (c.count==0 or c.lease) and now<30000 do
+        now=now+16;g_currentMission.time=now;A.update(rt,true);sync()
+        assert(not c.closed,c.reason)
+    end
+    assert(c.count==1 and not c.lease and calls()>0 and calls()<=6,A.copyStatus())
+    for _,row in pairs(c.entries) do
+        for _,v in ipairs(row.pilot.selected) do
+            assert(v.cap==2 and v.settled==2 and J.validPaidDown(j.observations[v.key]))
+            assert(v.original-v.y<=2*q+1e-9)
+        end
+    end
+    A.cancelPlaytest()
+    assert(not o.planner:projectMain(1,0).researchTargetM and not j.quarantined)
+    getWorldTranslation=oldTranslation;g_localPlayer=oldPlayer;g_farmlandManager=oldManager
+    A.reset();RealismExtensionsTerrainRuntime=nil;g_server=nil
+end)()
+print("continuous majority raster shallow paid DOWN; minority refused; manual threshold unchanged: OK")

@@ -662,9 +662,14 @@ local function newPilot(o,careerRuntime)
         if authoritative and o.sessionValid and not yes(o.sessionValid) then
             return self:abort("CAREER_RECOVERY_SESSION_CHANGED")
         end
-        if authoritative and not self.sequence and o.prepareRecovery and not yes(o.prepareRecovery) then
-            return true,"WAIT_CLEAR_WORK_INTERVAL"
+        if authoritative and not self.sequence and o.prepareRecovery then
+            local ran,ready,why=pcall(o.prepareRecovery)
+            if not ran or ready~=true then
+                self.recoveryWaitDetail=ran and (why or "CLEAR_INTERVAL") or "PREPARE_EXCEPTION"
+                return true,"WAIT_CLEAR_WORK_INTERVAL"
+            end
         end
+        self.recoveryWaitDetail=nil
         -- Work/contact activity is a waiting condition before arming.
         -- During settlement it is an actual exclusivity violation.
         if not context() then
@@ -720,7 +725,11 @@ local function newPilot(o,careerRuntime)
         local ix,iz=region.regionIx,region.regionIz
         local plan,why=Plan.plan(self.j,ix,iz,1,q,0.02,1,self.work,self.preDamage,true)
         if not plan then return self:abort(why) end
-        if #plan.steps==0 then return true,"WAIT_FUNDED_PASS" end
+        if #plan.steps==0 then
+            local blocker=plan.blockers and plan.blockers[1]
+            self.recoveryWaitDetail=plan.state..(blocker and (":"..blocker.key..":"..blocker.reason) or "")
+            return true,"WAIT_FUNDED_PASS"
+        end
         local step=plan.steps[1]
         local p=self.grid[step.key]
         if not p or not workKeys[p.key] or self.recoveryCalls>=self.limit or not p.measured then
@@ -890,7 +899,7 @@ function P:status()
         recoveryCalls=self.recoveryCalls or 0,recoverySettled=self.recoverySettled or 0,
         nativeCalls=self.calls,settled=self.settled,plannedCalls=self.limit,
         measuredDepthM=self.vertex.original-self.vertex.y,
-        recoveryGate=self.recoveryGate,workEvents=self.workEvents or 0,
+        recoveryGate=self.recoveryGate,recoveryWaitDetail=self.recoveryWaitDetail,workEvents=self.workEvents or 0,
         workHitEvents=self.workHitEvents or 0,workRefusals=self.workRefusals or 0,
         lastWorkRefusal=self.lastWorkRefusal,workClosedPasses=self.workClosedPasses or 0,
         workCreditedVertices=self.workCreditedVertices or 0,
@@ -984,13 +993,18 @@ function C:start(o,resume)
     -- In addition to the caller's native counter/contact guard, require
     -- a fresh interval in this lease, even if it is immediately ready.
     opts.prepareRecovery=function()
-        if self.lease~=e or not self:valid() or not yes(o.prepareRecovery) then
-            e.clearSince=nil;return false
+        if self.lease~=e or not self:valid() then
+            e.clearSince=nil;return false,"LEASE_CONTEXT"
+        end
+        local ran,ready,why=pcall(o.prepareRecovery)
+        if not ran or ready~=true then
+            e.clearSince=nil;return false,ran and why or "PREPARE_EXCEPTION"
         end
         local now=self.mission.time
         if not finite(now) then e.clearSince=nil;return false end
         e.clearSince=e.clearSince or now
-        return now-e.clearSince>=500
+        if now-e.clearSince<500 then return false,"LEASE_CLEAR_INTERVAL" end
+        return true
     end
     local ran,p,why=pcall(newPilot,opts,self.rt)
     if not ran or not p then

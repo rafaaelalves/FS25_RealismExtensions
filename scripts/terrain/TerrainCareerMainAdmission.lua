@@ -438,13 +438,15 @@ local function startAuthoritative(rt,loaded,report,quantum,confirmation,resume,c
     local function prepareRecovery()
         if not sessionValid() or not scopedAccess() then return false end
         local x=context()
-        if not x.trialIdle or not x.workIdle or not x.writerIdle or not x.observersIntact()
-            or not x.contactClear or not x.contactClear(report.regionIx*j.unitM,report.regionIz*j.unitM,6*j.unitM,m.time) then
-            clearSince=nil;return false
-        end
+        local reason=not x.trialIdle and "TRIAL_NOT_IDLE"
+            or not x.workIdle and "TRACKED_WORK_NOT_IDLE"
+            or not x.writerIdle and "WRITER_NOT_IDLE"
+            or not x.observersIntact() and "OBSERVER_INTEGRITY"
+            or (not x.contactClear or not x.contactClear(report.regionIx*j.unitM,report.regionIz*j.unitM,6*j.unitM,m.time)) and "LOCAL_CONTACT"
+        if reason then clearSince=nil;return false,reason end
         local counts=table.concat({tracker.started,qs.submissions,ss.directSubmissions,ss.queueSubmissions},":")
-        if not clearSince or counts~=clearCounts then clearSince=m.time;clearCounts=counts;return false end
-        if m.time-clearSince<500 then return false end
+        if not clearSince or counts~=clearCounts then clearSince=m.time;clearCounts=counts;return false,"COUNTERS_CHANGED" end
+        if m.time-clearSince<500 then return false,"COUNTER_CLEAR_INTERVAL" end
         starts,sub,direct,queued=tracker.started,qs.submissions,ss.directSubmissions,ss.queueSubmissions
         return true
     end
@@ -676,6 +678,7 @@ function A.armCopy(rt,loaded,quantum,confirmation,localOnly,fixture,multi,deep,p
         local scope,why=A.makeLocalScope(m,A.COPY_LOCAL_RADIUS_M)
         if not scope then return false,why end
         scope.parcelWide=playtest~=nil
+        if playtest then scope.majorityQuantumM=q end
         s.scope=scope;s.skipped=0
     end
     local ok,valid=pcall(copyContext,s)
@@ -994,7 +997,7 @@ function A.copyStatus()
                 targets[#targets+1]=label..")"
             end
             regions[#regions+1]=string.format("%s:%s DOWN=%d/%d UP=%d/%d workGate=%s localHitEvents=%d creditedVertices=%d retrySec=%.1f targets_world_m=%s",
-                p.region.region,v.state,v.settled,v.nativeCalls,v.recoverySettled,v.recoveryCalls,v.recoveryGate or "-",
+                p.region.region,v.state,v.settled,v.nativeCalls,v.recoverySettled,v.recoveryCalls,(v.recoveryGate or "-")..(v.recoveryWaitDetail and (":"..v.recoveryWaitDetail) or ""),
                 v.workHitEvents or 0,v.workCreditedVertices or 0,math.max(0,(e.retryAfter or s.lastClock)-s.lastClock)/1000,table.concat(targets,","))
         end
         table.sort(regions)
