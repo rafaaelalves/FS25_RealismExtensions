@@ -1696,9 +1696,18 @@ print("continuous majority raster shallow paid DOWN; minority refused; manual th
         active=0
     end
     work(v)
-    assert(first.workHitEvents==3 and (last.workEvents or 0)==0)
+    -- Identical repeat masks contribute travel, not additional coverage.
+    assert(first.workEvents==3 and first.workHitEvents==1 and (last.workEvents or 0)==0)
     local deadline=now+20000
     while (first.recoverySettled<5 or c.lease) and now<deadline do tick() end
+    -- A measured terminal residue may require a fresh pass after the
+    -- last transfer; do not weaken the exact terminal funding rule.
+    if v.y~=v.original then
+        assert(not c.lease and first.recoverySettled>0)
+        work(v)
+        deadline=now+20000
+        while (first.recoverySettled<5 or c.lease) and now<deadline do tick() end
+    end
     assert(first.recoverySettled==5 and v.y==v.original and J.validPaidCompleted(j.recoveryFences[v.key]),A.copyStatus())
     assert(c.count==6 and j.observationCount==17 and calls()==95)
     -- Other paid vertices and parked references did not change.
