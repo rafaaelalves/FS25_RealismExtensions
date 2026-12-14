@@ -5,11 +5,15 @@
 RealismExtensionsTerrainRegionalPilot =
     RealismExtensionsTerrainRegionalPilot or {}
 local P=RealismExtensionsTerrainRegionalPilot
-P.VERSION=15
+P.VERSION=16
 P.DEEP_MAX_STEPS=5
 P.DEEP_MAX_REGION_STEPS=20
 P.REGIONAL_RETRY_MS=5000
 P.MAX_REGIONAL_OBSERVERS=4
+-- Continuous playtest has a separate sparse parked roster. The only
+-- active native transaction is still self.lease. Never evict a live
+-- observer (including fractional or open-pass evidence) for fresh DOWN.
+P.MAX_CONTINUOUS_OBSERVERS=128
 local coordinator
 P.CAREER_RECOVERY_WAIT_MS=1800000
 local function finite(n)return type(n)=="number" and n==n and math.abs(n)~=math.huge end
@@ -912,7 +916,7 @@ end
 -- the same sole lease; parked observers cannot invoke native setters.
 local C={}
 function P.currentCoordinator()return coordinator end
-function P.newCoordinator(rt,confirmation,guard)
+function P.newCoordinator(rt,confirmation,guard,continuous)
     local A=RealismExtensionsTerrainCareerMainAdmission
     local j=rt and rt.geometryJournal
     if coordinator or confirmation~="COPY" or not yes(guard) or g_server==nil
@@ -934,8 +938,10 @@ function P.newCoordinator(rt,confirmation,guard)
         map=g_currentMission.missionInfo.mapId,directory=g_currentMission.missionInfo.savegameDirectory,
         terrain=j.terrain,planner=rt.absoluteShadow,writer=rt.writer,
         entries={},count=0,serial=0,expectedCount=j.observationCount,
+        indexed=continuous==true,workIndex={},
+        observerLimit=continuous==true and P.MAX_CONTINUOUS_OBSERVERS or P.MAX_REGIONAL_OBSERVERS,
         stats={started=0,parked=0,reacquired=0,completed=0,overlaps=0,refused=0,
-            deferred=0,expired=0}}, {__index=C})
+            deferred=0,expired=0,workDispatches=0,workEvents=0,peakObservers=0}}, {__index=C})
     coordinator=c
     return c
 end
@@ -971,13 +977,13 @@ function C:close(why)
             if not ran then self.j:quarantine("REGIONAL_ABORT_EXCEPTION") end
         end
     end
-    self.entries={};self.count=0;self.lease=nil
+    self.entries={};self.workIndex={};self.count=0;self.lease=nil
     if coordinator==self then coordinator=nil end
     return not self.j.quarantined
 end
 function C:start(o,resume)
     if not self:valid() or self.lease or not self:idleJournal()
-        or self.j.observationCount~=self.expectedCount or self.count>=P.MAX_REGIONAL_OBSERVERS
+        or self.j.observationCount~=self.expectedCount or self.count>=self.observerLimit
         or type(o)~="table" or o.recoveryFixture or o.liveJournal~=self.j
         or o.planner~=self.rt.absoluteShadow or type(o.verifyExclusive)~="function"
         or type(o.sessionValid)~="function" or type(o.prepareRecovery)~="function" then
@@ -1022,7 +1028,20 @@ function C:start(o,resume)
     self.serial=self.serial+1;e.serial=self.serial;e.pilot=p;e.turn=0
     p.coordinator=self;self.entries[e.serial]=e;self.count=self.count+1
     self.stats.started=self.stats.started+1
+    self.stats.peakObservers=math.max(self.stats.peakObservers,self.count)
+    if self.indexed then
+        -- Selected target keys are unique: the complete halo overlap
+        -- check above is unchanged. No geometry authority in this index.
+        for _,v in ipairs(p.selected) do self.workIndex[v.key]=e end
+    end
     return p
+end
+function C:remove(e)
+    if self.entries[e.serial]~=e then return end
+    for _,v in ipairs(e.pilot.selected) do
+        if self.workIndex[v.key]==e then self.workIndex[v.key]=nil end
+    end
+    self.entries[e.serial]=nil;self.count=self.count-1
 end
 function C:park(e)
     local ok,why=e.pilot:parkRegional(self)
@@ -1036,6 +1055,8 @@ function C:park(e)
     else e.retryAfter=nil end
     e.clearSince=nil;e.acquired=nil;e.startSettled=nil
     self.stats.parked=self.stats.parked+1
+    -- Do not clear readiness here: a paid prefix may leave credit.
+    -- The next due acquisition rechecks it against the current ledger.
     return true
 end
 -- One shared funding predicate for lease acquisition and scope drain.
@@ -1052,7 +1073,7 @@ end
 function C:hasFundedRecovery()
     if not self:valid() then return false end
     for _,e in pairs(self.entries) do
-        if e.pilot.state=="WAIT_WORK" and funded(e.pilot) then return true end
+        if e.pilot.state=="WAIT_WORK" and (not self.indexed or e.creditHint) and funded(e.pilot) then return true end
     end
     return false
 end
@@ -1071,11 +1092,15 @@ function C:step(now)
             local p=e.pilot
             if now-p.started>p.maxDurationMs then
                 p:abort("REGIONAL_WAIT_EXPIRED")
-                self.entries[e.serial]=nil;self.count=self.count-1
+                self:remove(e)
                 self.stats.expired=self.stats.expired+1
-            elseif not e.retryAfter or now>=e.retryAfter then
+            elseif (not self.indexed or e.creditHint) and (not e.retryAfter or now>=e.retryAfter) then
                 if funded(p) then
                     if not best or e.turn<best.turn or (e.turn==best.turn and e.serial<best.serial) then best=e end
+                elseif self.indexed then
+                    -- Sub-quantum evidence remains in the observer.
+                    -- Only a newly closed pass can fund it again.
+                    e.creditHint=false
                 end
             end
         end
@@ -1099,7 +1124,7 @@ function C:step(now)
         if not parked then self:close(reason);return false,reason end
     elseif p.state=="COMPLETE" then
         self.expectedCount=self.j.observationCount
-        self.entries[e.serial]=nil;self.count=self.count-1;self.lease=nil
+        self:remove(e);self.lease=nil
         self.stats.completed=self.stats.completed+1
     elseif p.state=="WAIT_WORK" and not p.sequence then
         -- Release between settled UP increments. A clear interval may
@@ -1111,11 +1136,39 @@ function C:step(now)
     end
     return true,why
 end
+-- Same inclusive square-support bounding box as WorkedPatchShadow.
+-- Spatial routing is only a prefilter: the observer still validates
+-- actual geometry, coverage, pass identity, profile, travel and credit.
+function C:workCandidates(op)
+    if not self.indexed then return self.entries end
+    local g=op and op.geometry
+    if type(g)~="table" then return {} end
+    for _,k in ipairs({"xs","zs","ux","uz","vx","vz"}) do
+        if not finite(g[k]) or math.abs(g[k])>1e7 then return {} end
+    end
+    local u=self.j.unitM
+    local x0,x1,x2,x3=g.xs,g.xs+g.ux,g.xs+g.vx,g.xs+g.ux+g.vx
+    local z0,z1,z2,z3=g.zs,g.zs+g.uz,g.zs+g.vz,g.zs+g.uz+g.vz
+    local lx,hx=math.ceil(math.min(x0,x1,x2,x3)/u-0.5),math.floor(math.max(x0,x1,x2,x3)/u+0.5)
+    local lz,hz=math.ceil(math.min(z0,z1,z2,z3)/u-0.5),math.floor(math.max(z0,z1,z2,z3)/u+0.5)
+    local n=(hx-lx+1)*(hz-lz+1)
+    local W=RealismExtensionsTerrainWorkedPatchShadow
+    if not finite(n) or n<=0 or not W or n>W.MAX_BBOX
+        or math.max(math.abs(lx),math.abs(hx),math.abs(lz),math.abs(hz))>1e7 then return {} end
+    local candidates={}
+    for x=lx,hx do for z=lz,hz do
+        local e=self.workIndex[key(x,z)]
+        if e then candidates[e.serial]=e end
+    end end
+    return candidates
+end
 function C:observeWork(op,id)
     if not self:valid() then self:close("REGIONAL_CONTEXT_CHANGED");return nil,self.reason end
     local all={}
-    for _,e in pairs(self.entries) do
+    self.stats.workEvents=self.stats.workEvents+1
+    for _,e in pairs(self:workCandidates(op)) do
         if e.pilot.state=="WAIT_WORK" then
+            self.stats.workDispatches=self.stats.workDispatches+1
             local ok,rows=pcall(e.pilot.observeMultiWork,e.pilot,op,id)
             if not ok then self:close(tostring(rows));return nil,self.reason end
             for _,row in ipairs(rows or {}) do all[#all+1]=row end
@@ -1130,6 +1183,7 @@ function C:closeWork(vehicle,kind,summary)
         if e.pilot.state=="WAIT_WORK" then
             local ok,n=pcall(e.pilot.closeMultiWork,e.pilot,vehicle,kind,summary)
             if not ok then self:close(tostring(n));return 0 end
+            if n>0 then e.creditHint=true end
             count=count+n
         end
     end

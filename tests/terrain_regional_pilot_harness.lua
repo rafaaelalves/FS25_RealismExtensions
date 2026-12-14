@@ -1630,3 +1630,82 @@ print("continuous handoff drains closed-pass funded recovery before bounded clea
     A.reset();RealismExtensionsTerrainRuntime=nil;g_server=nil
 end)()
 print("continuous majority raster shallow paid DOWN; minority refused; manual threshold unchanged: OK")
+
+-- Real continuous mission integration beyond the old four-observer cap.
+-- All six independently paid patches coexist. A distant implement pass
+-- reaches exactly one region, and the first parked region remains
+-- recoverable after newer DOWN leases have settled.
+;(function()
+    local rt,o,sync,calls=runtimeFixture()
+    o.planner=assert(RealismExtensionsTerrainAbsoluteHeightPlanner.new({unitM=1}))
+    rt.absoluteShadow=o.planner
+    local j=rt.geometryJournal;j.paidPairVerified=true
+    local cfg=RealismExtensionsConfig.modules
+    cfg.TerrainControlledWriteTrial=true;cfg.TerrainRecovery=true;cfg.TerrainCausalRecovery=true
+    local tracker=RealismExtensionsTerrainPassTracker;tracker.shadowCloseErrors=0
+    local active=0
+    tracker.getDiagnostics=function()return {passActive=active,shadowCloseErrors=0} end
+    local oldPlayer,oldManager,oldTranslation=g_localPlayer,g_farmlandManager,getWorldTranslation
+    local pos,travel=0,0
+    g_localPlayer={getCurrentVehicle=function()return {rootNode=1} end}
+    getWorldTranslation=function(node)if node==2 then return travel,0,0 end;return pos,0,0 end
+    g_currentMission.getFarmId=function()return 1 end
+    g_farmlandManager={getFarmlandIdAtWorldPosition=function()return 7 end,getFarmlandOwner=function()return 1 end}
+    RealismExtensionsLoadedContactRegistry.overlapsCircle=function()return false end
+    assert(A.authorizePlaytest(q,"COPY"))
+    assert(A.tryConfiguredCopy(rt,true))
+    local c=assert(P.currentCoordinator())
+    assert(c.indexed and c.observerLimit==128)
+    local e={available=true,supportWidthM=0.85,footprintLengthM=0.30,
+        dirX=1,dirZ=0,pathContinuity=true,sweptContacts=true}
+    local now=0
+    local function tick()
+        now=now+16;g_currentMission.time=now;A.update(rt,true);sync()
+        assert(not c.closed,c.reason)
+    end
+    local first,last
+    for region=1,6 do
+        pos=(region-1)*18
+        for i=-2,12 do
+            assert(o.planner:observe("scale:"..region..":"..i,pos+i*0.2,0,0.05,0,nil,e))
+        end
+        local deadline=now+30000
+        while (c.count<region or c.lease) and now<deadline do tick() end
+        assert(c.count==region and not c.lease and calls()==15*region,A.copyStatus())
+        last=c.entries[region].pilot
+        first=first or last
+    end
+    assert(c.stats.peakObservers==6 and j.observationCount==18)
+    local v=first.selected[1]
+    local vehicle={rootNode=2}
+    local pass=0
+    local function work(v)
+        pass=pass+1;tracker.started=tracker.started+1;active=1
+        local start=now+300
+        local op={vehicle=vehicle,physicallyWorking=true,processedArea=1,speedKph=5,
+            operationKind="CULTIVATOR",geometry={xs=v.x-0.5,zs=v.z-0.5,ux=1,uz=0,vx=0,vz=1},
+            toolProfile={id="TEST",surfaceRegrade01=1}}
+        local n=calls();local dispatched=c.stats.workDispatches
+        for i=0,2 do
+            now=start+i*300;g_currentMission.time=now;op.nowMs=now;travel=travel+0.5
+            assert(A.observeWork(op,pass));A.update(rt,true);assert(calls()==n)
+        end
+        assert(c.stats.workDispatches==dispatched+3)
+        assert(A.closeWork(vehicle,"CULTIVATOR",{passId=pass,reason="INACTIVE",
+            startedMs=start,lastActiveMs=now,distanceM=1.2})==1)
+        active=0
+    end
+    work(v)
+    assert(first.workHitEvents==3 and (last.workEvents or 0)==0)
+    local deadline=now+20000
+    while (first.recoverySettled<5 or c.lease) and now<deadline do tick() end
+    assert(first.recoverySettled==5 and v.y==v.original and J.validPaidCompleted(j.recoveryFences[v.key]),A.copyStatus())
+    assert(c.count==6 and j.observationCount==17 and calls()==95)
+    -- Other paid vertices and parked references did not change.
+    for _,p in ipairs(last.selected) do assert(J.validPaidDown(j.observations[p.key])) end
+    assert(A.beforeSave() and not j.quarantined and not next(c.workIndex))
+    A.cancelPlaytest()
+    getWorldTranslation=oldTranslation;g_localPlayer=oldPlayer;g_farmlandManager=oldManager
+    A.reset();RealismExtensionsTerrainRuntime=nil;g_server=nil
+end)()
+print("continuous sparse parked roster: six paid regions, indexed local pass, oldest region recovers: OK")

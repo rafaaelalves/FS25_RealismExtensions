@@ -4,7 +4,7 @@
 -- permission. A prepared snapshot expires at the end of inspection.
 RealismExtensionsTerrainCareerMainAdmission=RealismExtensionsTerrainCareerMainAdmission or {}
 local A=RealismExtensionsTerrainCareerMainAdmission
-A.VERSION=11
+A.VERSION=12
 A.LOCAL_CONTACT_YIELD_MS=2500
 A.LOCAL_CONTACT_RETRY_MS=5000
 A.COPY_LOCAL_RADIUS_M=30
@@ -703,7 +703,7 @@ function A.armCopy(rt,loaded,quantum,confirmation,localOnly,fixture,multi,deep,p
             local farm,id=farmAt(scope.mission,scope.manager,scope.x,scope.z)
             return farm==scope.farm and id==scope.farmland
         end
-        local c,why=RealismExtensionsTerrainRegionalPilot.newCoordinator(rt,"COPY",guard)
+        local c,why=RealismExtensionsTerrainRegionalPilot.newCoordinator(rt,"COPY",guard,playtest~=nil)
         if not c then return false,why end
         s.multi=true;s.deep=deep==true;s.coordinator=c;s.mode=s.deep and "MULTI_DEEP" or "MULTI_LOCAL";s.phase="MULTI"
         s.scheduler=A.newRegionalScheduler()
@@ -716,7 +716,7 @@ function A.armCopy(rt,loaded,quantum,confirmation,localOnly,fixture,multi,deep,p
     p.regionalScope=s.scope
     A.copySession=s;A.lastCopy=nil;A.lastTransaction=nil
     if s.multi then
-        logCopy(s,string.format("ARMED COPY %s scope=%s anchor=(%.2f,%.2f) farm=%d parcel=%d; max4 independent observers; one native lease; max%d q/vertex",s.mode,s.scope.parcelWide and "OWNED_PARCEL" or "30m",s.scope.x,s.scope.z,s.scope.farm,s.scope.farmland,s.deep and 5 or 2))
+        logCopy(s,string.format("ARMED COPY %s scope=%s anchor=(%.2f,%.2f) farm=%d parcel=%d; max%d independent observers; one native lease; max%d q/vertex",s.mode,s.scope.parcelWide and "OWNED_PARCEL" or "30m",s.scope.x,s.scope.z,s.scope.farm,s.scope.farmland,s.coordinator.observerLimit,s.deep and 5 or 2))
         return true,"CAREER "..s.mode.." COPY ARMED; local owned parcel; save/cancel disarms; copy assertion is operator responsibility"
     elseif s.fixture then
         logCopy(s,string.format("ARMED COPY RECOVERY_FIXTURE_ONLY region=%s world=(%.2f,%.2f); two adjacent vertices, two quanta each; move wheels >=8m away; NOT wheel-demand evidence",s.region,s.candidate.regionIx*s.unit,s.candidate.regionIz*s.unit))
@@ -821,12 +821,23 @@ local function multiSearch(s,c,rt,loaded)
     -- Its existing per-pilot clock and settlement limits still apply.
     if not s.continuous and now-s.started>A.COPY_SEARCH_MS then c:close("MULTI_SESSION_TIMEOUT");stopCopy(c.reason);return end
     s.lastClock=now
-    if not s.accessChecked or now-s.accessChecked>=1000 then
+    if not s.accessChecked or now-s.accessChecked>=(c.indexed and 250 or 1000) then
         s.accessChecked=now
-        for _,e in pairs(c.entries) do
+        -- Four expensive parcel halo checks per slice, round-robin.
+        -- The actual setter still checks the FULL active region every
+        -- time, independent of this amortized parked-roster sweep.
+        local entries={}
+        for _,e in pairs(c.entries) do entries[#entries+1]=e end
+        table.sort(entries,function(a,b)return a.serial<b.serial end)
+        local cursor=s.accessCursor or 0
+        local first=1
+        for i,e in ipairs(entries) do if e.serial>cursor then first=i;break end end
+        for offset=0,math.min(4,#entries)-1 do
+            local e=entries[(first+offset-1)%#entries+1]
             local r=e.pilot.region
             local allowed,why=A.scopeAllows(s.scope,r.regionIx,r.regionIz,s.unit)
             if not allowed then c:close(why);stopCopy(why);return end
+            s.accessCursor=e.serial
         end
     end
     local scheduler=s.scheduler
@@ -870,7 +881,8 @@ local function multiSearch(s,c,rt,loaded)
         print("RE Terrain Career COPY | "..A.copyStatus())
     end
     -- Do not inherit a candidate's clear interval across other leases.
-    if wasLeased or c.lease or c.count>=RealismExtensionsTerrainRegionalPilot.MAX_REGIONAL_OBSERVERS then
+    if wasLeased or c.lease or c.count>=c.observerLimit then
+        if c.count>=c.observerLimit then s.gate="WAIT_PARKED_ROSTER_CAPACITY" end
         s.clearSince=nil;s.clearCounts=nil;s.contactWaitSince=nil;return
     end
     if s.candidate and now-s.selectedMs>A.COPY_CANDIDATE_MS then
@@ -983,7 +995,17 @@ function A.copyStatus()
             local ok,size=pcall(getTerrainSize,s.terrain)
             if ok and finite(size) and size>0 then half=size/2 end
         end
-        for _,e in pairs(c.entries) do
+        local detail={}
+        for _,e in pairs(c.entries) do detail[#detail+1]=e end
+        table.sort(detail,function(a,b)
+            if (a==c.lease)~=(b==c.lease) then return a==c.lease end
+            if (a.creditHint==true)~=(b.creditHint==true) then return a.creditHint==true end
+            return a.serial<b.serial
+        end)
+        -- Full roster counts are retained; bound diagnostic payload and
+        -- height/credit reads even for a large field.
+        for i=1,math.min(#detail,6) do
+            local e=detail[i]
             local p=e.pilot;local v=p:status()
             local targets={}
             for _,t in ipairs(v.vertices) do
@@ -1002,12 +1024,12 @@ function A.copyStatus()
         end
         table.sort(regions)
         local scope=s.scope
-        return string.format("CAREER COPY %s state=%s gate=%s anchor=(%.2f,%.2f) scope=%s farm=%d parcel=%d observers=%d lease=%s roster=%d checked=%d refused=%d skipped=%d completed=%d reacquired=%d deferred=%d expired=%d contactYields=%d settledDown=%d settledUp=%d remainingSec=%.0f regions=[%s]",
+        return string.format("CAREER COPY %s state=%s gate=%s anchor=(%.2f,%.2f) scope=%s farm=%d parcel=%d observers=%d/%d peakObservers=%d workDispatches=%d workEvents=%d lease=%s roster=%d checked=%d refused=%d skipped=%d completed=%d reacquired=%d deferred=%d expired=%d contactYields=%d settledDown=%d settledUp=%d remainingSec=%.0f regions=[%s]",
             s.mode,c.closed and "STOPPED" or "ACTIVE",s.gate or "-",scope.x,scope.z,scope.parcelWide and "OWNED_PARCEL" or "30m",scope.farm,scope.farmland,
-            c.count,c.lease and c.lease.pilot.region.region or "-",s.scheduler.count,s.checked,s.refused,s.skipped,
+            c.count,c.observerLimit,c.stats.peakObservers,c.stats.workDispatches,c.stats.workEvents,c.lease and c.lease.pilot.region.region or "-",s.scheduler.count,s.checked,s.refused,s.skipped,
             c.stats.completed,c.stats.reacquired,c.stats.deferred,c.stats.expired,s.scheduler.stats.contactYields,
             (s.j.stats.mainSettledDownSteps or 0)-s.startDown,(s.j.stats.mainSettledUpSteps or 0)-s.startUp,
-            math.max(0,A.COPY_SEARCH_MS-(s.lastClock-s.started))/1000,table.concat(regions,"; "))
+            math.max(0,A.COPY_SEARCH_MS-(s.lastClock-s.started))/1000,table.concat(regions,"; ")..(#detail>6 and string.format("; +%d parked details omitted",#detail-6) or ""))
     end
     if not s and A.lastCopy and A.lastCopy.multi then
         local last=A.lastCopy
