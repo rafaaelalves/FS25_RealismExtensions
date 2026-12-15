@@ -66,6 +66,7 @@ function RealismExtensionsCore:loadMap()
     self.terrainCareerAdmissionFailed=false
     self.terrainFineDensityProbeAttempted=false
     if RealismExtensionsTerrainFineDensityObservation then RealismExtensionsTerrainFineDensityObservation.reset() end
+    if RealismExtensionsTerrainFineDensityWitness then RealismExtensionsTerrainFineDensityWitness.reset() end
     if RealismExtensionsTerrainCareerMainAdmission then RealismExtensionsTerrainCareerMainAdmission.reset() end
     self.terrainDiagPrevious = nil
     self.nativeSpatialProbeElapsedMs = 1000
@@ -400,7 +401,14 @@ function RealismExtensionsCore:update(dt)
             local ok,detail,reader=pcall(fineDensity.inspect,g_currentMission,g_terrainNode)
             RealismExtensionsDiagnostics.info(ok and detail or "TerrainFineDensity | state=UNSUPPORTED reason=PROBE_EXCEPTION readOnly=true")
             local density=RealismExtensionsTerrainFineDensityObservation
-            if ok and reader and density then density.start(reader) end
+            if ok and reader then
+                local witness=RealismExtensionsTerrainFineDensityWitness
+                if witness and witness.start(reader) then
+                    local loaded,why=pcall(witness.load,g_currentMission.missionInfo)
+                    if not loaded then RealismExtensionsDiagnostics.warn("Fine witness readback unavailable: "..tostring(why)) end
+                end
+                if density then density.start(reader) end
+            end
         end
         if RealismExtensionsTerrainCausalRecovery ~= nil
             and type(RealismExtensionsTerrainCausalRecovery.update) == "function" then
@@ -1277,6 +1285,7 @@ end
 
 function RealismExtensionsCore:deleteMap()
     if RealismExtensionsTerrainFineDensityObservation then RealismExtensionsTerrainFineDensityObservation.reset() end
+    if RealismExtensionsTerrainFineDensityWitness then RealismExtensionsTerrainFineDensityWitness.reset() end
     if RealismExtensionsTerrainCareerMainAdmission then RealismExtensionsTerrainCareerMainAdmission.reset() end
     local cal=RealismExtensionsTerrainAbsoluteSetterCalibration
     if cal and cal.resetSettledPatch then cal.resetSettledPatch() end
@@ -1394,6 +1403,12 @@ function RealismExtensionsCore.saveToXMLFile(missionInfo)
             RealismExtensionsDiagnostics.verbose("saved terrain history cells="..tostring(detail))
         else
             RealismExtensionsDiagnostics.warn("terrain history not saved: "..tostring(detail))
+        end
+    end
+    if pairSaved and RealismExtensionsTerrainFineDensityWitness and RealismExtensionsTerrainFineDensityWitness.active then
+        local ran,saved,reason=pcall(RealismExtensionsTerrainFineDensityWitness.save,missionInfo,pairId)
+        if not ran or not saved then
+            RealismExtensionsDiagnostics.warn("Fine witness not saved: "..tostring(ran and reason or saved).."; MAIN pair unaffected")
         end
     end
     if career and career.afterSave then career.afterSave(pairSaved,pairId) end

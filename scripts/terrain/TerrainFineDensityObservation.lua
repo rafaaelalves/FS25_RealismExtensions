@@ -2,7 +2,7 @@
 -- No setters, persistent state, wheel hooks, inferred depth or ownership.
 RealismExtensionsTerrainFineDensityObservation={}
 local O=RealismExtensionsTerrainFineDensityObservation
-O.VERSION=2
+O.VERSION=3
 local MAX_PATCHES,MAX_ATTEMPTS,MAX_CONTACT_PROBES=3,18,24
 local function finite(v)return type(v)=="number" and v==v and math.abs(v)<math.huge end
 local function log(s) print("RE FineDensityObservation | "..s.." READ_ONLY NO_WRITE_AUTHORITY") end
@@ -28,7 +28,8 @@ local function context(s)
         and m.terrainSize==s.reader.size and g_terrainNode==s.reader.terrain and finite(m.time)
         and m.time>=s.lastTime and cfg and cfg.TerrainControlledWriteTrial==true
         and cfg.TerrainPermanentActuator=="SHADOW" and t and t.isSinglePlayer()
-        and not (career and career.copySession)
+        and not (career and career.copySession and not (career.copySession.continuous==true
+            and RealismExtensionsTerrainFineDensityWitness and RealismExtensionsTerrainFineDensityWitness.active))
 end
 function O.start(reader)
     O.reset()
@@ -198,5 +199,13 @@ function O.update()
     end
     log(string.format("RESULT state=%s changed=%d flags=%d main=%d rayPairs=%d rays=%d coincident=%d unstable=%d maxRayDeltaM=%.9f queueQuiet=%s selectedNativeContact=true cells=25",
         state,r.changed,r.flags,r.main,r.rayPairs,r.rays,r.coincident,r.unstable,r.maxRay,tostring(quiet)))
+    local witness=RealismExtensionsTerrainFineDensityWitness
+    if witness and witness.active then
+        witness.observe(s.reader,s.ix,s.iz,s.before,s.after,sample,quiet)
+        if #witness.active.patches<witness.MAX_PATCHES and s.patches<MAX_PATCHES and s.attempts<MAX_ATTEMPTS then
+            retry(s,"WITNESS_CAPTURE_COMPLETE")
+            return
+        end
+    end
     O.reset()
 end
