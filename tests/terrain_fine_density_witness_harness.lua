@@ -80,5 +80,13 @@ pair="pair2";assert(not W.load(info));pair="pair1"
 local field="fineWitness.patch(0).cell(12)#after";local old=data[field];data[field]=83
 assert(not W.load(info));data[field]=old
 assert(W.load(info))
+-- An intact loaded patch is preserved across subsequent saves,
+-- while an un-restored lost sample is not promoted to a new pair.
+values["32:32"]={raw=84,main=50,ray=49.975}
+assert(W.load(info))
+pair="pair3";local again,n3=W.save(info,pair);assert(again and n3==1)
+assert(W.start(reader));assert(W.load(info))
+values["32:32"]={raw=96,main=50,ray=50}
+assert(W.load(info));pair="pair4";local absent,n4=W.save(info,pair);assert(absent and n4==0)
 W.reset();assert(not W.replayPlan())
 print("FINE paired witness: save-time recheck, reload comparison, strict replay preparation and corruption guard: OK")

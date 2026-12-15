@@ -163,7 +163,19 @@ end
 function W.snapshot(s,pair)
     if not current(s) or type(pair)~="string" or pair=="" then return nil end
     local data={map=s.info.mapId,pair=pair,resolution=s.reader.resolution,size=s.reader.size,patches={}}
+    local rows,seen={},{}
     for _,p in ipairs(s.patches) do
+        rows[#rows+1]=p;seen[pointKey(p.ix,p.iz)]=true
+    end
+    -- Retain intact imported high-certainty samples on a second save;
+    -- a lost sample is still only an experiment candidate, not a rut
+    -- to serialize as if it actually exists in native geometry.
+    for _,e in ipairs(s.loaded) do
+        local p=e.patch;local k=pointKey(p.ix,p.iz)
+        if not seen[k] then rows[#rows+1]=p;seen[k]=true end
+    end
+    for _,p in ipairs(rows) do
+        if #data.patches>=W.MAX_PATCHES then break end
         local actual=W.readPatch(s.reader,p)
         local same=actual~=nil
         for i,c in ipairs(p.cells) do
@@ -254,6 +266,8 @@ function W.save(info,pair)
     if not ok then return false,why end
     local read,reason=loadXML(info,s.reader,pair)
     if not read or fingerprint(read)~=fingerprint(data) then return false,reason or "READBACK" end
+    s.patches=data.patches;s.seen={}
+    for _,p in ipairs(s.patches) do s.seen[pointKey(p.ix,p.iz)]=true end
     s.loaded={};s.loadedPair=nil -- a later save is not the loaded witness
     log("SAVED pair="..pair.." patches="..#data.patches)
     return true,#data.patches

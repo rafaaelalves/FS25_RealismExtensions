@@ -52,7 +52,7 @@ local n=R.active.count
 -- wheel samples in the same footprint are cancelled before capture.
 assert(mark(0,0)>0)
 R.observeWork({physicallyWorking=true,processedArea=1,geometry={xs=-.6,zs=-.6,ux=2,uz=0,vx=0,vz=1.2}})
-assert(R.active.count<n and R.active.count>0 and R.active.stats.workDropped>0)
+assert(R.active.count<=n and R.active.count>0 and R.active.stats.workCellsDropped>0)
 local savedBefore=R.active.stats.recorded
 local tx,t
 for k,v in pairs(R.active.tiles) do tx=k;t=v;break end
@@ -65,6 +65,19 @@ local d=files["copy/"..R.FILE_NAME];assert(d["fineRegional#count"]>0)
 assert(R.start(reader));assert(R.load(info))
 local s=R.active
 assert(s.stats.loaded==saved and s.count==0)
+-- An early second save retains only current exact matches, even
+-- before incremental comparison has run. New pair identity is used.
+pair="pair-next"
+local ok2,n2=R.save(info,pair);assert(ok2 and n2==saved and s.stats.earlySaveCarried==saved)
+assert(R.start(reader));assert(R.load(info));s=R.active
+for i=1,200 do
+    m.time=m.time+16;local before=reads;R.update();assert(reads-before<=R.READ_BUDGET)
+    if not s.loaded then break end
+end
+assert(not s.loaded and s.stats.retained==saved and s.stats.carried==saved and s.count>0)
+assert(R.save(info,pair))
+assert(R.start(reader));assert(R.load(info));s=R.active
+d=files["copy/"..R.FILE_NAME]
 -- All archived cells differ in the native layer after reload.
 function reader:read(ix,iz)reads=reads+1;return 32 end
 for i=1,200 do
@@ -72,11 +85,36 @@ for i=1,200 do
     if not s.loaded then break end
 end
 assert(not s.loaded and s.stats.changed==saved and s.stats.flagChanged==saved and s.count==0)
-pair="other";assert(not R.load(info));pair="pair"
+pair="other";assert(not R.load(info));pair="pair-next"
 local field="fineRegional.tile(0)#raw";local old=d[field];d[field]=string.rep("ff",64)
 assert(not R.load(info));d[field]=old
 assert(R.load(info))
 R.observeWork({physicallyWorking=true,processedArea=1})
 assert(not R.active.loaded and R.active.count==0 and R.active.stats.workUnknown==1)
+-- A diagonal stripe: exact square/parallelogram overlap, not the
+-- entire axis-aligned bounding box. Both samples share a single tile.
+assert(R.start(reader))
+s=R.active
+local tile={tx=16,tz=16,values={[0]=84,[7]=84,[63]=84}}
+s.tiles["16:16"]=tile;s.count=1
+s.pending["16:16"]={tx=16,tz=16,slots={[0]=true,[7]=true,[63]=true}};s.pendingCount=1
+local archived={tx=16,tz=16,values={[0]=84,[7]=84,[63]=84}}
+s.loaded={tiles={archived},byKey={["16:16"]=archived},index=1,slot=0}
+local op={physicallyWorking=true,processedArea=1,geometry={xs=0,zs=0,ux=1,uz=1,vx=-.05,vz=.05}}
+local bounds=assert(R.workBounds(reader,op))
+assert(R.workTouches(reader,bounds,128,128) and not R.workTouches(reader,bounds,135,128))
+R.observeWork(op)
+assert(tile.values[0]==nil and tile.values[63]==nil and tile.values[7]==84)
+assert(s.pending["16:16"].slots[7] and not s.pending["16:16"].slots[0])
+assert(archived.values[7]==84 and archived.values[0]==nil)
+assert(s.count==1)
+-- A new wheel pass supersedes unexamined reload data at its footprint.
+m.time=m.time+16
+assert(mark(.55,.0625)>0)
+assert(archived.values[7]==nil and s.stats.loadSuperseded>0)
+-- Shared budget fails closed rather than keeping an unexamined edit.
+R.WORK_BUDGET_PER_TICK=0;m.time=m.time+16
+R.observeWork({physicallyWorking=true,processedArea=1,geometry={xs=0,zs=0,ux=1,uz=0,vx=0,vz=1}})
+assert(s.count==0 and s.pendingCount==0 and not s.loaded and s.stats.workBudgetFallback==1)
 R.reset()
 print("FINE sparse regional capture: measured path, bounded reads, local work invalidation, paired compact archive and reload comparison: OK")

@@ -3,13 +3,14 @@
 -- The isolated witness/replay trial remains a separate authority path.
 RealismExtensionsTerrainFineRegionalCapture={}
 local R=RealismExtensionsTerrainFineRegionalCapture
-R.VERSION=1
+R.VERSION=1 -- on-disk format unchanged
 R.FILE_NAME="realismExtensionsFineRegional.xml"
 R.TILE=8
 R.MAX_TILES=512
 R.MAX_PENDING=128
 R.MAX_MARKS=256
 R.MARK_BUDGET_PER_TICK=2048
+R.WORK_BUDGET_PER_TICK=8192
 R.READ_BUDGET=32
 R.TILE_BUDGET=8
 R.SETTLE_MS=2500
@@ -40,6 +41,21 @@ local function owned(s,scope,x,z)
     end)
     return ok and v==true
 end
+-- Imported observations are not ownership. Only keep a current raw
+-- match on land still owned by the current farm.
+local function currentOwner(s,ix,iz)
+    local m,manager=s.reader.mission,g_farmlandManager
+    if not manager then return false end
+    local x=(ix+0.5)*s.reader.step-s.reader.size/2
+    local z=(iz+0.5)*s.reader.step-s.reader.size/2
+    local ok,v=pcall(function()
+        local farm=m:getFarmId()
+        local parcel=manager:getFarmlandIdAtWorldPosition(x,z)
+        return finite(farm) and farm>0 and finite(parcel) and parcel>0
+            and manager:getFarmlandOwner(parcel)==farm
+    end)
+    return ok and v==true
+end
 local function world(s,ix,iz)
     local r=s.reader
     return (ix+0.5)*r.step-r.size/2,(iz+0.5)*r.step-r.size/2
@@ -53,7 +69,7 @@ local function slotCoords(t,slot)
 end
 local function stats()
     return {marked=0,read=0,recorded=0,capacity=0,expired=0,workDropped=0,
-        workUnknown=0,saveDropped=0,loaded=0,retained=0,changed=0,flagChanged=0,readFailed=0}
+        workUnknown=0,workCellsDropped=0,workBudgetFallback=0,saveDropped=0,loaded=0,retained=0,changed=0,flagChanged=0,readFailed=0,carried=0,loadSuperseded=0,earlySaveCarried=0}
 end
 function R.reset()R.active=nil end
 function R.start(reader)
@@ -123,6 +139,14 @@ function R.observe(context,footprint,lastX,lastZ,x,z,continuity)
         if along>=-hl and along<=d+hl and math.abs(side)<=hw then
             local tx,tz,slot=tileSlot(ix,iz)
             local k=key(tx,tz)
+            -- A later wheel passage is not evidence of what was
+            -- loaded from disk. Remove unexamined old samples even if
+            -- the new capture cannot be queued due to capacity.
+            local old=s.loaded and s.loaded.byKey[k]
+            if old and old.values[slot]~=nil then
+                old.values[slot]=nil;s.stats.loadSuperseded=s.stats.loadSuperseded+1
+                if not next(old.values) then s.loaded.byKey[k]=nil end
+            end
             local p=s.pending[k]
             if not p and s.pendingCount<R.MAX_PENDING and s.tail-s.head+1<R.MAX_PENDING*2
                 and (s.tiles[k] or s.count<R.MAX_TILES) then
@@ -137,9 +161,9 @@ function R.observe(context,footprint,lastX,lastZ,x,z,continuity)
     s.stats.marked=s.stats.marked+marked
     return marked
 end
--- Existing agricultural events invalidate only affected sparse tiles.
--- Conservative bbox overlap intentionally drops fringe observations too.
--- No change to native reset, recovery effort, or MAIN credit.
+-- Broad-phase bounds plus separating axes of the work parallelogram.
+-- Test the entire native cell square, not just its centre: touching a
+-- worked edge is enough to invalidate a sample. No native reset.
 function R.workBounds(reader,op)
     if not op or op.physicallyWorking~=true or not finite(op.processedArea)
         or op.processedArea<=0 then return false end
@@ -152,10 +176,32 @@ function R.workBounds(reader,op)
     local xs={g.xs,g.xs+g.ux,g.xs+g.vx,g.xs+g.ux+g.vx}
     local zs={g.zs,g.zs+g.uz,g.zs+g.vz,g.zs+g.uz+g.vz}
     local function idx(v)return math.floor((v+reader.size/2)/reader.step) end
-    return {lx=math.max(0,idx(math.min(xs[1],xs[2],xs[3],xs[4]))-1),
+    local b={lx=math.max(0,idx(math.min(xs[1],xs[2],xs[3],xs[4]))-1),
         hx=math.min(reader.resolution-1,idx(math.max(xs[1],xs[2],xs[3],xs[4]))+1),
         lz=math.max(0,idx(math.min(zs[1],zs[2],zs[3],zs[4]))-1),
-        hz=math.min(reader.resolution-1,idx(math.max(zs[1],zs[2],zs[3],zs[4]))+1)}
+        hz=math.min(reader.resolution-1,idx(math.max(zs[1],zs[2],zs[3],zs[4]))+1),axes={}}
+    -- SAT axes: normals of both shapes, including world X/Z. Normalize
+    -- to avoid orientation-dependent epsilon or area-based inflation.
+    for _,axis in ipairs({{1,0},{0,1},{-g.uz,g.ux},{-g.vz,g.vx}}) do
+        local len=math.sqrt(axis[1]^2+axis[2]^2)
+        local ax,az=axis[1]/len,axis[2]/len
+        local lo,hi=math.huge,-math.huge
+        for i=1,4 do local v=xs[i]*ax+zs[i]*az;lo=math.min(lo,v);hi=math.max(hi,v) end
+        local radius=(math.abs(ax)+math.abs(az))*reader.step/2+1e-8
+        b.axes[#b.axes+1]={x=ax,z=az,lo=lo-radius,hi=hi+radius}
+    end
+    return b
+end
+function R.workTouches(reader,b,ix,iz)
+    if not b or not b.axes then return true end
+    if ix<b.lx or ix>b.hx or iz<b.lz or iz>b.hz then return false end
+    local x=(ix+0.5)*reader.step-reader.size/2
+    local z=(iz+0.5)*reader.step-reader.size/2
+    for _,a in ipairs(b.axes) do
+        local v=x*a.x+z*a.z
+        if v<a.lo or v>a.hi then return false end
+    end
+    return true
 end
 function R.observeWork(op)
     local s=R.active
@@ -169,10 +215,34 @@ function R.observeWork(op)
     local lz,hz=math.floor(b.lz/R.TILE),math.floor(b.hz/R.TILE)
     if hx<lx or hz<lz then return end
     if (hx-lx+1)*(hz-lz+1)>256 then s.stats.workUnknown=s.stats.workUnknown+1;clearArchive(s);return end
+    local now=s.reader.mission.time
+    if s.workTime~=now then s.workTime=now;s.workBudget=R.WORK_BUDGET_PER_TICK end
+    local function trim(t,values)
+        for slot in pairs(values) do
+            s.workBudget=s.workBudget-1
+            if s.workBudget<0 then return false end
+            local ix,iz=slotCoords(t,slot)
+            if R.workTouches(s.reader,b,ix,iz) then
+                values[slot]=nil;s.stats.workCellsDropped=s.stats.workCellsDropped+1
+            end
+        end
+        return true
+    end
     for tz=lz,hz do for tx=lx,hx do
         local k=key(tx,tz)
-        removeTile(s,k,true)
-        if s.loaded and s.loaded.byKey[k] then s.loaded.byKey[k]=nil end
+        local t,p,l=s.tiles[k],s.pending[k],s.loaded and s.loaded.byKey[k]
+        if (t and not trim(t,t.values)) or (p and not trim(p,p.slots))
+            or (l and not trim(l,l.values)) then
+            -- Never skip an unexamined work edit when the shared
+            -- budget is exhausted. Drop the affected archive safely.
+            s.stats.workBudgetFallback=s.stats.workBudgetFallback+1
+            clearArchive(s)
+            if W and W.invalidateWork then W.invalidateWork(nil) end
+            return
+        end
+        if t and not next(t.values) then s.tiles[k]=nil;s.count=s.count-1;s.stats.workDropped=s.stats.workDropped+1 end
+        if p and not next(p.slots) then s.pending[k]=nil;s.pendingCount=s.pendingCount-1 end
+        if l and not next(l.values) then s.loaded.byKey[k]=nil end
     end end
 end
 local function pop(s)
@@ -188,16 +258,20 @@ local function compact(s)
         s.queue=q;s.head=1;s.tail=#q
     end
 end
-local function put(s,t,slot,raw)
+local function put(s,t,slot,raw,imported)
     local k=key(t.tx,t.tz)
     local row=s.tiles[k]
     if not row then
-        if s.count>=R.MAX_TILES then s.stats.capacity=s.stats.capacity+1;return end
+        if s.count>=R.MAX_TILES then s.stats.capacity=s.stats.capacity+1;return false end
         row={tx=t.tx,tz=t.tz,values={}}
         s.tiles[k]=row;s.count=s.count+1
     end
-    if row.values[slot]==nil then s.stats.recorded=s.stats.recorded+1 end
+    if imported and row.values[slot]~=nil then return false end
+    if row.values[slot]==nil then
+        if imported then s.stats.carried=s.stats.carried+1 else s.stats.recorded=s.stats.recorded+1 end
+    end
     row.values[slot]=raw
+    return true
 end
 local function capture(s,now,budget)
     local reg=RealismExtensionsLoadedContactRegistry
@@ -243,8 +317,9 @@ end
 local function compareLoaded(s,budget)
     local l=s.loaded
     if not l then return end
-    while budget>0 and l.index<=#l.tiles do
-        local t=l.tiles[l.index]
+    local checkedTiles=0
+    while budget>0 and l.index<=#l.tiles and checkedTiles<R.TILE_BUDGET do
+        local t=l.tiles[l.index];checkedTiles=checkedTiles+1
         if l.byKey[key(t.tx,t.tz)]~=t then l.index=l.index+1;l.slot=0
         else
             while budget>0 and l.slot<R.TILE*R.TILE do
@@ -254,14 +329,19 @@ local function compareLoaded(s,budget)
                     local ix,iz=slotCoords(t,slot)
                     local raw=s.reader:read(ix,iz)
                     budget=budget-1
-                    if raw==old then s.stats.retained=s.stats.retained+1
+                    if raw==old then
+                        s.stats.retained=s.stats.retained+1
+                        if currentOwner(s,ix,iz) then put(s,t,slot,old,true) end
                     elseif integer(raw,0,127) then
                         s.stats.changed=s.stats.changed+1
                         if math.floor(raw/64)~=math.floor(old/64) then s.stats.flagChanged=s.stats.flagChanged+1 end
                     else s.stats.readFailed=s.stats.readFailed+1 end
+                    -- Only confirmed retained cells enter the live archive.
+                    -- Changed/unreadable cells never become writer candidates.
+                    t.values[slot]=nil
                 end
             end
-            if l.slot>=R.TILE*R.TILE then l.index=l.index+1;l.slot=0 end
+            if l.slot>=R.TILE*R.TILE then l.byKey[key(t.tx,t.tz)]=nil;l.index=l.index+1;l.slot=0 end
         end
     end
     if l.index>#l.tiles then
@@ -347,20 +427,41 @@ function R.save(info,pair)
     local status,id=RealismExtensionsTerrainPersistence.inspectSavePair(info)
     if status~="MATCHED" or id~=pair then return false,"MAIN_PAIR_UNVERIFIED" end
     local d={map=s.map,pair=pair,res=s.reader.resolution,size=s.reader.size,tiles={}}
-    local rows={}
-    for _,t in pairs(s.tiles) do rows[#rows+1]=t end
+    local rows,seen={},{}
+    for k,t in pairs(s.tiles) do rows[#rows+1]=t;seen[k]=true end
+    -- If a save occurs before incremental reload comparison completes,
+    -- inspect remaining imported cells within the same bounded archive.
+    -- Current capture takes precedence; no read of a missing/changed
+    -- value can resurrect it. This is not a reload-time measurement.
+    if s.loaded then
+        for _,t in ipairs(s.loaded.tiles) do
+            local k=key(t.tx,t.tz)
+            if #rows>=R.MAX_TILES then break end
+            if s.loaded.byKey[k]==t and not seen[k] then
+                rows[#rows+1]={tx=t.tx,tz=t.tz,values={}};seen[k]=true
+            end
+        end
+    end
     table.sort(rows,function(a,b)return a.tx==b.tx and a.tz<b.tz or a.tx<b.tx end)
-    -- Fast raw-only recheck after each cell was independently calibrated
-    -- at capture. No save-time raycasts or full-map scans.
+    -- At most 32768 raw rechecks total, no raycasts or map scan.
     local read=s.reader.readRaw or s.reader.read
     local saved=0
     for _,t in ipairs(rows) do
         local out={tx=t.tx,tz=t.tz,values={}}
-        for slot,old in pairs(t.values) do
-            local ix,iz=slotCoords(t,slot)
-            local raw=read(s.reader,ix,iz)
-            if raw==old then out.values[slot]=old;saved=saved+1
-            else s.stats.saveDropped=s.stats.saveDropped+1 end
+        local k=key(t.tx,t.tz)
+        local imported=s.loaded and s.loaded.byKey[k]
+        for slot=0,R.TILE*R.TILE-1 do
+            local old=t.values[slot]
+            local carry=old==nil and imported and imported.values[slot]~=nil
+            if carry then old=imported.values[slot] end
+            if old~=nil then
+                local ix,iz=slotCoords(t,slot)
+                local raw=read(s.reader,ix,iz)
+                if raw==old and currentOwner(s,ix,iz) then
+                    out.values[slot]=old;saved=saved+1
+                    if carry then s.stats.earlySaveCarried=s.stats.earlySaveCarried+1 end
+                else s.stats.saveDropped=s.stats.saveDropped+1 end
+            end
         end
         if next(out.values) then d.tiles[#d.tiles+1]=out end
     end
@@ -381,7 +482,7 @@ function R.save(info,pair)
     local check,reason=loadData(info,s,pair)
     if not check or fingerprint(check)~=fingerprint(d) then return false,reason or "READBACK" end
     -- Persist only the revalidated archive, not obsolete rows.
-    s.tiles={};s.count=0
+    s.tiles={};s.count=0;s.loaded=nil
     for _,t in ipairs(d.tiles) do s.tiles[key(t.tx,t.tz)]=t;s.count=s.count+1 end
     print("RE FineRegional | SAVED pair="..pair.." tiles="..#d.tiles.." cells="..saved.." OBSERVATION_ONLY")
     return true,saved
@@ -399,8 +500,25 @@ function R.load(info)
         byKey[key(t.tx,t.tz)]=t
         for _ in pairs(t.values) do s.stats.loaded=s.stats.loaded+1 end
     end
-    -- Diagnostic comparison only; no saved regional cell becomes a
-    -- writer candidate or an owned live record after import.
+    -- Prioritize the local vehicle's vicinity once at load; bounded
+    -- comparison still visits remote tiles, without distance scans each
+    -- frame. A retained current observation grants no write authority.
+    local player=g_localPlayer
+    local vehicle=player and player.getCurrentVehicle and player:getCurrentVehicle()
+    if vehicle and vehicle.rootNode and type(getWorldTranslation)=="function" then
+        local ok,x,_,z=pcall(getWorldTranslation,vehicle.rootNode)
+        if ok and finite(x) and finite(z) then
+            local function dist(t)
+                local wx,wz=world(s,t.tx*R.TILE,t.tz*R.TILE)
+                return (wx+(R.TILE-1)*s.reader.step/2-x)^2+(wz+(R.TILE-1)*s.reader.step/2-z)^2
+            end
+            table.sort(d.tiles,function(a,b)
+                local da,db=dist(a),dist(b)
+                if da==db then return a.tx==b.tx and a.tz<b.tz or a.tx<b.tx end
+                return da<db
+            end)
+        end
+    end
     s.loaded={tiles=d.tiles,byKey=byKey,index=1,slot=0}
     return true,#d.tiles
 end
@@ -408,7 +526,7 @@ function R.summary()
     local s=R.active
     if not s then return "OFF" end
     local t=s.stats
-    return string.format("tiles=%d pending=%d marked=%d reads=%d recorded=%d capacity=%d expired=%d workDropped=%d workUnknown=%d saveDropped=%d loaded=%d retained=%d changed=%d flagChanged=%d readFailed=%d",
-        s.count,s.pendingCount,t.marked,t.read,t.recorded,t.capacity,t.expired,t.workDropped,t.workUnknown,t.saveDropped,t.loaded,t.retained,t.changed,t.flagChanged,t.readFailed)
+    return string.format("tiles=%d pending=%d marked=%d reads=%d recorded=%d capacity=%d expired=%d workDropped=%d workCellsDropped=%d workUnknown=%d workBudgetFallback=%d saveDropped=%d loaded=%d retained=%d carried=%d earlySaveCarried=%d loadSuperseded=%d changed=%d flagChanged=%d readFailed=%d",
+        s.count,s.pendingCount,t.marked,t.read,t.recorded,t.capacity,t.expired,t.workDropped,t.workCellsDropped,t.workUnknown,t.workBudgetFallback,t.saveDropped,t.loaded,t.retained,t.carried,t.earlySaveCarried,t.loadSuperseded,t.changed,t.flagChanged,t.readFailed)
 end
 return R
