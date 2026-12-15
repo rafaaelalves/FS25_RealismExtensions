@@ -97,7 +97,7 @@ assert(R.start(reader))
 s=R.active
 local tile={tx=16,tz=16,values={[0]=84,[7]=84,[63]=84}}
 s.tiles["16:16"]=tile;s.count=1
-s.pending["16:16"]={tx=16,tz=16,slots={[0]=true,[7]=true,[63]=true}};s.pendingCount=1
+s.pending["16:16"]={tx=16,tz=16,slots={[0]=true,[7]=true,[63]=true},scope=scope};s.pendingCount=1
 local archived={tx=16,tz=16,values={[0]=84,[7]=84,[63]=84}}
 s.loaded={tiles={archived},byKey={["16:16"]=archived},index=1,slot=0}
 local op={physicallyWorking=true,processedArea=1,geometry={xs=0,zs=0,ux=1,uz=1,vx=-.05,vz=.05}}

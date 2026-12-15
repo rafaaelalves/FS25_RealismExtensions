@@ -43,16 +43,21 @@ local function owned(s,scope,x,z)
 end
 -- Imported observations are not ownership. Only keep a current raw
 -- match on land still owned by the current farm.
-local function currentOwner(s,ix,iz)
+local function currentOwner(s,ix,iz,cache)
     local m,manager=s.reader.mission,g_farmlandManager
     if not manager then return false end
     local x=(ix+0.5)*s.reader.step-s.reader.size/2
     local z=(iz+0.5)*s.reader.step-s.reader.size/2
     local ok,v=pcall(function()
-        local farm=m:getFarmId()
+        local farm=cache and cache.farm or m:getFarmId()
         local parcel=manager:getFarmlandIdAtWorldPosition(x,z)
-        return finite(farm) and farm>0 and finite(parcel) and parcel>0
-            and manager:getFarmlandOwner(parcel)==farm
+        if not finite(farm) or farm<=0 or not finite(parcel) or parcel<=0 then return false end
+        if cache then
+            cache.farm=farm
+            if cache.parcels[parcel]==nil then cache.parcels[parcel]=manager:getFarmlandOwner(parcel)==farm end
+            return cache.parcels[parcel]
+        end
+        return manager:getFarmlandOwner(parcel)==farm
     end)
     return ok and v==true
 end
@@ -446,6 +451,7 @@ function R.save(info,pair)
     -- At most 32768 raw rechecks total, no raycasts or map scan.
     local read=s.reader.readRaw or s.reader.read
     local saved=0
+    local ownership={parcels={}}
     for _,t in ipairs(rows) do
         local out={tx=t.tx,tz=t.tz,values={}}
         local k=key(t.tx,t.tz)
@@ -457,7 +463,7 @@ function R.save(info,pair)
             if old~=nil then
                 local ix,iz=slotCoords(t,slot)
                 local raw=read(s.reader,ix,iz)
-                if raw==old and currentOwner(s,ix,iz) then
+                if raw==old and currentOwner(s,ix,iz,ownership) then
                     out.values[slot]=old;saved=saved+1
                     if carry then s.stats.earlySaveCarried=s.stats.earlySaveCarried+1 end
                 else s.stats.saveDropped=s.stats.saveDropped+1 end
@@ -504,8 +510,11 @@ function R.load(info)
     -- comparison still visits remote tiles, without distance scans each
     -- frame. A retained current observation grants no write authority.
     local player=g_localPlayer
-    local vehicle=player and player.getCurrentVehicle and player:getCurrentVehicle()
-    if vehicle and vehicle.rootNode and type(getWorldTranslation)=="function" then
+    local got,vehicle=false,nil
+    if player and type(player.getCurrentVehicle)=="function" then
+        got,vehicle=pcall(player.getCurrentVehicle,player)
+    end
+    if got and vehicle and vehicle.rootNode and type(getWorldTranslation)=="function" then
         local ok,x,_,z=pcall(getWorldTranslation,vehicle.rootNode)
         if ok and finite(x) and finite(z) then
             local function dist(t)
