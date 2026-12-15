@@ -1297,6 +1297,11 @@ function Engine.processWheel(vehicle, wheel, dt)
         return
     end
     state.pathEvidence=continuity
+    local fineRegional=RealismExtensionsTerrainFineRegionalCapture
+    if fineRegional and fineRegional.active then
+        local ok=pcall(fineRegional.observe,context,footprint,lastX,lastZ,x,z,continuity)
+        if not ok then fineRegional.reset() end
+    end
     if continuity.state=="RESET_ANCHOR" then
         diagCount("wheelPathResets",1)
         -- Keep current contact only, never connect the unknown gap.

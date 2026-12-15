@@ -1,0 +1,405 @@
+-- Sparse, bounded observational FINE archive. Never owns a cell,
+-- guesses a neutral code, restores terrain or changes wheel physics.
+-- The isolated witness/replay trial remains a separate authority path.
+RealismExtensionsTerrainFineRegionalCapture={}
+local R=RealismExtensionsTerrainFineRegionalCapture
+R.VERSION=1
+R.FILE_NAME="realismExtensionsFineRegional.xml"
+R.TILE=8
+R.MAX_TILES=512
+R.MAX_PENDING=128
+R.MAX_MARKS=256
+R.READ_BUDGET=32
+R.TILE_BUDGET=8
+R.SETTLE_MS=2500
+R.MAX_AGE_MS=20000
+local ROOT="fineRegional"
+local function finite(v)return type(v)=="number" and v==v and math.abs(v)<math.huge end
+local function integer(v,lo,hi)return finite(v) and v%1==0 and v>=lo and v<=hi end
+local function key(x,z)return x..":"..z end
+local function current(s)
+    local m=g_currentMission
+    return s and m==s.reader.mission and m.missionInfo==s.info and s.info.isValid==true
+        and s.info.mapId==s.map and m.terrainRootNode==s.reader.terrain
+        and g_terrainNode==s.reader.terrain and m.terrainSize==s.reader.size and g_server~=nil
+        and not s.info.isMultiplayer and not (m.missionDynamicInfo and m.missionDynamicInfo.isMultiplayer)
+end
+local function copyScope(s)
+    local A=RealismExtensionsTerrainCareerMainAdmission
+    local c=A and A.copySession
+    if not c or not c.continuous or c.mission~=s.reader.mission or not c.scope
+        or c.scope.manager~=g_farmlandManager or c.scope.mission~=s.reader.mission then return nil end
+    return c.scope
+end
+local function owned(s,scope,x,z)
+    if not scope or scope.manager~=g_farmlandManager or scope.mission~=s.reader.mission then return false end
+    local ok,v=pcall(function()
+        return scope.mission:getFarmId()==scope.farm and scope.manager:getFarmlandOwner(scope.farmland)==scope.farm
+            and scope.manager:getFarmlandIdAtWorldPosition(x,z)==scope.farmland
+    end)
+    return ok and v==true
+end
+local function world(s,ix,iz)
+    local r=s.reader
+    return (ix+0.5)*r.step-r.size/2,(iz+0.5)*r.step-r.size/2
+end
+local function tileSlot(ix,iz)
+    local tx,tz=math.floor(ix/R.TILE),math.floor(iz/R.TILE)
+    return tx,tz,(iz%R.TILE)*R.TILE+ix%R.TILE
+end
+local function slotCoords(t,slot)
+    return t.tx*R.TILE+slot%R.TILE,t.tz*R.TILE+math.floor(slot/R.TILE)
+end
+local function stats()
+    return {marked=0,read=0,recorded=0,capacity=0,expired=0,workDropped=0,
+        workUnknown=0,saveDropped=0,loaded=0,retained=0,changed=0,flagChanged=0,readFailed=0}
+end
+function R.reset()R.active=nil end
+function R.start(reader)
+    R.reset()
+    local m=g_currentMission
+    if not m or not m.missionInfo or not reader or reader.mission~=m
+        or not integer(reader.resolution,128,32768) or reader.resolution%R.TILE~=0
+        or not finite(reader.step) or reader.step<=0 or not finite(reader.size)
+        or type(m.missionInfo.mapId)~="string" or m.missionInfo.mapId=="" then return false end
+    local s={reader=reader,info=m.missionInfo,map=m.missionInfo.mapId,tiles={},count=0,
+        pending={},pendingCount=0,queue={},head=1,tail=0,stats=stats(),last=nil}
+    if not current(s) then return false end
+    R.active=s
+    return true
+end
+local function enqueue(s,p)
+    s.tail=s.tail+1;s.queue[s.tail]=p
+end
+local function removeTile(s,k,work)
+    if s.tiles[k] then s.tiles[k]=nil;s.count=s.count-1;if work then s.stats.workDropped=s.stats.workDropped+1 end end
+    if s.pending[k] then s.pending[k]=nil;s.pendingCount=s.pendingCount-1 end
+end
+local function clearArchive(s)
+    s.tiles={};s.count=0;s.pending={};s.pendingCount=0;s.queue={};s.head=1;s.tail=0
+    s.loaded=nil
+end
+-- Geometry from the already accepted wheel path, not a claim of exact
+-- native contact or of a physical rut. Record only measured continuous
+-- segments, with actual support dimensions and a bounded local mask.
+function R.observe(context,footprint,lastX,lastZ,x,z,continuity)
+    local s=R.active
+    if not current(s) or not continuity or continuity.state~="CONTINUOUS"
+        or not continuity.pathContinuous or not continuity.completeCoverage
+        or not context or context.grounded~=true or context.soilContact~=true
+        or context.hardFrozen~=false or not finite(context.physicalGroundWetness)
+        or context.physicalGroundWetness<0.5 then return 0 end
+    local scope=copyScope(s)
+    if not scope then return 0 end
+    local r=s.reader
+    local now=r.mission.time
+    local width=footprint and footprint.supportWidthM
+    local length=footprint and footprint.footprintLengthM
+    if not finite(now) or not finite(width) or not finite(length) or width<=0 or width>4
+        or length<=0 or length>4 or not finite(lastX) or not finite(lastZ) or not finite(x) or not finite(z) then return 0 end
+    local dx,dz=x-lastX,z-lastZ
+    local d=math.sqrt(dx*dx+dz*dz)
+    if d<=0 or d>5 then return 0 end
+    dx,dz=dx/d,dz/d
+    local hw,hl=width/2,length/2
+    local ex=math.abs(dx)*hl+math.abs(dz)*hw
+    local ez=math.abs(dz)*hl+math.abs(dx)*hw
+    local function index(v)return math.floor((v+r.size/2)/r.step) end
+    local lx,hx=math.max(0,index(math.min(lastX,x)-ex)),math.min(r.resolution-1,index(math.max(lastX,x)+ex))
+    local lz,hz=math.max(0,index(math.min(lastZ,z)-ez)),math.min(r.resolution-1,index(math.max(lastZ,z)+ez))
+    local n=(hx-lx+1)*(hz-lz+1)
+    if hx<lx or hz<lz or n>R.MAX_MARKS then s.stats.capacity=s.stats.capacity+1;return 0 end
+    local marked=0
+    for iz=lz,hz do for ix=lx,hx do
+        local wx,wz=world(s,ix,iz)
+        local ax,az=wx-lastX,wz-lastZ
+        local along,side=ax*dx+az*dz,-ax*dz+az*dx
+        if along>=-hl and along<=d+hl and math.abs(side)<=hw then
+            local tx,tz,slot=tileSlot(ix,iz)
+            local k=key(tx,tz)
+            local p=s.pending[k]
+            if not p and s.pendingCount<R.MAX_PENDING and s.tail-s.head+1<R.MAX_PENDING*2
+                and (s.tiles[k] or s.count<R.MAX_TILES) then
+                p={key=k,tx=tx,tz=tz,slots={},first=now,due=now+R.SETTLE_MS,scope=scope}
+                s.pending[k]=p;s.pendingCount=s.pendingCount+1;enqueue(s,p)
+            end
+            if p and p.scope.farm==scope.farm and p.scope.farmland==scope.farmland then
+                p.slots[slot]=true;p.due=now+R.SETTLE_MS;marked=marked+1
+            else s.stats.capacity=s.stats.capacity+1 end
+        end
+    end end
+    s.stats.marked=s.stats.marked+marked
+    return marked
+end
+-- Existing agricultural events invalidate only affected sparse tiles.
+-- Conservative bbox overlap intentionally drops fringe observations too.
+-- No change to native reset, recovery effort, or MAIN credit.
+function R.workBounds(reader,op)
+    if not op or op.physicallyWorking~=true or not finite(op.processedArea)
+        or op.processedArea<=0 then return false end
+    local g=op.geometry
+    if not g then return nil,"UNKNOWN_WORK" end
+    for _,k in ipairs({"xs","zs","ux","uz","vx","vz"}) do
+        if not finite(g[k]) then return nil,"UNKNOWN_WORK" end
+    end
+    if math.abs(g.ux*g.vz-g.uz*g.vx)<1e-6 then return nil,"UNKNOWN_WORK" end
+    local xs={g.xs,g.xs+g.ux,g.xs+g.vx,g.xs+g.ux+g.vx}
+    local zs={g.zs,g.zs+g.uz,g.zs+g.vz,g.zs+g.uz+g.vz}
+    local function idx(v)return math.floor((v+reader.size/2)/reader.step) end
+    return {lx=math.max(0,idx(math.min(table.unpack(xs)))-1),
+        hx=math.min(reader.resolution-1,idx(math.max(table.unpack(xs)))+1),
+        lz=math.max(0,idx(math.min(table.unpack(zs)))-1),
+        hz=math.min(reader.resolution-1,idx(math.max(table.unpack(zs)))+1)}
+end
+function R.observeWork(op)
+    local s=R.active
+    if not current(s) then return end
+    local b=R.workBounds(s.reader,op)
+    if b==false then return end
+    local W=RealismExtensionsTerrainFineDensityWitness
+    if W and W.invalidateWork then W.invalidateWork(b) end
+    if not b then s.stats.workUnknown=s.stats.workUnknown+1;clearArchive(s);return end
+    local lx,hx=math.floor(b.lx/R.TILE),math.floor(b.hx/R.TILE)
+    local lz,hz=math.floor(b.lz/R.TILE),math.floor(b.hz/R.TILE)
+    if hx<lx or hz<lz then return end
+    if (hx-lx+1)*(hz-lz+1)>256 then s.stats.workUnknown=s.stats.workUnknown+1;clearArchive(s);return end
+    for tz=lz,hz do for tx=lx,hx do
+        local k=key(tx,tz)
+        removeTile(s,k,true)
+        if s.loaded and s.loaded.byKey[k] then s.loaded.byKey[k]=nil end
+    end end
+end
+local function pop(s)
+    if s.head>s.tail then s.queue={};s.head=1;s.tail=0;return nil end
+    local p=s.queue[s.head];s.queue[s.head]=nil;s.head=s.head+1
+    if s.head>s.tail then s.queue={};s.head=1;s.tail=0 end
+    return p
+end
+local function compact(s)
+    if s.head>256 then
+        local q={}
+        for i=s.head,s.tail do q[#q+1]=s.queue[i] end
+        s.queue=q;s.head=1;s.tail=#q
+    end
+end
+local function put(s,t,slot,raw)
+    local k=key(t.tx,t.tz)
+    local row=s.tiles[k]
+    if not row then
+        if s.count>=R.MAX_TILES then s.stats.capacity=s.stats.capacity+1;return end
+        row={tx=t.tx,tz=t.tz,values={}}
+        s.tiles[k]=row;s.count=s.count+1
+    end
+    if row.values[slot]==nil then s.stats.recorded=s.stats.recorded+1 end
+    row.values[slot]=raw
+end
+local function capture(s,now,budget)
+    local reg=RealismExtensionsLoadedContactRegistry
+    if not reg or not reg.overlapsCircle then return budget end
+    local count=math.min(R.TILE_BUDGET,math.max(0,s.tail-s.head+1))
+    for _=1,count do
+        if budget<=0 then break end
+        local p=pop(s)
+        if not p then break end
+        if s.pending[p.key]==p then
+            if now-p.first>R.MAX_AGE_MS then
+                s.pending[p.key]=nil;s.pendingCount=s.pendingCount-1;s.stats.expired=s.stats.expired+1
+            else
+                local wx,wz=world(s,p.tx*R.TILE,p.tz*R.TILE)
+                wx=wx+(R.TILE-1)*s.reader.step/2;wz=wz+(R.TILE-1)*s.reader.step/2
+                if now>=p.due and reg.overlapsCircle(wx,wz,R.TILE*s.reader.step,now)==false then
+                    for slot=0,R.TILE*R.TILE-1 do
+                        if budget<=0 then break end
+                        if p.slots[slot] then
+                            local ix,iz=slotCoords(p,slot)
+                            local x,z=world(s,ix,iz)
+                            if owned(s,p.scope,x,z) then
+                                local raw=s.reader:read(ix,iz)
+                                budget=budget-1;s.stats.read=s.stats.read+1
+                                if integer(raw,0,127) then put(s,p,slot,raw)
+                                else s.stats.readFailed=s.stats.readFailed+1 end
+                            end
+                            p.slots[slot]=nil
+                        end
+                    end
+                end
+                if next(p.slots)==nil then s.pending[p.key]=nil;s.pendingCount=s.pendingCount-1
+                else enqueue(s,p) end
+            end
+        end
+    end
+    compact(s)
+    return budget
+end
+local function compareLoaded(s,budget)
+    local l=s.loaded
+    if not l then return end
+    while budget>0 and l.index<=#l.tiles do
+        local t=l.tiles[l.index]
+        if l.byKey[key(t.tx,t.tz)]~=t then l.index=l.index+1;l.slot=0
+        else
+            while budget>0 and l.slot<R.TILE*R.TILE do
+                local slot=l.slot;l.slot=slot+1
+                local old=t.values[slot]
+                if old~=nil then
+                    local ix,iz=slotCoords(t,slot)
+                    local raw=s.reader:read(ix,iz)
+                    budget=budget-1
+                    if raw==old then s.stats.retained=s.stats.retained+1
+                    elseif integer(raw,0,127) then
+                        s.stats.changed=s.stats.changed+1
+                        if math.floor(raw/64)~=math.floor(old/64) then s.stats.flagChanged=s.stats.flagChanged+1 end
+                    else s.stats.readFailed=s.stats.readFailed+1 end
+                end
+            end
+            if l.slot>=R.TILE*R.TILE then l.index=l.index+1;l.slot=0 end
+        end
+    end
+    if l.index>#l.tiles then
+        print("RE FineRegional | RELOAD "..R.summary().." OBSERVATION_ONLY")
+        s.loaded=nil
+    end
+end
+function R.update()
+    local s=R.active
+    if not current(s) then R.reset();return end
+    local now=s.reader.mission.time
+    if not finite(now) or (s.last and now<s.last) then R.reset();return end
+    if now==s.last then return end
+    s.last=now
+    local budget=R.READ_BUDGET
+    if s.loaded then
+        -- Divide rather than double the global native-read budget.
+        compareLoaded(s,math.floor(budget/2));budget=math.ceil(budget/2)
+    end
+    capture(s,now,budget)
+end
+local function path(info)return info.savegameDirectory.."/"..R.FILE_NAME end
+local function pack(values)
+    local out={}
+    for slot=0,R.TILE*R.TILE-1 do
+        out[#out+1]=values[slot]~=nil and string.format("%02x",values[slot]) or "--"
+    end
+    return table.concat(out)
+end
+local function unpackValues(packed)
+    if type(packed)~="string" or #packed~=R.TILE*R.TILE*2 then return nil end
+    local out={}
+    for slot=0,R.TILE*R.TILE-1 do
+        local token=packed:sub(slot*2+1,slot*2+2)
+        if token~="--" then
+            if not token:match("^%x%x$") then return nil end
+            local v=tonumber(token,16)
+            if not integer(v,0,127) then return nil end
+            out[slot]=v
+        end
+    end
+    return next(out) and out or nil
+end
+local function fingerprint(data)
+    local h=17
+    local function add(v)
+        v=tostring(v)
+        for i=1,#v do h=(h*131+v:byte(i))%2147483647 end
+        h=(h*131+124)%2147483647
+    end
+    add(R.VERSION);add(data.map);add(data.pair);add(data.res);add(string.format("%.17g",data.size));add(#data.tiles)
+    for _,t in ipairs(data.tiles) do add(t.tx);add(t.tz);add(pack(t.values)) end
+    return tostring(h)
+end
+local function loadData(info,s,pair)
+    if not fileExists(path(info)) then return nil,"NO_REGIONAL_ARCHIVE" end
+    local xml=XMLFile.load("reFineRegional",path(info))
+    if not xml then return nil,"XML_LOAD" end
+    local ok,data=pcall(function()
+        local d={map=xml:getString(ROOT.."#map"),pair=xml:getString(ROOT.."#pair"),
+            res=xml:getInt(ROOT.."#res"),size=tonumber(xml:getString(ROOT.."#size")),tiles={}}
+        local n=xml:getInt(ROOT.."#count")
+        if xml:getInt(ROOT.."#version")~=R.VERSION or d.map~=s.map or d.pair~=pair
+            or d.res~=s.reader.resolution or d.size~=s.reader.size or not integer(n,0,R.MAX_TILES) then error("LAYOUT_OR_PAIR") end
+        local seen={}
+        for i=0,n-1 do
+            local k=ROOT..".tile("..i..")"
+            local t={tx=xml:getInt(k.."#x"),tz=xml:getInt(k.."#z"),values=unpackValues(xml:getString(k.."#raw"))}
+            if not integer(t.tx,0,d.res/R.TILE-1) or not integer(t.tz,0,d.res/R.TILE-1)
+                or not t.values or seen[key(t.tx,t.tz)] then error("TILE_INVALID") end
+            seen[key(t.tx,t.tz)]=true;d.tiles[#d.tiles+1]=t
+        end
+        if fingerprint(d)~=xml:getString(ROOT.."#fingerprint") then error("FINGERPRINT") end
+        return d
+    end)
+    xml:delete()
+    if not ok then return nil,tostring(data) end
+    return data
+end
+function R.save(info,pair)
+    local s=R.active
+    if not current(s) or info~=s.info then return false,"CONTEXT" end
+    local status,id=RealismExtensionsTerrainPersistence.inspectSavePair(info)
+    if status~="MATCHED" or id~=pair then return false,"MAIN_PAIR_UNVERIFIED" end
+    local d={map=s.map,pair=pair,res=s.reader.resolution,size=s.reader.size,tiles={}}
+    local rows={}
+    for _,t in pairs(s.tiles) do rows[#rows+1]=t end
+    table.sort(rows,function(a,b)return a.tx==b.tx and a.tz<b.tz or a.tx<b.tx end)
+    -- Fast raw-only recheck after each cell was independently calibrated
+    -- at capture. No save-time raycasts or full-map scans.
+    local read=s.reader.readRaw or s.reader.read
+    local saved=0
+    for _,t in ipairs(rows) do
+        local out={tx=t.tx,tz=t.tz,values={}}
+        for slot,old in pairs(t.values) do
+            local ix,iz=slotCoords(t,slot)
+            local raw=read(s.reader,ix,iz)
+            if raw==old then out.values[slot]=old;saved=saved+1
+            else s.stats.saveDropped=s.stats.saveDropped+1 end
+        end
+        if next(out.values) then d.tiles[#d.tiles+1]=out end
+    end
+    local xml=XMLFile.create("reFineRegional",path(info),ROOT)
+    if not xml then return false,"XML_CREATE" end
+    local ok,why=pcall(function()
+        xml:setInt(ROOT.."#version",R.VERSION);xml:setString(ROOT.."#map",d.map);xml:setString(ROOT.."#pair",d.pair)
+        xml:setInt(ROOT.."#res",d.res);xml:setString(ROOT.."#size",string.format("%.17g",d.size))
+        xml:setInt(ROOT.."#count",#d.tiles);xml:setString(ROOT.."#fingerprint",fingerprint(d))
+        for i,t in ipairs(d.tiles) do
+            local k=ROOT..".tile("..(i-1)..")"
+            xml:setInt(k.."#x",t.tx);xml:setInt(k.."#z",t.tz);xml:setString(k.."#raw",pack(t.values))
+        end
+        if xml:save()==false then error("XML_SAVE") end
+    end)
+    xml:delete()
+    if not ok then return false,why end
+    local check,reason=loadData(info,s,pair)
+    if not check or fingerprint(check)~=fingerprint(d) then return false,reason or "READBACK" end
+    -- Persist only the revalidated archive, not obsolete rows.
+    s.tiles={};s.count=0
+    for _,t in ipairs(d.tiles) do s.tiles[key(t.tx,t.tz)]=t;s.count=s.count+1 end
+    print("RE FineRegional | SAVED pair="..pair.." tiles="..#d.tiles.." cells="..saved.." OBSERVATION_ONLY")
+    return true,saved
+end
+function R.load(info)
+    local s=R.active
+    if not current(s) or info~=s.info then return false,"CONTEXT" end
+    s.loaded=nil
+    local status,pair=RealismExtensionsTerrainPersistence.inspectSavePair(info)
+    if status~="MATCHED" then return false,"MAIN_PAIR_UNVERIFIED" end
+    local d,why=loadData(info,s,pair)
+    if not d then return false,why end
+    local byKey={}
+    for _,t in ipairs(d.tiles) do
+        byKey[key(t.tx,t.tz)]=t
+        for _ in pairs(t.values) do s.stats.loaded=s.stats.loaded+1 end
+    end
+    -- Diagnostic comparison only; no saved regional cell becomes a
+    -- writer candidate or an owned live record after import.
+    s.loaded={tiles=d.tiles,byKey=byKey,index=1,slot=0}
+    return true,#d.tiles
+end
+function R.summary()
+    local s=R.active
+    if not s then return "OFF" end
+    local t=s.stats
+    return string.format("tiles=%d pending=%d marked=%d reads=%d recorded=%d capacity=%d expired=%d workDropped=%d workUnknown=%d saveDropped=%d loaded=%d retained=%d changed=%d flagChanged=%d readFailed=%d",
+        s.count,s.pendingCount,t.marked,t.read,t.recorded,t.capacity,t.expired,t.workDropped,t.workUnknown,t.saveDropped,t.loaded,t.retained,t.changed,t.flagChanged,t.readFailed)
+end
+return R

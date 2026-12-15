@@ -139,6 +139,27 @@ function W.comparePatch(p,actual)
 end
 -- A save-time re-read prevents an earlier observation of a subsequently
 -- cultivated patch from being serialized as an untouched rut.
+-- Work geometry invalidates overlapping captured and imported witness
+-- patches even if the native code happens to return to its old value.
+function W.invalidateWork(b)
+    local s=W.active
+    if not current(s) then return end
+    local function hit(p)
+        return not b or (p.ix+2>=b.lx and p.ix-2<=b.hx and p.iz+2>=b.lz and p.iz-2<=b.hz)
+    end
+    local keep={}
+    for _,p in ipairs(s.patches) do
+        if not hit(p) then keep[#keep+1]=p else s.seen[pointKey(p.ix,p.iz)]=nil end
+    end
+    s.patches=keep
+    keep={}
+    for _,e in ipairs(s.loaded) do if not hit(e.patch) then keep[#keep+1]=e end end
+    s.loaded=keep
+    -- An in-flight baseline must not span an unobserved tillage edit.
+    local O=RealismExtensionsTerrainFineDensityObservation
+    local o=O and O.active
+    if o and o.before and hit(o) then O.stop("WORK_OVERLAPPED_FINE_BASELINE") end
+end
 function W.snapshot(s,pair)
     if not current(s) or type(pair)~="string" or pair=="" then return nil end
     local data={map=s.info.mapId,pair=pair,resolution=s.reader.resolution,size=s.reader.size,patches={}}

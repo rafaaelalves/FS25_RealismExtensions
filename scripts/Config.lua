@@ -54,7 +54,10 @@ RealismExtensionsConfig = {
         quantumM = nil
     },
     modules = {
-        TerrainFineDensityResearch = false,
+        -- Read-only discovery/witness in this experimental branch.
+        -- Regional capture additionally requires authorized continuous COPY.
+        -- Native FINE replay remains a separate explicit one-cell trial.
+        TerrainFineDensityResearch = true,
         PTOControl = true,
         TerrainDeformation = true,
         -- OBSERVATION ONLY: record the native fine wheel-displacement

@@ -110,6 +110,7 @@
         <sourceFile filename="scripts/terrain/TerrainFineDensityObservation.lua"/>
         <sourceFile filename="scripts/terrain/TerrainFineDensityWitness.lua"/>
         <sourceFile filename="scripts/terrain/TerrainFineDensityReplay.lua"/>
+        <sourceFile filename="scripts/terrain/TerrainFineRegionalCapture.lua"/>
         <sourceFile filename="scripts/terrain/TerrainMainHeightLatticeProbe.lua"/>
         <sourceFile filename="scripts/terrain/LoadedContactRegistry.lua"/>
         <sourceFile filename="scripts/terrain/TerrainNativeWheelBridge.lua"/>

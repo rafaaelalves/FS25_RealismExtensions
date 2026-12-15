@@ -40,6 +40,16 @@ function P.inspect(mission,terrain)
     if not made or not modifier or type(modifier.setParallelogramWorldCoords)~="function"
         or type(modifier.executeGet)~="function" then return report("UNSUPPORTED","MODIFIER_UNAVAILABLE") end
     local reader={mission=mission,terrain=terrain,plane=id,resolution=res,step=step,size=mission.terrainSize}
+    function reader:readRaw(ix,iz)
+        if not integer(ix,0,res-1) or not integer(iz,0,res-1)
+            or self.mission~=g_currentMission or g_terrainNode~=self.terrain
+            or self.mission.terrainSize~=self.size or self.mission.terrainRootNode~=self.terrain then return nil end
+        local x=(ix+0.5)*step-self.size/2
+        local z=(iz+0.5)*step-self.size/2
+        local ok,raw=pcall(getDensityAtWorldPos,id,x,0,z)
+        if not ok or not integer(raw,0,127) then return nil end
+        return raw,x,z
+    end
     function reader:read(ix,iz)
         if not integer(ix,0,res-1) or not integer(iz,0,res-1)
             or self.mission.terrainSize~=self.size

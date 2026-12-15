@@ -67,6 +67,7 @@ function RealismExtensionsCore:loadMap()
     self.terrainFineDensityProbeAttempted=false
     if RealismExtensionsTerrainFineDensityObservation then RealismExtensionsTerrainFineDensityObservation.reset() end
     if RealismExtensionsTerrainFineDensityWitness then RealismExtensionsTerrainFineDensityWitness.reset() end
+    if RealismExtensionsTerrainFineRegionalCapture then RealismExtensionsTerrainFineRegionalCapture.reset() end
     if RealismExtensionsTerrainFineDensityReplay then RealismExtensionsTerrainFineDensityReplay.reset() end
     if RealismExtensionsTerrainCareerMainAdmission then RealismExtensionsTerrainCareerMainAdmission.reset() end
     self.terrainDiagPrevious = nil
@@ -251,6 +252,11 @@ function RealismExtensionsCore:update(dt)
     local ray=RealismExtensionsTerrainWheelCollisionProbe
     if ray and ray.updateLag then ray.updateLag() end
     if ray and ray.updateFine then ray.updateFine() end
+    local fineRegional=RealismExtensionsTerrainFineRegionalCapture
+    if fineRegional and fineRegional.active then
+        local ok=pcall(fineRegional.update)
+        if not ok then fineRegional.reset() end
+    end
     local density=RealismExtensionsTerrainFineDensityObservation
     if density and density.active then
         local ok=pcall(density.update)
@@ -413,6 +419,11 @@ function RealismExtensionsCore:update(dt)
                     local loaded,why=pcall(witness.load,g_currentMission.missionInfo)
                     if not loaded then RealismExtensionsDiagnostics.warn("Fine witness readback unavailable: "..tostring(why)) end
                 end
+                local fineRegional=RealismExtensionsTerrainFineRegionalCapture
+                if fineRegional and fineRegional.start(reader) then
+                    local loaded,why=pcall(fineRegional.load,g_currentMission.missionInfo)
+                    if not loaded then RealismExtensionsDiagnostics.warn("Fine regional load unavailable: "..tostring(why)) end
+                end
                 if density then density.start(reader) end
             end
         end
@@ -449,6 +460,8 @@ function RealismExtensionsCore:update(dt)
             self.terrainHealthElapsedMs=0
             local lines={}
             local function capture(message) lines[#lines+1]=message end
+            local fineRegional=RealismExtensionsTerrainFineRegionalCapture
+            if fineRegional and fineRegional.active then capture("FineRegional | OBSERVATION_ONLY "..fineRegional.summary()) end
             local runtime=RealismExtensionsTerrainRuntime
             local journal=runtime.geometryJournal
             local d=runtime.stats or {}
@@ -1292,6 +1305,7 @@ end
 function RealismExtensionsCore:deleteMap()
     if RealismExtensionsTerrainFineDensityObservation then RealismExtensionsTerrainFineDensityObservation.reset() end
     if RealismExtensionsTerrainFineDensityWitness then RealismExtensionsTerrainFineDensityWitness.reset() end
+    if RealismExtensionsTerrainFineRegionalCapture then RealismExtensionsTerrainFineRegionalCapture.reset() end
     if RealismExtensionsTerrainFineDensityReplay then RealismExtensionsTerrainFineDensityReplay.reset() end
     if RealismExtensionsTerrainCareerMainAdmission then RealismExtensionsTerrainCareerMainAdmission.reset() end
     local cal=RealismExtensionsTerrainAbsoluteSetterCalibration
@@ -1418,6 +1432,12 @@ function RealismExtensionsCore.saveToXMLFile(missionInfo)
         local ran,saved,reason=pcall(RealismExtensionsTerrainFineDensityWitness.save,missionInfo,pairId)
         if not ran or not saved then
             RealismExtensionsDiagnostics.warn("Fine witness not saved: "..tostring(ran and reason or saved).."; MAIN pair unaffected")
+        end
+    end
+    if pairSaved and RealismExtensionsTerrainFineRegionalCapture and RealismExtensionsTerrainFineRegionalCapture.active then
+        local ran,saved,reason=pcall(RealismExtensionsTerrainFineRegionalCapture.save,missionInfo,pairId)
+        if not ran or not saved then
+            RealismExtensionsDiagnostics.warn("Fine regional archive not saved: "..tostring(ran and reason or saved).."; MAIN pair unaffected")
         end
     end
     if career and career.afterSave then career.afterSave(pairSaved,pairId) end
