@@ -348,6 +348,10 @@ function Model:sealRegionalContinuation(pilot,point,seq)
         j.recoveryFences[k]=nil;j.recoveryFenceCount=j.recoveryFenceCount-1
     end
     item.epochTicket=nil;item.authorizedTargetM=nil;item.regionalContinuation=nil
+    -- The resulting paid prefix remains recovery-only outside another
+    -- one-shot continuation. Retain the verified paired-reference path
+    -- for terminal UP when no historical halo exists after reload.
+    item.restoredRecoveryOnly=true
     item.recoveryAnchor=nil;item.debtM=0;item.demandTargetM=depth
     return true
 end

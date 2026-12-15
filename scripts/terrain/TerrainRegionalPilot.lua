@@ -834,6 +834,7 @@ local function newPilot(o,careerRuntime)
         st.mainContinuationDownSteps=(st.mainContinuationDownSteps or 0)+1
         self.coordinator.stats.progressiveDown=self.coordinator.stats.progressiveDown+1
         self.coordinator.stats.continuationDown=self.coordinator.stats.continuationDown+1
+        self.recoveryGate="EPOCH_GROWTH_SETTLED"
         return true,"EPOCH_GROWTH_SETTLED"
     end
     function self:advanceMultiRecovery(now)
