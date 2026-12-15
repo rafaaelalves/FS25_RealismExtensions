@@ -939,10 +939,19 @@ local function newPilot(o,careerRuntime)
         end
         local Plan,Exec=RealismExtensionsTerrainWorkedRecoveryPlanner,RealismExtensionsTerrainWorkedRecoveryExecutor
         local ix,iz=region.regionIx,region.regionIz
-        -- The recovery planner preserves the existing and original
-        -- envelopes even if standard COPY resumes a stronger paid rut.
-        -- Keep its established 2% new-peak allowance; do not relax UP.
-        local plan,why=Plan.plan(self.j,ix,iz,1,q,0.02,1,self.work,self.preDamage,true)
+        -- Recovery must match the physically present, paid envelope,
+        -- not the currently selected DOWN profile. Otherwise a narrow
+        -- worked strip cannot finish next to a deeper unworked strip.
+        -- Only a certified existing residual above the standard limit
+        -- raises the recovery bound. Recompute after every settled UP.
+        local recoveryGradient=0.02
+        for _,v in ipairs(self.points) do
+            if v.original-v.y>0.02*u and (J.validPaidDown(v.owner) or J.validPaidPartial(v.fence)) then
+                recoveryGradient=P.STRONG_GRADIENT
+                break
+            end
+        end
+        local plan,why=Plan.plan(self.j,ix,iz,1,q,recoveryGradient,1,self.work,self.preDamage,true)
         if not plan then return self:abort(why) end
         if #plan.steps==0 then
             local blocker=plan.blockers and plan.blockers[1]
@@ -966,7 +975,7 @@ local function newPilot(o,careerRuntime)
                 if not guard() then return nil,"MULTI_RECOVERY_GUARD" end
                 local makeExec=authoritative and function(opts)return Exec.newCareer(opts,careerRuntime) end or Exec.new
                 local exec,why=makeExec({journal=self.j,budget=self.b,quantumM=q,ix=ix,iz=iz,radius=1,
-                    gradient=0.02,maxCalls=1,observer=self.work,preDamage=self.preDamage,
+                    gradient=recoveryGradient,maxCalls=1,observer=self.work,preDamage=self.preDamage,
                     allowMeasuredTerminal=true,continuationClock=function()return self.lastClock end,
                     explicitResearchPermission=true,disposableSaveConfirmed=true,privateLedgerConfirmed=not authoritative,
                     verifyExclusive=function()return context(p,after) end,
