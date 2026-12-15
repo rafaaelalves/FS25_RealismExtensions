@@ -37,6 +37,9 @@ A.copySession=nil;assert(mark(0,0)==0);A.copySession={continuous=true,mission=m,
 p.state="RESET_ANCHOR";assert(mark(0,0)==0);p.state="CONTINUOUS"
 for x=-8,8,2 do assert(mark(x,0)>0) end
 assert(R.active.pendingCount>3 and reads==0)
+-- Many simultaneous wheels cannot exceed the shared mark budget.
+for i=1,100 do mark(0,0) end
+assert(R.active.markBudget>=0 and R.active.stats.capacity>0)
 m.time=2400;R.update();assert(reads==0)
 m.time=2500;busy=true;R.update();assert(reads==0)
 busy=false

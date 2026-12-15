@@ -9,6 +9,7 @@ R.TILE=8
 R.MAX_TILES=512
 R.MAX_PENDING=128
 R.MAX_MARKS=256
+R.MARK_BUDGET_PER_TICK=2048
 R.READ_BUDGET=32
 R.TILE_BUDGET=8
 R.SETTLE_MS=2500
@@ -109,6 +110,11 @@ function R.observe(context,footprint,lastX,lastZ,x,z,continuity)
     local lz,hz=math.max(0,index(math.min(lastZ,z)-ez)),math.min(r.resolution-1,index(math.max(lastZ,z)+ez))
     local n=(hx-lx+1)*(hz-lz+1)
     if hx<lx or hz<lz or n>R.MAX_MARKS then s.stats.capacity=s.stats.capacity+1;return 0 end
+    -- Bound enumeration across the entire vehicle stack, not only
+    -- per wheel. Native sampling remains in update(), never here.
+    if s.markTime~=now then s.markTime=now;s.markBudget=R.MARK_BUDGET_PER_TICK end
+    if n>s.markBudget then s.stats.capacity=s.stats.capacity+1;return 0 end
+    s.markBudget=s.markBudget-n
     local marked=0
     for iz=lz,hz do for ix=lx,hx do
         local wx,wz=world(s,ix,iz)
@@ -140,16 +146,16 @@ function R.workBounds(reader,op)
     local g=op.geometry
     if not g then return nil,"UNKNOWN_WORK" end
     for _,k in ipairs({"xs","zs","ux","uz","vx","vz"}) do
-        if not finite(g[k]) then return nil,"UNKNOWN_WORK" end
+        if not finite(g[k]) or math.abs(g[k])>1e7 then return nil,"UNKNOWN_WORK" end
     end
     if math.abs(g.ux*g.vz-g.uz*g.vx)<1e-6 then return nil,"UNKNOWN_WORK" end
     local xs={g.xs,g.xs+g.ux,g.xs+g.vx,g.xs+g.ux+g.vx}
     local zs={g.zs,g.zs+g.uz,g.zs+g.vz,g.zs+g.uz+g.vz}
     local function idx(v)return math.floor((v+reader.size/2)/reader.step) end
-    return {lx=math.max(0,idx(math.min(table.unpack(xs)))-1),
-        hx=math.min(reader.resolution-1,idx(math.max(table.unpack(xs)))+1),
-        lz=math.max(0,idx(math.min(table.unpack(zs)))-1),
-        hz=math.min(reader.resolution-1,idx(math.max(table.unpack(zs)))+1)}
+    return {lx=math.max(0,idx(math.min(xs[1],xs[2],xs[3],xs[4]))-1),
+        hx=math.min(reader.resolution-1,idx(math.max(xs[1],xs[2],xs[3],xs[4]))+1),
+        lz=math.max(0,idx(math.min(zs[1],zs[2],zs[3],zs[4]))-1),
+        hz=math.min(reader.resolution-1,idx(math.max(zs[1],zs[2],zs[3],zs[4]))+1)}
 end
 function R.observeWork(op)
     local s=R.active
@@ -213,9 +219,12 @@ local function capture(s,now,budget)
                         if p.slots[slot] then
                             local ix,iz=slotCoords(p,slot)
                             local x,z=world(s,ix,iz)
+                            -- Ownership queries also consume the per-tick
+                            -- budget, even when no native read is allowed.
+                            budget=budget-1
                             if owned(s,p.scope,x,z) then
                                 local raw=s.reader:read(ix,iz)
-                                budget=budget-1;s.stats.read=s.stats.read+1
+                                s.stats.read=s.stats.read+1
                                 if integer(raw,0,127) then put(s,p,slot,raw)
                                 else s.stats.readFailed=s.stats.readFailed+1 end
                             end

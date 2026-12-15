@@ -190,7 +190,19 @@ function Tracker.observe(operation)
         local fine=RealismExtensionsTerrainFineRegionalCapture
         if fine and fine.active then
             local ok=pcall(fine.observeWork,operation)
-            if not ok then fine.reset() end
+            if not ok then
+                fine.reset()
+                local witness=RealismExtensionsTerrainFineDensityWitness
+                if witness then witness.invalidateWork(nil) end
+            end
+        elseif fine then
+            -- The small native witness must still be invalidated even
+            -- when regional capture is unavailable or has shut down.
+            local witness=RealismExtensionsTerrainFineDensityWitness
+            if witness and witness.active then
+                local bounds=fine.workBounds(witness.active.reader,operation)
+                if bounds~=false then witness.invalidateWork(bounds) end
+            end
         end
     end
     if not working then
