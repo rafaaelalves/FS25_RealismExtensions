@@ -549,7 +549,7 @@ local function newPilot(o,careerRuntime)
     function self:canEpochDeepen()
         return authoritative and self.coordinator and self.coordinator.indexed
             and deep and not fixture and not reentry
-            and (resume or self.recoverySettled>0 or self.epochExtended)
+            and (resume or (self.recoverySettled or 0)>0 or self.epochExtended)
             and self.state=="WAIT_WORK" and not self.sequence
             and self.limit<maxRegionSteps
             and self.work and self.work.canBeginGrowth(self.j,self.b)
