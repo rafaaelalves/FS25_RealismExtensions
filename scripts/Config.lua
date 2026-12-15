@@ -1,7 +1,7 @@
 RealismExtensionsConfig = {
     version = "0.0.1.0",
     -- Explicitly NOT the production main release profile.
-    releaseChannel = "experimental-terrain-pto",
+    releaseChannel = "terrain-integrated-playtest",
     diagnostics = {
         -- development: causal runtime telemetry enabled for active research.
         -- stabilization: retain cheap health/perf telemetry, reduce research noise.
@@ -71,9 +71,9 @@ RealismExtensionsConfig = {
         -- methods, to detect direct jobs (TerraFarm-like) and footprint
         -- overlap candidates. No physical writes, NEVER source proof.
         TerrainQueueSubmissionProbe = false,
-        -- Experimental test profile: defaults to OBSERVE ONLY, blocks every
-        -- RE native heightmap write until a single wheel stroke is armed.
-        -- Intended for a disposable save, not normal play or production.
+        -- Integrated playtest: defaults to OBSERVE ONLY. Native MAIN
+        -- transactions require explicit copied-save authorization.
+        -- Intended for a disposable save, not production.
         TerrainControlledWriteTrial = true,
         -- Passive research: predict how much geometry would accumulate on
         -- 1m MAIN vertices. NO writes and no assumed map height quantum.

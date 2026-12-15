@@ -4,7 +4,7 @@
 -- permission. A prepared snapshot expires at the end of inspection.
 RealismExtensionsTerrainCareerMainAdmission=RealismExtensionsTerrainCareerMainAdmission or {}
 local A=RealismExtensionsTerrainCareerMainAdmission
-A.VERSION=14
+A.VERSION=15
 A.LOCAL_CONTACT_YIELD_MS=2500
 A.LOCAL_CONTACT_RETRY_MS=5000
 A.COPY_LOCAL_RADIUS_M=30
@@ -278,6 +278,17 @@ function A.copyActive() return A.copySession~=nil end
 local function logCopy(s,msg)
     if s and s.gate~=msg then
         s.gate=msg
+        -- Keep the exact current gate for scheduling and explicit status.
+        -- Only suppress repeated/transient waiting messages in the log.
+        local waiting=msg:match("^MULTI WAIT") or msg:match("^MULTI YIELD")
+            or msg:match("^WAIT_") or msg:match("^SCAN_")
+        local now=s.mission and s.mission.time
+        if waiting and finite(now) then
+            if s.lastWaitLogMs and now>=s.lastWaitLogMs and now-s.lastWaitLogMs<10000 then
+                return
+            end
+            s.lastWaitLogMs=now
+        end
         if type(print)=="function" then print("RE Terrain Career COPY | "..msg) end
     end
 end
@@ -306,6 +317,28 @@ function A.cleanHandoff(c,forSave)
     end
     return true
 end
+-- A save may interrupt a lease that has not attempted its next native
+-- setter. Keep the stricter parked-only handoff for moving scope.
+-- No rearm when a physical footprint is still awaiting settlement,
+-- when observation counts changed, or when any sequence attempted I/O.
+function A.cleanSaveBoundary(c)
+    if A.cleanHandoff(c,true) then return true end
+    if not c or c.closed or not c.lease or not c:valid(true) or not c:idleJournal()
+        or c.j.observationCount~=c.expectedCount then return false end
+    local found=false
+    for _,e in pairs(c.entries) do
+        local p=e.pilot
+        if not p or p.unsettledFootprint then return false end
+        if e==c.lease then
+            found=true
+            if p.state~="READY" and p.state~="SETTLING" and p.state~="WAIT_WORK"
+                and p.state~="GROWING" and p.state~="RECOVERING" then return false end
+            if p.sequence and (p.sequence.attempts~=0 or p.sequence.verified~=0
+                or p.sequence.settled~=0 or p.sequence.state~="READY") then return false end
+        elseif p.state~="WAIT_WORK" or p.sequence then return false end
+    end
+    return found
+end
 function A.beforeSave(isSave)
     local c=regionalCoordinator()
     local s=A.copySession
@@ -324,7 +357,7 @@ function A.beforeSave(isSave)
             and next(j.pendingByVertex)==nil and next(j.recoveryProofs)==nil
         state.cleanGap=nil;state.gapJournal=nil;state.gapCount=nil
         if isSave==true and ((s and s.playtestState==state and s.continuous
-            and A.cleanHandoff(c,true)) or cleanGap) then
+            and A.cleanSaveBoundary(c)) or cleanGap) then
             state.pendingSave={id=nil,mission=state.mission,polls=0}
             state.savePoll=nil
         else state.armed=true;state.cancelled=true end
@@ -879,9 +912,18 @@ local function multiSearch(s,c,rt,loaded)
     if s.continuous and A.maybeHandoff(s,c,now) then return end
     local progress=table.concat({s.j.stats.mainSettledDownSteps or 0,
         s.j.stats.mainSettledUpSteps or 0,c.stats.completed,c.stats.expired},":")
-    if s.lastProgress~=progress or not s.lastStatusMs or now-s.lastStatusMs>=30000 then
-        s.lastProgress=progress;s.lastStatusMs=now
+    local verbose=RealismExtensionsConfig and RealismExtensionsConfig.diagnostics
+        and RealismExtensionsConfig.diagnostics.verbose==true
+    if not s.lastStatusMs or now-s.lastStatusMs>=30000
+        or (verbose and s.lastProgress~=progress) then
+        s.lastProgress=progress;s.lastStatusMs=now;s.lastCompactMs=now
         print("RE Terrain Career COPY | "..A.copyStatus())
+    elseif s.lastProgress~=progress and now-(s.lastCompactMs or s.lastStatusMs)>=5000 then
+        s.lastProgress=progress;s.lastCompactMs=now
+        print(string.format("RE Terrain Career COPY | PROGRESS mode=%s down=%d up=%d observers=%d completed=%d expired=%d lease=%s",
+            s.mode,(s.j.stats.mainSettledDownSteps or 0)-s.startDown,
+            (s.j.stats.mainSettledUpSteps or 0)-s.startUp,c.count,c.stats.completed,
+            c.stats.expired,c.lease and "ACTIVE" or "IDLE"))
     end
     -- Do not inherit a candidate's clear interval across other leases.
     if wasLeased or c.lease or c.count>=c.observerLimit then
@@ -986,6 +1028,64 @@ local function multiSearch(s,c,rt,loaded)
     local targets={}
     for _,v in ipairs(pilot.selected) do targets[#targets+1]=string.format("(%.2f,%.2f)",v.x,v.z) end
     logCopy(s,"MULTI SELECTED "..e.key.." "..(resume and "RECOVERY" or report.reentry and "REENTRY_DOWN" or "DOWN").." targets_world_m="..table.concat(targets,","))
+end
+-- Explicit, bounded consolidated acceptance report. No permission
+-- changes, no setter calls, no claim that the engine passed live QA.
+function A.validationStatus(rt)
+    local j=rt and rt.geometryJournal
+    local m=g_currentMission
+    local info=m and m.missionInfo
+    local cfg=RealismExtensionsConfig and RealismExtensionsConfig.modules or {}
+    local pair,reason="UNAVAILABLE","-"
+    local persistence=RealismExtensionsTerrainPersistence
+    if info and persistence and persistence.inspectSavePair then
+        local ok,v,r=pcall(persistence.inspectSavePair,info)
+        if ok then pair,reason=tostring(v),tostring(r) end
+    end
+    local s=A.copySession
+    local c=regionalCoordinator()
+    local fine=RealismExtensionsTerrainFineRegionalCapture
+    local w=RealismExtensionsTerrainFineDensityWitness
+    local replay=RealismExtensionsTerrainFineDensityReplay
+    local stats=j and j.stats or {}
+    local paid,partial,completed,unknown,maxDepth=0,0,0,0,0
+    local J=RealismExtensionsTerrainGeometryJournal
+    if j and J then
+        for k,o in pairs(j.observations) do
+            local f=j.recoveryFences[k]
+            if J.validPaidDown(o) and not f then paid=paid+1;maxDepth=math.max(maxDepth,o.paidDepthM)
+            elseif J.validPaidPartial(f) and o.owned and o.preREHeightM==f.originalY
+                and o.observedHeightM==f.observedHeightM then
+                partial=partial+1;maxDepth=math.max(maxDepth,f.paidRemainingM)
+            else unknown=unknown+1 end
+        end
+        for k,f in pairs(j.recoveryFences) do
+            if J.validPaidCompleted(f) and not j.observations[k] then completed=completed+1 end
+        end
+    end
+    local witness=w and w.active
+    local loaded=witness and witness.loaded or {}
+    local lost,retained,candidates=0,0,0
+    for _,e in ipairs(loaded) do
+        local r=e.result
+        lost=lost+(r.lost or 0);retained=retained+(r.retained or 0);candidates=candidates+#(r.candidates or {})
+    end
+    local lines={
+        string.format("RE VALIDATION | map=%s mode=%s configured=%s actuator=%s pair=%s pairId=%s journalVerified=%s quarantined=%s nativeQuarantined=%s",
+            tostring(info and info.mapId),s and s.mode or "OFF",tostring(A.playtestPending()~=nil and A.playtestPending()~=false),
+            tostring(cfg.TerrainPermanentActuator),pair,reason,tostring(j and j.paidPairVerified==true),
+            tostring(j and j.quarantined==true),tostring(rt and rt.nativeDamageQuarantined==true)),
+        string.format("RE VALIDATION MAIN | down=%d up=%d progressive=%d continuation=%d paid=%d partial=%d completed=%d unknown=%d maxPaidMm=%.3f pending=%d lease=%s saveBoundary=%s",
+            stats.mainSettledDownSteps or 0,stats.mainSettledUpSteps or 0,
+            stats.mainProgressiveDownSteps or 0,stats.mainContinuationDownSteps or 0,
+            paid,partial,completed,unknown,maxDepth*1000,j and j.pendingCount or 0,
+            c and c.lease and "ACTIVE" or "IDLE",c and A.cleanSaveBoundary(c) and "CLEAN" or "NOT_CERTIFIED"),
+        string.format("RE VALIDATION FINE | witness=%d imported=%d lost=%d retained=%d initialCandidates=%d replay=%s automaticWrite=false",
+            witness and #witness.patches or 0,#loaded,lost,retained,candidates,replay and replay.status() or "OFF"),
+        "RE VALIDATION FINE REGION | "..(fine and fine.summary() or "OFF"),
+        "RE VALIDATION | LIVE visual/wheel collision/FPS acceptance remains manual; NOT a production authorization"
+    }
+    return table.concat(lines,"\n")
 end
 function A.copyStatus()
     local s=A.copySession

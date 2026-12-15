@@ -173,3 +173,23 @@ do
     RealismExtensionsTerrainPersistence=nil;g_server=nil
 end
 print("playtest save promotion and cancellation: OK")
+
+-- Clean save interruption: a parked observer plus a leased pilot
+-- that has not attempted its next native write may rearm after promotion.
+do
+    local parked={state="WAIT_WORK"}
+    local p={state="SETTLING",sequence={state="READY",attempts=0,verified=0,settled=0}}
+    local entry={pilot=p}
+    local c={j={observationCount=3},expectedCount=3,entries={{pilot=parked},entry},
+        lease=entry,valid=function(_,save)return save==true end,idleJournal=function()return true end}
+    assert(not A.cleanHandoff(c,true) and A.cleanSaveBoundary(c))
+    p.sequence.attempts=1;assert(not A.cleanSaveBoundary(c));p.sequence.attempts=0
+    p.unsettledFootprint={};assert(not A.cleanSaveBoundary(c));p.unsettledFootprint=nil
+    c.j.observationCount=4;assert(not A.cleanSaveBoundary(c));c.j.observationCount=3
+    p.sequence.state="WAIT_COLLISION";assert(not A.cleanSaveBoundary(c));p.sequence.state="READY"
+    parked.sequence={};assert(not A.cleanSaveBoundary(c));parked.sequence=nil
+    assert(A.cleanSaveBoundary(c))
+    c.lease=nil;p.sequence=nil;p.state="WAIT_WORK";assert(A.cleanSaveBoundary(c))
+    assert(A.validationStatus(nil):find("automaticWrite=false",1,true))
+end
+print("integrated validation status and clean pre-set save boundary: OK")
