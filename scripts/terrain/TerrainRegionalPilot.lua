@@ -5,7 +5,7 @@
 RealismExtensionsTerrainRegionalPilot =
     RealismExtensionsTerrainRegionalPilot or {}
 local P=RealismExtensionsTerrainRegionalPilot
-P.VERSION=17
+P.VERSION=18
 P.DEEP_MAX_STEPS=5
 P.DEEP_MAX_REGION_STEPS=20
 P.REGIONAL_RETRY_MS=5000
@@ -376,7 +376,7 @@ local function newPilot(o,careerRuntime)
         local lock
         if authoritative and live.pendingCount~=0 then
             local v=self.activeVertex
-            lock=v and live.pendingByLogicalKey[(self.work and "RECOVER:" or "ABS:")..v.key]
+            lock=v and live.pendingByLogicalKey[(self.work and not self.epochGrowth and "RECOVER:" or "ABS:")..v.key]
             if live.pendingCount~=1 or not lock or lock.journal~=live or lock.active~=true then return false end
         elseif authoritative and live.reservedObservationSlots~=0 then return false end
         for _,p in ipairs(self.points) do
@@ -540,13 +540,53 @@ local function newPilot(o,careerRuntime)
     function self:canDeepen()
         return authoritative and self.coordinator and self.coordinator.indexed
             and deep and not resume and not reentry and not fixture
+            and not self.epochExtended and #restoreFences==0
             and not self.singleFallback and #self.selected>=2
             and self.state=="WAIT_WORK" and not self.sequence
             and (self.workEvents or 0)==0 and self.recoveryCalls==0
             and self.recoverySettled==0 and self.limit<maxRegionSteps
     end
+    function self:canEpochDeepen()
+        return authoritative and self.coordinator and self.coordinator.indexed
+            and deep and not fixture and not reentry
+            and (resume or self.recoverySettled>0 or self.epochExtended)
+            and self.state=="WAIT_WORK" and not self.sequence
+            and self.limit<maxRegionSteps
+            and self.work and self.work.canBeginGrowth(self.j,self.b)
+    end
+    function self:epochGrowthFunding(p,steps,delta)
+        if not finite(p.epochBaseline) or not finite(steps) or steps<1 or steps>=maxVertexSteps
+            or not finite(p.measured) or (steps+1)*p.measured>0.02*u
+            or (steps+1)*p.measured>0.10 then return false end
+        local r=planner:projectMain(p.ix,p.iz)
+        return r and not r.majorityShallow
+            and r.sweptCoverage01>=planner.minMainCellCoverage01
+            and finite(r.sweptProjectedDepthM)
+            and r.sweptProjectedDepthM-p.epochBaseline>=math.max(q,delta or q)
+            and r.sweptProjectedDepthM>=(steps+1)*q
+    end
+    local function resetEpochBaselines()
+        for _,p in ipairs(self.selected) do
+            local r=planner:projectMain(p.ix,p.iz)
+            p.epochBaseline=r and r.sweptProjectedDepthM or nil
+        end
+    end
+    function self:epochDeepeningTarget()
+        if not self:canEpochDeepen() then return nil end
+        local best,steps
+        for _,p in ipairs(self.selected) do
+            if p.y<p.original and p.owner and p.measured then
+                local n=math.floor((p.original-p.y)/p.measured+0.5)
+                if math.abs(p.original-p.y-n*p.measured)<=1e-12
+                    and (p.fence and J.validPaidPartial(p.fence) or not p.fence and J.validPaidDown(p.owner))
+                    and self:epochGrowthFunding(p,n) and shape(p,p.y-p.measured)
+                    and (not best or n<steps or (n==steps and p.key<best.key)) then best=p;steps=n end
+            end
+        end
+        return best,steps
+    end
     function self:deepeningTarget()
-        if not self:canDeepen() then return nil end
+        if not self:canDeepen() then return self:epochDeepeningTarget() end
         local best
         for _,p in ipairs(self.selected) do
             if p.calls==p.cap and p.settled==p.cap and not p.fence
@@ -558,6 +598,7 @@ local function newPilot(o,careerRuntime)
         return best
     end
     function self:beginDeepening()
+        if not self:canDeepen() then return false end
         local p=self:deepeningTarget()
         if not p or not idle() then return false end
         -- This is still the SAME pilot, original heights, budget and
@@ -719,6 +760,82 @@ local function newPilot(o,careerRuntime)
         if not recoveryLedger() then return false,"REGIONAL_REBASE_REFUSED" end
         return true
     end
+    -- One new DOWN on a paid remaining-depth epoch, retaining all
+    -- other observer continuations. Never reopen the historical budget
+    -- by ordinary requestTarget; authorize a one-shot sealed append.
+    function self:armEpochGrowth(now)
+        local p,steps=self:epochDeepeningTarget()
+        if not p or not recoveryLedger() or not context() then return true,"WAIT_WORK" end
+        local before=p.y;local after=before-p.measured
+        self.epochGrowth={point=p,steps=steps,before=before}
+        self.activeVertex=p
+        local function guard()
+            return context() and localHalo() and self.j.observationCount==self.coordinator.expectedCount
+                and self.coordinator:idleJournal() and self.work.canBeginGrowth(self.j,self.b)
+        end
+        local seq,why=S.newCareer({unitM=u,quantumM=q,
+            steps={{x=p.x,z=p.z,beforeY=before,afterY=after,direction="DOWN"}},
+            explicitResearchPermission=true,disposableSaveConfirmed=true,
+            verifyExclusive=guard,readHeight=function(x,z)return live:getHeight(x,z) end,
+            scanRay=o.scanRay,applyVerifiedStep=function()
+                if not guard() or not recoveryLedger() or not self:epochGrowthFunding(p,steps)
+                    or not shape(p,after) then return nil,"CONTINUATION_GUARD" end
+                local d,err=D.new({journal=self.j,budget=self.b,explicitWrite=true,
+                    verifyExclusive=context,writeHeight=function(x,z,target)
+                        if x~=p.x or z~=p.z or target~=before-0.75*q
+                            or not context() or not self:epochGrowthFunding(p,steps) then return false end
+                        local footprint={}
+                        for dx=-1,1 do for dz=-1,1 do
+                            local n=at(p,dx,dz)
+                            if not n then return false end
+                            footprint[#footprint+1]={key=n.key,x=n.x,z=n.z,beforeY=n.y}
+                        end end
+                        self.unsettledFootprint=footprint
+                        self.calls=self.calls+1;p.calls=p.calls+1
+                        return o.writeHeight(x,z,target)
+                    end})
+                if not d then return nil,err end
+                local ticket,reason=self.b:authorizeRegionalContinuation(self,p)
+                if not ticket then return nil,reason end
+                local r,why=d:applyOne(p.x,p.z,p.item.authorizedTargetM,"CUMULATIVE",ticket)
+                if not r or not r.verified or r.beforeY~=before or r.afterY~=after then
+                    return nil,why or "CONTINUATION_RECEIPT" end
+                p.y=after;p.owner=self.j.observations[p.key]
+                return r
+            end},careerRuntime,live)
+        if not seq then self.epochGrowth=nil;self.activeVertex=nil;return true,"WAIT_WORK" end
+        self.sequence=seq;self.state="GROWING"
+        return true,self.state
+    end
+    function self:advanceEpochGrowth(now)
+        local g=self.epochGrowth
+        if not g or not self.sequence or not self.coordinator:owns(self)
+            or not finite(now) or now<self.lastClock or now-self.started>self.maxDurationMs then
+            return self:abort("CONTINUATION_CLOCK_CONTEXT") end
+        if now==self.lastClock then return true,"SAME_UPDATE" end
+        self.lastClock=now
+        local ok,why=self.sequence:update(now)
+        if not ok then return self:abort(why) end
+        if self.sequence.state~="COMPLETE" then return true,self.state end
+        local p=g.point
+        local sealed,err=self.b:sealRegionalContinuation(self,p,self.sequence)
+        if not sealed then return self:abort(err) end
+        p.fence=nil;p.cap=p.cap+1;p.settled=p.settled+1
+        self.limit=self.limit+1;self.settled=self.settled+1
+        if not self.work.finishGrowth(self,p,now) then return self:abort("CONTINUATION_WORK_REBIND") end
+        self.epochExtended=true
+        resetEpochBaselines()
+        self.epochGrowth=nil;self.unsettledFootprint=nil;self.sequence=nil;self.activeVertex=nil
+        self.workBoundary=now;self.state="WAIT_WORK"
+        if not recoveryLedger() then return self:abort("CONTINUATION_POST_LEDGER") end
+        local st=self.j.stats
+        st.mainSettledDownSteps=(st.mainSettledDownSteps or 0)+1
+        st.mainProgressiveDownSteps=(st.mainProgressiveDownSteps or 0)+1
+        st.mainContinuationDownSteps=(st.mainContinuationDownSteps or 0)+1
+        self.coordinator.stats.progressiveDown=self.coordinator.stats.progressiveDown+1
+        self.coordinator.stats.continuationDown=self.coordinator.stats.continuationDown+1
+        return true,"EPOCH_GROWTH_SETTLED"
+    end
     function self:advanceMultiRecovery(now)
         if self.coordinator and not self.coordinator:owns(self) then return false,"REGIONAL_LEASE_REQUIRED" end
         if not finite(now) or now<self.lastClock or now-self.started>self.maxDurationMs then
@@ -774,6 +891,7 @@ local function newPilot(o,careerRuntime)
                 self.sequence=nil;self.activeVertex=nil
                 self.workBoundary=now
                 self.state="WAIT_WORK"
+                if authoritative and self.coordinator and self.coordinator.indexed then resetEpochBaselines() end
                 local remaining=false
                 for _,target in ipairs(self.selected) do
                     if target.y~=target.original then remaining=true;break end
@@ -791,6 +909,7 @@ local function newPilot(o,careerRuntime)
         end
         if self.growthRequested then
             if self:beginDeepening() then return true,"GROWTH_ARMED" end
+            if self:canEpochDeepen() then return self:armEpochGrowth(now) end
             return true,"WAIT_WORK"
         end
         local Plan,Exec=RealismExtensionsTerrainWorkedRecoveryPlanner,RealismExtensionsTerrainWorkedRecoveryExecutor
@@ -866,6 +985,7 @@ local function newPilot(o,careerRuntime)
         self.recoveryCalls=0;self.recoverySettled=0
         self.maxDurationMs=P.CAREER_RECOVERY_WAIT_MS
         self.state="WAIT_WORK"
+        resetEpochBaselines()
         -- No historical halo snapshot is synthesized on reload.
         if not recoveryLedger() or not context() then return nil,"PILOT_RESUME_REFERENCE_CHANGED" end
     elseif not idle() then return nil,"PILOT_FRESH_REFERENCE_CHANGED" end
@@ -906,6 +1026,11 @@ end
 function P:update(now)
     if self.coordinator and not self.coordinator:owns(self) then return false,"REGIONAL_LEASE_REQUIRED" end
     if self.state=="BLOCKED" or self.state=="READY_FOR_WORK" or self.state=="COMPLETE" then return false,self.state end
+    if self.state=="GROWING" then
+        local ok,accepted,why=pcall(self.advanceEpochGrowth,self,now)
+        if not ok then return self:abort(tostring(accepted)) end
+        return accepted,why
+    end
     if self.state=="WAIT_WORK" or self.state=="RECOVERING" then
         local ok,accepted,why=pcall(self.advanceMultiRecovery,self,now)
         if not ok then return self:abort(tostring(accepted)) end
@@ -1013,7 +1138,7 @@ function P.newCoordinator(rt,confirmation,guard,continuous)
         indexed=continuous==true,workIndex={},
         observerLimit=continuous==true and P.MAX_CONTINUOUS_OBSERVERS or P.MAX_REGIONAL_OBSERVERS,
         stats={started=0,parked=0,reacquired=0,completed=0,overlaps=0,refused=0,
-            deferred=0,expired=0,workDispatches=0,workEvents=0,peakObservers=0,progressiveDown=0}}, {__index=C})
+            deferred=0,expired=0,workDispatches=0,workEvents=0,peakObservers=0,progressiveDown=0,continuationDown=0}}, {__index=C})
     coordinator=c
     return c
 end
@@ -1154,7 +1279,7 @@ function C:noteGrowth(ix,iz)
     if not self.indexed then return end
     for _,e in pairs(self.entries) do
         local r=e.pilot.region
-        if r.regionIx==ix and r.regionIz==iz and e.pilot:canDeepen() then
+        if r.regionIx==ix and r.regionIz==iz and (e.pilot:canDeepen() or e.pilot:canEpochDeepen()) then
             e.growthHint=true
             return
         end
@@ -1240,7 +1365,7 @@ function C:step(now)
     elseif p.state=="WAIT_WORK" and not p.sequence then
         -- Release between settled UP increments. A clear interval may
         -- require several ticks; never hold the slot for an entire pass.
-        if not e.acquired or why=="WAIT_FUNDED_PASS" or why=="WAIT_WORK" or now-e.acquired>=2500 then
+        if not e.acquired or why=="WAIT_FUNDED_PASS" or why=="WAIT_WORK" or why=="EPOCH_GROWTH_SETTLED" or now-e.acquired>=2500 then
             local parked,reason=self:park(e)
             if not parked then self:close(reason);return false,reason end
         end

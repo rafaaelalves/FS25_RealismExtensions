@@ -23,7 +23,7 @@ local function denied(j,b)
     if career then return not careerBound(j,b) end
     return rt and (j==rt.geometryJournal or (b~=nil and b==rt.absoluteHeightBudget))
 end
-W.VERSION=6
+W.VERSION=7
 W.SAMPLES=8
 W.MIN_COVERAGE=0.75 -- research threshold, not native admission
 W.MAX_BBOX=120
@@ -621,6 +621,32 @@ function W.measuredTerminal(j,k,q,b)
         or j:getHeight(c.x,c.z)~=c.afterY then return nil end
     return {beforeY=c.afterY,originalY=c.originalY,raiseM=c.depthM,
         authorizesMainWrite=false}
+end
+-- A new wheel epoch must never discard an open work mask or even
+-- fractional unspent agricultural credit, including another target.
+function W.canBeginGrowth(j,b)
+    if not careerBound(j,b) or j.quarantined or b.quarantined
+        or (W.creditJournal~=nil and W.creditJournal~=j) or next(W.byVehicle)~=nil then return false end
+    for _,credit in pairs(W.credits) do
+        if not finite(credit.creditM) or credit.creditM>0 then return false end
+    end
+    return true
+end
+function W.finishGrowth(pilot,point,now)
+    local P,J=RealismExtensionsTerrainRegionalPilot,RealismExtensionsTerrainGeometryJournal
+    local c=P and P.currentCoordinator()
+    local j,b=pilot.j,pilot.b
+    if not c or not c:owns(pilot) or pilot.work~=W
+        or not pilot.epochGrowth or pilot.epochGrowth.point~=point
+        or not W.canBeginGrowth(j,b) or not finite(now)
+        or j.recoveryFences[point.key] or not J.validPaidDown(j.observations[point.key])
+        or j:getHeight(point.x,point.z)~=point.y then return false end
+    bindJournal(j)
+    invalidate(point.key)
+    continuations[point.key]=nil
+    closed[point.key]=nil
+    boundaryMs=now
+    return true
 end
 function W.previewCredit(j,k,q)
     if not finite(q) or q<0.003 or q>0.012 then return nil,"CREDIT_QUANTUM_INVALID" end

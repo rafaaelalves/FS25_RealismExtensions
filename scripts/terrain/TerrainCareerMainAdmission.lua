@@ -4,7 +4,7 @@
 -- permission. A prepared snapshot expires at the end of inspection.
 RealismExtensionsTerrainCareerMainAdmission=RealismExtensionsTerrainCareerMainAdmission or {}
 local A=RealismExtensionsTerrainCareerMainAdmission
-A.VERSION=13
+A.VERSION=14
 A.LOCAL_CONTACT_YIELD_MS=2500
 A.LOCAL_CONTACT_RETRY_MS=5000
 A.COPY_LOCAL_RADIUS_M=30
@@ -1025,9 +1025,9 @@ function A.copyStatus()
         end
         table.sort(regions)
         local scope=s.scope
-        return string.format("CAREER COPY %s state=%s gate=%s anchor=(%.2f,%.2f) scope=%s farm=%d parcel=%d observers=%d/%d peakObservers=%d workDispatches=%d workEvents=%d progressiveDown=%d lease=%s roster=%d checked=%d refused=%d skipped=%d completed=%d reacquired=%d deferred=%d expired=%d contactYields=%d settledDown=%d settledUp=%d remainingSec=%.0f regions=[%s]",
+        return string.format("CAREER COPY %s state=%s gate=%s anchor=(%.2f,%.2f) scope=%s farm=%d parcel=%d observers=%d/%d peakObservers=%d workDispatches=%d workEvents=%d progressiveDown=%d continuationDown=%d lease=%s roster=%d checked=%d refused=%d skipped=%d completed=%d reacquired=%d deferred=%d expired=%d contactYields=%d settledDown=%d settledUp=%d remainingSec=%.0f regions=[%s]",
             s.mode,c.closed and "STOPPED" or "ACTIVE",s.gate or "-",scope.x,scope.z,scope.parcelWide and "OWNED_PARCEL" or "30m",scope.farm,scope.farmland,
-            c.count,c.observerLimit,c.stats.peakObservers,c.stats.workDispatches,c.stats.workEvents,c.stats.progressiveDown,c.lease and c.lease.pilot.region.region or "-",s.scheduler.count,s.checked,s.refused,s.skipped,
+            c.count,c.observerLimit,c.stats.peakObservers,c.stats.workDispatches,c.stats.workEvents,c.stats.progressiveDown,c.stats.continuationDown,c.lease and c.lease.pilot.region.region or "-",s.scheduler.count,s.checked,s.refused,s.skipped,
             c.stats.completed,c.stats.reacquired,c.stats.deferred,c.stats.expired,s.scheduler.stats.contactYields,
             (s.j.stats.mainSettledDownSteps or 0)-s.startDown,(s.j.stats.mainSettledUpSteps or 0)-s.startUp,
             math.max(0,A.COPY_SEARCH_MS-(s.lastClock-s.started))/1000,table.concat(regions,"; ")..(#detail>6 and string.format("; +%d parked details omitted",#detail-6) or ""))

@@ -9,7 +9,7 @@
 RealismExtensionsTerrainQuantizedHeightBudget =
     RealismExtensionsTerrainQuantizedHeightBudget or {}
 local Model = RealismExtensionsTerrainQuantizedHeightBudget
-Model.VERSION = 9
+Model.VERSION = 10
 
 local function finite(v)
     return type(v)=="number" and v==v
@@ -247,6 +247,109 @@ function Model:authorizeRegionalReentry(pilot,point)
         regionalReentry={epoch=e,fence=e.fence,originalY=e.fence.originalY,
             journal=j,planner=planner,pilot=pilot}}
     return ticket
+end
+
+-- Extension of an independently paid remaining depth, including a
+-- paired imported partial fence. This does NOT invent old DOWN receipts.
+-- The existing paid proof is captured before the setter and exactly one
+-- new collision-settled receipt must be appended to it.
+function Model:authorizeRegionalContinuation(pilot,point)
+    local P,J=RealismExtensionsTerrainRegionalPilot,RealismExtensionsTerrainGeometryJournal
+    local c=P and P.currentCoordinator()
+    local j=pilot and pilot.j
+    local g=pilot and pilot.epochGrowth
+    if self.quarantined or not c or not c.indexed or not c:owns(pilot)
+        or pilot.b~=self or not g or g.point~=point or pilot.activeVertex~=point
+        or not j or not j.paidPairVerified or j.quarantined
+        or j.pendingCount~=0 or j.reservedObservationSlots~=0
+        or not pilot:epochGrowthFunding(point,g.steps) then return nil,"CONTINUATION_CONTEXT" end
+    local k=point.key
+    local e,f,item=j.observations[k],j.recoveryFences[k],self.entries[k]
+    if e~=point.owner or f~=point.fence or item~=point.item
+        or not e or not e.owned or e.preREHeightM~=point.original
+        or e.observedHeightM~=point.y or j:getHeight(e.x,e.z)~=point.y
+        or j.pendingByVertex[k] or j.recoveryProofs[k]
+        or not item or item.mode~="TARGET" or item.pending or item.epochTicket
+        or item.debtM~=0 or item.committedM~=point.original-point.y
+        or not pilot.work.canBeginGrowth(j,self) then return nil,"CONTINUATION_REFERENCE" end
+    local depth=point.original-point.y
+    if f then
+        if not J.validPaidPartial(f) or f.paidQuantumM~=self.quantumM
+            or f.paidRemainingM~=depth or f.originalY~=point.original
+            or not pilot.work.partialReference(j,k,self) then return nil,"CONTINUATION_PARTIAL" end
+    elseif not J.validPaidDown(e) or e.paidQuantumM~=self.quantumM
+        or e.paidSteps~=g.steps then return nil,"CONTINUATION_DOWN" end
+    if math.abs(depth-g.steps*point.measured)>1e-12
+        or g.steps<1 or g.steps>=5 then return nil,"CONTINUATION_LATTICE" end
+    local target=depth+self.quantumM
+    -- Only compensate a binary addition ULP; actual raster growth must
+    -- independently fund the resulting delta (no upward debt rounding).
+    if target-depth<self.quantumM then target=target+1e-15 end
+    if target>self.maxDebtM or not pilot:epochGrowthFunding(point,g.steps,target-depth) then
+        return nil,"CONTINUATION_FUNDING" end
+    self.nextDamageEpochId=self.nextDamageEpochId+1
+    local ticket={key=k,id=self.nextDamageEpochId}
+    item.regionalContinuation={pilot=pilot,journal=j,owner=e,fence=f,original=point.original,
+        before=point.y,depth=depth,steps=g.steps,revision=e.paidRevision or 0,ticket=ticket}
+    item.restoredRecoveryOnly=nil
+    item.recoveryEpochPending=false
+    item.epochTicket=ticket
+    item.authorizedTargetM=target
+    item.demandTargetM=depth
+    return ticket
+end
+
+function Model:sealRegionalContinuation(pilot,point,seq)
+    local S,J,P=RealismExtensionsTerrainMainSettledSequence,RealismExtensionsTerrainGeometryJournal,
+        RealismExtensionsTerrainRegionalPilot
+    local c=P and P.currentCoordinator()
+    local j=pilot and pilot.j
+    local k=point.key
+    local item=self.entries[k]
+    local a=item and item.regionalContinuation
+    local e=j and j.observations[k]
+    local f=j and j.recoveryFences[k]
+    if not c or not c:owns(pilot) or pilot.b~=self or pilot.activeVertex~=point
+        or not a or a.pilot~=pilot or a.journal~=j or a.owner~=e or a.fence~=f
+        or not j.paidPairVerified or j.quarantined or self.quarantined
+        or j.pendingCount~=0 or j.reservedObservationSlots~=0
+        or j.pendingByVertex[k] or j.recoveryProofs[k] or item.pending
+        or item.epochTicket~=a.ticket or item.recoveryEpochPending
+        or not e or not e.owned or e.preREHeightM~=a.original
+        or e.observedHeightM~=point.y or j:getHeight(e.x,e.z)~=point.y
+        or e.paidRevision~=a.revision+1
+        or not S or not getmetatable(seq) or getmetatable(seq).__index~=S
+        or seq.state~="COMPLETE" or seq.q~=self.quantumM or seq.unit~=j.unitM
+        or seq.attempts~=1 or seq.verified~=1 or seq.settled~=1
+        or #seq.steps~=1 or #seq.receipts~=1 then return false,"CONTINUATION_SEAL_CONTEXT" end
+    if f and (not f.trusted or not f.accounted or f.completed or f.pendingProof
+        or f.paidQuantumM~=nil or f.originalY~=a.original or f.observedHeightM~=point.y
+        or f.x~=e.x or f.z~=e.z) then return false,"CONTINUATION_FENCE_CHANGED" end
+    local s,r=seq.steps[1],seq.receipts[1]
+    local receipt=r.candidateReceipt
+    local lowered=a.before-point.y
+    local depth=a.original-point.y
+    if s.key~=k or s.x~=e.x or s.z~=e.z or s.direction~="DOWN"
+        or s.beforeY~=a.before or s.afterY~=point.y or r.beforeY~=a.before
+        or r.afterY~=point.y or r.collisionSettled~=true
+        or not finite(r.confirmedMs) or r.confirmedMs<100
+        or not receipt or receipt.verified~=true or receipt.paidJournal~=j
+        or receipt.paidBudget~=self or receipt.paidOwner~=e or receipt.paidRevision~=a.revision+1
+        or receipt.beforeY~=a.before or receipt.afterY~=point.y
+        or lowered~=point.measured or math.abs(lowered-self.quantumM)>1e-6
+        or lowered>self.quantumM+1e-9 or item.committedM~=depth
+        or depth>math.min(0.10,self.maxDebtM) then return false,"CONTINUATION_SEAL_CHAIN" end
+    e.paidQuantumM=self.quantumM;e.paidDepthM=depth;e.paidSteps=a.steps+1
+    if not J.validPaidDown(e) then
+        e.paidQuantumM=nil;e.paidDepthM=nil;e.paidSteps=nil
+        return false,"CONTINUATION_PAID_INVALID"
+    end
+    if f then
+        j.recoveryFences[k]=nil;j.recoveryFenceCount=j.recoveryFenceCount-1
+    end
+    item.epochTicket=nil;item.authorizedTargetM=nil;item.regionalContinuation=nil
+    item.recoveryAnchor=nil;item.debtM=0;item.demandTargetM=depth
+    return true
 end
 
 function Model:sealSettledDown(journal,key,sequences)

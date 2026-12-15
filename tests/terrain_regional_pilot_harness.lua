@@ -1822,3 +1822,98 @@ print("continuous sparse parked roster: six paid regions, indexed local pass, ol
     A.reset();RealismExtensionsTerrainRuntime=nil;g_server=nil
 end)()
 print("continuous progressive paid DOWN: no replay, fresh broad growth, immutable original, causal UP: OK")
+
+-- Paired reload of a partial and a paid DOWN in the same patch.
+-- Use actual native model, settle, work and snapshot import lifecycle.
+;(function()
+    local rt,o,sync,calls=runtimeFixture()
+    local cfg=RealismExtensionsConfig.modules
+    cfg.TerrainControlledWriteTrial=true;cfg.TerrainRecovery=true;cfg.TerrainCausalRecovery=true
+    local tracker=RealismExtensionsTerrainPassTracker;tracker.shadowCloseErrors=0
+    local active,travel=0,0
+    tracker.getDiagnostics=function()return {passActive=active,shadowCloseErrors=0} end
+    local oldPlayer,oldManager,oldTranslation=g_localPlayer,g_farmlandManager,getWorldTranslation
+    g_localPlayer={getCurrentVehicle=function()return {rootNode=1} end}
+    getWorldTranslation=function(node)if node==2 then return travel,0,0 end;return 1,0,0 end
+    g_currentMission.getFarmId=function()return 1 end
+    g_farmlandManager={getFarmlandIdAtWorldPosition=function()return 7 end,getFarmlandOwner=function()return 1 end}
+    RealismExtensionsLoadedContactRegistry.overlapsCircle=function()return false end
+    local j=rt.geometryJournal;j.paidPairVerified=true
+    o.planner=assert(RealismExtensionsTerrainAbsoluteHeightPlanner.new({unitM=1}))
+    rt.absoluteShadow=o.planner
+    local function drive(width,depth)
+        local e={available=true,supportWidthM=width,footprintLengthM=0.30,
+            dirX=1,dirZ=0,pathContinuity=true,sweptContacts=true}
+        for i=-3,13 do assert(rt.absoluteShadow:observe("reloadgrow:"..i,i*0.2,0,depth,0,nil,e)) end
+    end
+    assert(A.authorizePlaytest(q,"COPY"));assert(A.tryConfiguredCopy(rt,true))
+    local c=assert(P.currentCoordinator())
+    local now=0
+    local function tick()
+        now=now+16;g_currentMission.time=now;A.update(rt,true);sync()
+        assert(not c.closed,c.reason)
+    end
+    local function untilTest(f,ms)
+        local deadline=now+ms
+        while not f() and now<deadline do tick() end
+        assert(f(),A.copyStatus())
+    end
+    local function wait(ms)local deadline=now+ms;while now<deadline do tick() end end
+    drive(0.65,0.04)
+    untilTest(function()return c.count==1 and not c.lease end,30000)
+    local p
+    for _,row in pairs(c.entries) do p=row.pilot end
+    assert(#p.selected>=2)
+    local v=p.selected[1];local k=v.key;local original=v.original
+    local vehicle={rootNode=2}
+    local function work(v,id,factor)
+        local start=now+300;tracker.started=tracker.started+1;active=1
+        local op={vehicle=vehicle,physicallyWorking=true,processedArea=1,speedKph=5,
+            operationKind="CULTIVATOR",geometry={xs=v.x-0.5,zs=v.z-0.5,ux=1,uz=0,vx=0,vz=1},
+            toolProfile={id="TEST",surfaceRegrade01=factor}}
+        for i=0,2 do
+            now=start+i*300;g_currentMission.time=now;op.nowMs=now;travel=travel+0.5
+            assert(A.observeWork(op,id));A.update(rt,true)
+        end
+        assert(A.closeWork(vehicle,"CULTIVATOR",{passId=id,reason="INACTIVE",startedMs=start,
+            lastActiveMs=now,distanceM=1.2})==1)
+        active=0
+    end
+    work(v,1,0.75)
+    untilTest(function()return p.recoverySettled==1 and not c.lease end,20000)
+    assert(J.validPaidPartial(j.recoveryFences[k]))
+    assert(not p.work.canBeginGrowth(j,p.b)) -- fractional credit blocks new DOWN
+    assert(A.beforeSave() and not j.quarantined);A.cancelPlaytest()
+    local old=j
+    j=J.new(999,{unitM=1,sample=function(x,z)return old:getHeight(x,z)end})
+    assert(j:importSnapshot(assert(old:exportSnapshot())));j.paidPairVerified=true
+    rt.geometryJournal=j
+    rt.absoluteShadow=assert(RealismExtensionsTerrainAbsoluteHeightPlanner.new({unitM=1}))
+    assert(A.authorizePlaytest(q,"COPY"));assert(A.tryConfiguredCopy(rt,true))
+    c=assert(P.currentCoordinator())
+    untilTest(function()return c.count==1 and not c.lease end,30000)
+    for _,row in pairs(c.entries) do p=row.pilot end
+    assert(p.resumed and p.grid[k].fence and p.grid[k].original==original)
+    local before=calls()
+    wait(4000);assert(calls()==before)
+    drive(0.90,0.075)
+    untilTest(function()return c.stats.continuationDown>0 and not c.lease end,30000)
+    untilTest(function()return not j.recoveryFences[k] and not c.lease end,30000)
+    v=p.grid[k]
+    assert(v.original==original and J.validPaidDown(j.observations[k])
+        and j.observations[k].paidSteps>=2 and j.observations[k].preREHeightM==original)
+    wait(10000)
+    before=calls()
+    drive(0.90,0.075);wait(6000);assert(calls()==before)
+    assert(not j.quarantined and not c.lease)
+    -- Fresh causal work can still fully recover the new epoch.
+    work(v,2,1)
+    wait(20000)
+    if v.y~=v.original then work(v,3,1);wait(20000) end
+    assert(v.y==v.original and J.validPaidCompleted(j.recoveryFences[k]),A.copyStatus())
+    assert(A.beforeSave() and not j.quarantined)
+    A.cancelPlaytest()
+    getWorldTranslation=oldTranslation;g_localPlayer=oldPlayer;g_farmlandManager=oldManager
+    A.reset();RealismExtensionsTerrainRuntime=nil;g_server=nil
+end)()
+print("paid continuation after paired reload: partial fence retired only on settled new DOWN; replay denied; causal UP: OK")
