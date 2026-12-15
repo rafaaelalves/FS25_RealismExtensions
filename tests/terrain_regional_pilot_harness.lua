@@ -1718,3 +1718,107 @@ print("continuous majority raster shallow paid DOWN; minority refused; manual th
     A.reset();RealismExtensionsTerrainRuntime=nil;g_server=nil
 end)()
 print("continuous sparse parked roster: six paid regions, indexed local pass, oldest region recovers: OK")
+
+-- A shallow, naturally modeled and already paid rut may deepen on
+-- a new wider/heavier sweep. Replay, old demand and any local tillage
+-- must not become another DOWN. The original paid chain stays intact.
+;(function()
+    local rt,o,sync,calls=runtimeFixture()
+    o.planner=assert(RealismExtensionsTerrainAbsoluteHeightPlanner.new({unitM=1}))
+    rt.absoluteShadow=o.planner
+    local j=rt.geometryJournal;j.paidPairVerified=true
+    local cfg=RealismExtensionsConfig.modules
+    cfg.TerrainControlledWriteTrial=true;cfg.TerrainRecovery=true;cfg.TerrainCausalRecovery=true
+    local tracker=RealismExtensionsTerrainPassTracker;tracker.shadowCloseErrors=0
+    local active,travel=0,0
+    tracker.getDiagnostics=function()return {passActive=active,shadowCloseErrors=0} end
+    local oldPlayer,oldManager,oldTranslation=g_localPlayer,g_farmlandManager,getWorldTranslation
+    g_localPlayer={getCurrentVehicle=function()return {rootNode=1} end}
+    getWorldTranslation=function(node)if node==2 then return travel,0,0 end;return 1,0,0 end
+    g_currentMission.getFarmId=function()return 1 end
+    g_farmlandManager={getFarmlandIdAtWorldPosition=function()return 7 end,getFarmlandOwner=function()return 1 end}
+    RealismExtensionsLoadedContactRegistry.overlapsCircle=function()return false end
+    assert(A.authorizePlaytest(q,"COPY"))
+    assert(A.tryConfiguredCopy(rt,true))
+    local c=assert(P.currentCoordinator())
+    local function drive(width,depth)
+        local e={available=true,supportWidthM=width,footprintLengthM=0.30,
+            dirX=1,dirZ=0,pathContinuity=true,sweptContacts=true}
+        for i=-3,13 do
+            assert(o.planner:observe("grow:"..i,i*0.2,0,depth,0,nil,e))
+        end
+    end
+    local now=0
+    local function tick()
+        now=now+16;g_currentMission.time=now;A.update(rt,true);sync()
+        assert(not c.closed,c.reason)
+    end
+    local function advance(ms)
+        local deadline=now+ms
+        while now<deadline do tick() end
+    end
+    drive(0.65,0.04)
+    local deadline=now+30000
+    while (c.count==0 or c.lease) and now<deadline do tick() end
+    assert(c.count==1 and not c.lease,A.copyStatus())
+    local p
+    for _,row in pairs(c.entries) do p=row.pilot end
+    assert(#p.selected>=2 and p:canDeepen())
+    local before=calls()
+    local original={}
+    for _,v in ipairs(p.selected) do
+        assert(v.cap==2 and J.validPaidDown(v.owner))
+        original[v.key]=v.original
+    end
+    advance(6000)
+    assert(calls()==before)
+    drive(0.65,0.04);advance(6000)
+    assert(calls()==before and c.stats.progressiveDown==0)
+    drive(0.90,0.075)
+    advance(18000)
+    assert(c.stats.progressiveDown>=1 and calls()==before+c.stats.progressiveDown,A.copyStatus())
+    assert(c.count==1 and not c.lease and not j.quarantined)
+    local target
+    for _,v in ipairs(p.selected) do
+        assert(v.original==original[v.key] and v.owner.preREHeightM==v.original
+            and J.validPaidDown(v.owner) and v.owner.paidSteps==v.cap and v.cap<=5)
+        if v.cap>2 then target=v end
+    end
+    assert(target)
+    local after=calls()
+    drive(0.90,0.075);advance(6000)
+    assert(calls()==after)
+    -- Even one local working event disables this no-work growth path.
+    local vehicle={rootNode=2}
+    local start=now+300
+    local op={vehicle=vehicle,physicallyWorking=true,processedArea=1,speedKph=5,
+        operationKind="CULTIVATOR",geometry={xs=target.x-0.5,zs=target.z-0.5,ux=1,uz=0,vx=0,vz=1},
+        toolProfile={id="TEST",surfaceRegrade01=1}}
+    tracker.started=tracker.started+1;active=1
+    for i=0,2 do
+        now=start+i*300;g_currentMission.time=now;op.nowMs=now;travel=travel+0.5
+        assert(A.observeWork(op,1));A.update(rt,true);assert(calls()==after)
+    end
+    assert(not p:canDeepen())
+    assert(A.closeWork(vehicle,"CULTIVATOR",{passId=1,reason="INACTIVE",startedMs=start,lastActiveMs=now,distanceM=1.2})==1)
+    active=0
+    local cap=target.cap
+    advance(20000)
+    -- Measured terminal closure may require a distinct fresh pass.
+    if target.y~=target.original then
+        start=now+300;tracker.started=tracker.started+1;active=1
+        for i=0,2 do
+            now=start+i*300;g_currentMission.time=now;op.nowMs=now;travel=travel+0.5
+            assert(A.observeWork(op,2));A.update(rt,true)
+        end
+        assert(A.closeWork(vehicle,"CULTIVATOR",{passId=2,reason="INACTIVE",startedMs=start,lastActiveMs=now,distanceM=1.2})==1)
+        active=0;advance(20000)
+    end
+    assert(target.y==target.original and J.validPaidCompleted(j.recoveryFences[target.key]),A.copyStatus())
+    assert(calls()==after+cap and not j.quarantined)
+    assert(A.beforeSave())
+    A.cancelPlaytest()
+    getWorldTranslation=oldTranslation;g_localPlayer=oldPlayer;g_farmlandManager=oldManager
+    A.reset();RealismExtensionsTerrainRuntime=nil;g_server=nil
+end)()
+print("continuous progressive paid DOWN: no replay, fresh broad growth, immutable original, causal UP: OK")

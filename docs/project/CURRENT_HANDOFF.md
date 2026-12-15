@@ -2,6 +2,12 @@
 
 **Resume entry point:** [TERRAIN_RESUME.md](TERRAIN_RESUME.md). The sections below are dated evidence/history, not independently current task instructions.
 
+## 15-Dec-2026 — progressive MAIN depth for live untouched paid chains
+
+Implement first safe progressive extension in continuous indexed COPY only. A connected non-reentry, non-resumed pilot with zero local agricultural work events and zero UP calls can append one collision-settled DOWN to its original live paid chain. Keep immutable original height, journal owner, budget and receipts; no imported/recovery-only budget is reopened. Capture raster volume at initial paid settlement; require current full (>=75%) swept support, new volume-equivalent depth >= one q beyond that measured projection baseline, and funded cumulative target >= next q. Require existing patch/shape/axial/10cm limits; no increase in current 5q per-vertex / 20q per-region ceilings. Majority-only support still limited to 2q; singleton fallback unchanged. Recheck fresh growth at arm and setter; update baseline only for the grown target after settlement. No local pass credit may be dropped to deepen. Route model hints for already-registered regions into bounded one-check-per-second growth scheduling, behind funded UP, one exclusive lease. Work/contacts/counters/ownership still guarded. Telemetry progressiveDown only after seal. Regression uses real model observations and work callbacks: no replay, fresh broad growth, unchanged original and paid DOWN chain, local work prevents reopening, causal UP to original. CI pending.
+
+This is NOT arbitrary progressive 10cm deformation, does not extend restored paid DOWN or partial recovery across a fresh wheel epoch, and does not implement FINE persistence. Those remain separate engineering work. RC/PTO/main unchanged.
+
 ## 14-Dec-2026 — live #2120 MAIN persistence/partial recovery; sparse parked roster
 
 Owner reports visible unworked tyre ruts disappear on reload. Live result: 12 settled DOWN and 6 settled UP, six new paid vertices plus two previous references; eight restored without height drift revocation. MAIN geometry persistence passed for this sample, NOT fine visual persistence. The main observer cap was reached at four (old recovery + three new). Continuing model demand did not become more regions. Distinguish actual heightmap settlement from fine native displacement and tyre marks; no new evidence that FINE can be written safely. Prior failure report from #2118 is not a valid #2120 test.

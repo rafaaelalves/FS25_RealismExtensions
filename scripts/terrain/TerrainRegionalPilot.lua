@@ -5,7 +5,7 @@
 RealismExtensionsTerrainRegionalPilot =
     RealismExtensionsTerrainRegionalPilot or {}
 local P=RealismExtensionsTerrainRegionalPilot
-P.VERSION=16
+P.VERSION=17
 P.DEEP_MAX_STEPS=5
 P.DEEP_MAX_REGION_STEPS=20
 P.REGIONAL_RETRY_MS=5000
@@ -424,7 +424,22 @@ local function newPilot(o,careerRuntime)
         for k in pairs(self.b.entries) do if not included[k] then return false end end
         return true
     end
+    -- Growth is a cumulative projection, not another independent rut
+    -- depth. Require new supported raster volume since the last paid
+    -- settlement AND sufficient total projected depth for the next q.
+    -- Only the full-support path can deepen the majority-shallow cap.
+    local function freshGrowth(p,i)
+        if not finite(p.growthBaseline) or not finite(i)
+            or i>maxVertexSteps or i*q>0.02*u or i*q>0.10 then return false end
+        local projected=planner:projectMain(p.ix,p.iz)
+        return projected and not projected.majorityShallow
+            and projected.sweptCoverage01>=planner.minMainCellCoverage01
+            and finite(projected.sweptProjectedDepthM)
+            and projected.sweptProjectedDepthM-p.growthBaseline>=q
+            and projected.sweptProjectedDepthM>=i*q
+    end
     local function funded(p,i)
+        if self.growing and (self.growing~=p or not freshGrowth(p,i)) then return false end
         local patch
         if fixture then
             local a=RealismExtensionsTerrainCareerMainAdmission
@@ -517,6 +532,45 @@ local function newPilot(o,careerRuntime)
     self.idle=idle
     self.shape=function(y)return shape(v,y) end
 
+    -- The already sealed, in-memory DOWN chain may be extended. Do not
+    -- resurrect a recovery-only imported budget, a partial/completed
+    -- recovery epoch or a singleton with a deliberately shallow cap.
+    -- Any local work evidence (even subquantum) conservatively closes
+    -- this first extension path. No agricultural credit is discarded.
+    function self:canDeepen()
+        return authoritative and self.coordinator and self.coordinator.indexed
+            and deep and not resume and not reentry and not fixture
+            and not self.singleFallback and #self.selected>=2
+            and self.state=="WAIT_WORK" and not self.sequence
+            and (self.workEvents or 0)==0 and self.recoveryCalls==0
+            and self.recoverySettled==0 and self.limit<maxRegionSteps
+    end
+    function self:deepeningTarget()
+        if not self:canDeepen() then return nil end
+        local best
+        for _,p in ipairs(self.selected) do
+            if p.calls==p.cap and p.settled==p.cap and not p.fence
+                and J.validPaidDown(p.owner) and p.owner.paidSteps==p.cap
+                and freshGrowth(p,p.cap+1) and shape(p,p.y-p.measured)
+                and funded(p,p.cap+1)
+                and (not best or p.cap<best.cap or (p.cap==best.cap and p.key<best.key)) then best=p end
+        end
+        return best
+    end
+    function self:beginDeepening()
+        local p=self:deepeningTarget()
+        if not p or not idle() then return false end
+        -- This is still the SAME pilot, original heights, budget and
+        -- collision-settled receipts. Recheck fresh funding at arm and
+        -- immediately before the setter, not just at admission.
+        self.growing=p
+        self.work=nil
+        p.cap=p.cap+1
+        self.limit=self.limit+1
+        self.state="READY"
+        return true
+    end
+
     -- Same private ledger, no transfer to the authoritative runtime.
     -- Work may occur while contacts overlap. Only arming/applying/
     -- settling native UP requires idle work and clear contacts.
@@ -547,6 +601,16 @@ local function newPilot(o,careerRuntime)
                 if not ok then return false,why end
             end
         else self.work=W.newObserver({privateContinuation=true,multiContinuation=true}) end
+        if authoritative and self.coordinator and self.coordinator.indexed
+            and deep and not resume and not reentry and not fixture then
+            for _,p in ipairs(self.selected) do
+                if p.growthBaseline==nil or p==self.growing then
+                    local report=planner:projectMain(p.ix,p.iz)
+                    p.growthBaseline=report and report.sweptProjectedDepthM or nil
+                end
+            end
+        end
+        self.growing=nil
         self.workBoundary=now;self.recoveryCalls=0;self.recoverySettled=0
         self.preDamage={}
         for _,p in ipairs(self.points) do self.preDamage[p.key]=p.original end
@@ -725,6 +789,10 @@ local function newPilot(o,careerRuntime)
             end
             return true,self.state
         end
+        if self.growthRequested then
+            if self:beginDeepening() then return true,"GROWTH_ARMED" end
+            return true,"WAIT_WORK"
+        end
         local Plan,Exec=RealismExtensionsTerrainWorkedRecoveryPlanner,RealismExtensionsTerrainWorkedRecoveryExecutor
         local ix,iz=region.regionIx,region.regionIz
         local plan,why=Plan.plan(self.j,ix,iz,1,q,0.02,1,self.work,self.preDamage,true)
@@ -875,6 +943,10 @@ function P:update(now)
             if self.authoritative then
                 local st=self.j.stats
                 st.mainSettledDownSteps=(st.mainSettledDownSteps or 0)+1
+                if self.growing then
+                    st.mainProgressiveDownSteps=(st.mainProgressiveDownSteps or 0)+1
+                    self.coordinator.stats.progressiveDown=self.coordinator.stats.progressiveDown+1
+                end
                 if self.recoveryFixture then st.mainFixtureDownSteps=(st.mainFixtureDownSteps or 0)+1 end
             end
             self.unsettledFootprint=nil
@@ -941,7 +1013,7 @@ function P.newCoordinator(rt,confirmation,guard,continuous)
         indexed=continuous==true,workIndex={},
         observerLimit=continuous==true and P.MAX_CONTINUOUS_OBSERVERS or P.MAX_REGIONAL_OBSERVERS,
         stats={started=0,parked=0,reacquired=0,completed=0,overlaps=0,refused=0,
-            deferred=0,expired=0,workDispatches=0,workEvents=0,peakObservers=0}}, {__index=C})
+            deferred=0,expired=0,workDispatches=0,workEvents=0,peakObservers=0,progressiveDown=0}}, {__index=C})
     coordinator=c
     return c
 end
@@ -1054,6 +1126,7 @@ function C:park(e)
         self.stats.deferred=self.stats.deferred+1
     else e.retryAfter=nil end
     e.clearSince=nil;e.acquired=nil;e.startSettled=nil
+    e.pilot.growthRequested=nil
     self.stats.parked=self.stats.parked+1
     -- Do not clear readiness here: a paid prefix may leave credit.
     -- The next due acquisition rechecks it against the current ledger.
@@ -1076,6 +1149,16 @@ function C:hasFundedRecovery()
         if e.pilot.state=="WAIT_WORK" and (not self.indexed or e.creditHint) and funded(e.pilot) then return true end
     end
     return false
+end
+function C:noteGrowth(ix,iz)
+    if not self.indexed then return end
+    for _,e in pairs(self.entries) do
+        local r=e.pilot.region
+        if r.regionIx==ix and r.regionIz==iz and e.pilot:canDeepen() then
+            e.growthHint=true
+            return
+        end
+    end
 end
 function C:step(now)
     if not self:valid() or not finite(now) or (self.lastClock and now<self.lastClock) then
@@ -1104,7 +1187,30 @@ function C:step(now)
                 end
             end
         end
+        -- Recovery has priority. A single bounded growth projection
+        -- per second, only for a region with an actual model-growth hint.
+        -- Blocked growth yields the same lease as blocked recovery.
+        local growth=false
+        if not best and self.indexed and now>=(self.nextGrowthCheck or 0) then
+            local A=RealismExtensionsTerrainCareerMainAdmission
+            local session=A and A.copySession
+            if session and session.coordinator==self and not session.handoffRequested then
+                local candidate
+                for _,e in pairs(self.entries) do
+                    if e.growthHint and (not e.retryAfter or now>=e.retryAfter)
+                        and (not candidate or e.turn<candidate.turn
+                            or (e.turn==candidate.turn and e.serial<candidate.serial)) then candidate=e end
+                end
+                if candidate then
+                    self.nextGrowthCheck=now+1000
+                    if candidate.pilot:deepeningTarget() then
+                        best=candidate;growth=true
+                    else candidate.growthHint=false end
+                end
+            end
+        end
         if not best then return true,"WAIT_REGIONAL_WORK" end
+        best.pilot.growthRequested=growth or nil
         self.lease=best;best.turn=now;best.acquired=now;best.clearSince=nil
         best.startSettled=best.pilot.recoverySettled;best.retryAfter=nil
         local ok,why=best.pilot:reacquireRegional(self,now)
@@ -1118,10 +1224,15 @@ function C:step(now)
         self:close(ran and (p.reason or why) or tostring(ok));return false,self.reason
     end
     if p.state=="READY_FOR_WORK" then
+        local grew=p.growing~=nil
         local began,reason=p:beginMultiRecovery(now)
         if not began then self:close(reason);return false,reason end
         local parked,reason=self:park(e)
         if not parked then self:close(reason);return false,reason end
+        if grew then
+            e.growthHint=true -- other selected vertices may have fresh growth
+            e.retryAfter=nil
+        end
     elseif p.state=="COMPLETE" then
         self.expectedCount=self.j.observationCount
         self:remove(e);self.lease=nil
