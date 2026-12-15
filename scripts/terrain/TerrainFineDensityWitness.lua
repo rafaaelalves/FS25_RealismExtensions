@@ -247,11 +247,13 @@ function W.load(info)
     local data,why=loadXML(info,s.reader,pair)
     if not data then log("LOAD_SKIPPED "..tostring(why));return false,why end
     s.loadedPair=pair
+    s.loadedTracker=RealismExtensionsTerrainPassTracker
+    s.loadedStarted=s.loadedTracker and s.loadedTracker.started
     for _,p in ipairs(data.patches) do
         local actual=W.readPatch(s.reader,p)
         local r=W.comparePatch(p,actual)
         if r then
-            s.loaded[#s.loaded+1]={patch=p,result=r}
+            s.loaded[#s.loaded+1]={patch=p,result=r,actual=actual}
             log(string.format("RELOAD ix=%d iz=%d retained=%d lost=%d conflict=%d mainChanged=%d flagChanged=%d rayRetained=%d rayLost=%d replayCandidates=%d",
                 p.ix,p.iz,r.retained,r.lost,r.conflict,r.mainChanged,r.flagChanged,r.rayRetained,r.rayLost,#r.candidates))
         else log("RELOAD_UNAVAILABLE "..pointKey(p.ix,p.iz)) end
@@ -266,13 +268,32 @@ function W.replayPlan()
     local P=RealismExtensionsTerrainPersistence
     local state,pair=P.inspectSavePair(s.info)
     if state~="MATCHED" or pair~=s.loadedPair then return {},"PAIR_CHANGED" end
+    -- Do not mistake later tillage for a loss at reload. This first
+    -- isolated experiment conservatively requires no new work pass
+    -- since load, and exactly the same observed local reload envelope.
+    local tracker=RealismExtensionsTerrainPassTracker
+    if tracker~=s.loadedTracker or (tracker and tracker.started~=s.loadedStarted) then
+        return {},"WORK_SINCE_RELOAD"
+    end
     local plans={}
     for _,entry in ipairs(s.loaded) do
         local actual=W.readPatch(s.reader,entry.patch)
-        local r=W.comparePatch(entry.patch,actual)
+        local unchanged=actual~=nil
+        for i,b in ipairs(entry.actual) do
+            if not unchanged then break end
+            local now=actual[i]
+            if now.raw~=b.raw or math.abs(now.main-b.main)>0.00001
+                or (finite(now.ray)~=finite(b.ray))
+                or (finite(b.ray) and math.abs(now.ray-b.ray)>0.00005) then unchanged=false end
+        end
+        local r=unchanged and W.comparePatch(entry.patch,actual)
         if r and #r.candidates>0 then
-            plans[#plans+1]={ix=entry.patch.ix,iz=entry.patch.iz,cells=r.candidates,
-                authorizesNativeWrite=false}
+            local initial={}
+            for _,c in ipairs(entry.result.candidates) do initial[c.index]=true end
+            local cells={}
+            for _,c in ipairs(r.candidates) do if initial[c.index] then cells[#cells+1]=c end end
+            if #cells>0 then plans[#plans+1]={ix=entry.patch.ix,iz=entry.patch.iz,cells=cells,
+                authorizesNativeWrite=false} end
         end
     end
     return plans

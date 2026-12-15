@@ -54,6 +54,7 @@ local ok,n=W.save(info,pair);assert(ok and n==1)
 local data=files["save/"..W.FILE_NAME]
 assert(data["fineWitness#count"]==1)
 -- Paired reload: lost code and ray on the unchanged MAIN geometry.
+RealismExtensionsTerrainPassTracker={started=0}
 values["32:32"]={raw=96,main=50,ray=50}
 assert(W.start(reader));assert(W.load(info))
 local r=W.active.loaded[1].result
@@ -64,6 +65,11 @@ values["32:32"]={raw=90,main=50,ray=49.99};assert(#W.replayPlan()==0)
 values["32:32"]={raw=32,main=50,ray=50};assert(#W.replayPlan()==0)
 values["32:32"]={raw=96,main=50.01,ray=50};assert(#W.replayPlan()==0)
 values["32:32"]={raw=84,main=50,ray=49.975};assert(#W.replayPlan()==0)
+-- A cell retained at reload and later reset must NOT become a candidate.
+assert(W.load(info))
+values["32:32"]={raw=96,main=50,ray=50};assert(#W.replayPlan()==0)
+assert(W.load(info));assert(#W.replayPlan()==1)
+RealismExtensionsTerrainPassTracker.started=1;assert(#W.replayPlan()==0)
 -- Mixed observation remains diagnostic only.
 local mixed={ix=32,iz=32,quiet=false,cells=W.active.loaded[1].patch.cells}
 local actual={}

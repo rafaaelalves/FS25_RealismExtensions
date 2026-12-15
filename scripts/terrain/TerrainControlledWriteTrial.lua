@@ -288,6 +288,8 @@ function Trial:consoleCommand(action,confirmation,extraConfirmation)
     end
     if action=="finereplay" then
         if not fine then return speak("FINE_REPLAY_UNAVAILABLE") end
+        if confirmation~="COPY" then return speak("COPY_REQUIRED") end
+        Trial:consoleCommand("probe")
         local ran,ok,why=pcall(fine.arm,confirmation)
         return speak(ran and why or ("FINE_REPLAY_REFUSED "..tostring(ok)))
     elseif action=="careerplaytest" then

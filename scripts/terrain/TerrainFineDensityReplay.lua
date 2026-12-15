@@ -42,7 +42,7 @@ local function guard(t)
         or next(t.j.pendingByVertex) or next(t.j.recoveryProofs) then return false end
     local c=F.runtimeContext(rt,t.counts.t.getDiagnostics())
     return c.server and c.shadow and c.writerIdle and c.trialIdle and c.workIdle
-        and c.observersIntact() and c.contactClear and c.contactClear(t.x,t.z,6*t.j.unitM,m.time)
+        and c.observersIntact() and c.contactClear and c.contactClear(t.x,t.z,math.max(6*t.j.unitM,5*t.reader.step),m.time)
         and same(t.counts,counters()) and A.scopeAllows(t.scope,t.mx,t.mz,t.j.unitM)
 end
 function R.abort(why)
