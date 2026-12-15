@@ -67,6 +67,7 @@ function RealismExtensionsCore:loadMap()
     self.terrainFineDensityProbeAttempted=false
     if RealismExtensionsTerrainFineDensityObservation then RealismExtensionsTerrainFineDensityObservation.reset() end
     if RealismExtensionsTerrainFineDensityWitness then RealismExtensionsTerrainFineDensityWitness.reset() end
+    if RealismExtensionsTerrainFineDensityReplay then RealismExtensionsTerrainFineDensityReplay.reset() end
     if RealismExtensionsTerrainCareerMainAdmission then RealismExtensionsTerrainCareerMainAdmission.reset() end
     self.terrainDiagPrevious = nil
     self.nativeSpatialProbeElapsedMs = 1000
@@ -237,6 +238,11 @@ function RealismExtensionsCore:loadMap()
 end
 
 function RealismExtensionsCore:update(dt)
+    local replay=RealismExtensionsTerrainFineDensityReplay
+    if replay and replay.active() then
+        local ok=pcall(replay.update)
+        if not ok then replay.abort("UPDATE_EXCEPTION") end
+    end
     local cal=RealismExtensionsTerrainAbsoluteSetterCalibration
     if cal and cal.updateSettledPatch then cal.updateSettledPatch() end
     local regional=RealismExtensionsTerrainRegionalSession
@@ -1286,6 +1292,7 @@ end
 function RealismExtensionsCore:deleteMap()
     if RealismExtensionsTerrainFineDensityObservation then RealismExtensionsTerrainFineDensityObservation.reset() end
     if RealismExtensionsTerrainFineDensityWitness then RealismExtensionsTerrainFineDensityWitness.reset() end
+    if RealismExtensionsTerrainFineDensityReplay then RealismExtensionsTerrainFineDensityReplay.reset() end
     if RealismExtensionsTerrainCareerMainAdmission then RealismExtensionsTerrainCareerMainAdmission.reset() end
     local cal=RealismExtensionsTerrainAbsoluteSetterCalibration
     if cal and cal.resetSettledPatch then cal.resetSettledPatch() end
@@ -1360,6 +1367,8 @@ addModEventListener(RealismExtensionsCore)
 
 
 function RealismExtensionsCore.saveToXMLFile(missionInfo)
+    local replay=RealismExtensionsTerrainFineDensityReplay
+    if replay and replay.active() then replay.abort("SAVE_INTERRUPTED_REPLAY") end
     local career=RealismExtensionsTerrainCareerMainAdmission
     if career then career.beforeSave(true) end
     local researchCal=RealismExtensionsTerrainAbsoluteSetterCalibration

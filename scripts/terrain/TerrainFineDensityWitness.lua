@@ -89,7 +89,7 @@ function W.observe(reader,ix,iz,before,after,stable,quiet)
     log(string.format("CAPTURED ix=%d iz=%d changed=%d quiet=%s main=%d flags=%d",ix,iz,r.changed,tostring(p.quiet),r.main,r.flags))
     return true
 end
-local function readPatch(reader,p)
+function W.readPatch(reader,p)
     local out={}
     for i,c in ipairs(p.cells) do
         local raw,x,z=reader:read(c.ix,c.iz)
@@ -143,7 +143,7 @@ function W.snapshot(s,pair)
     if not current(s) or type(pair)~="string" or pair=="" then return nil end
     local data={map=s.info.mapId,pair=pair,resolution=s.reader.resolution,size=s.reader.size,patches={}}
     for _,p in ipairs(s.patches) do
-        local actual=readPatch(s.reader,p)
+        local actual=W.readPatch(s.reader,p)
         local same=actual~=nil
         for i,c in ipairs(p.cells) do
             if not same then break end
@@ -233,20 +233,22 @@ function W.save(info,pair)
     if not ok then return false,why end
     local read,reason=loadXML(info,s.reader,pair)
     if not read or fingerprint(read)~=fingerprint(data) then return false,reason or "READBACK" end
+    s.loaded={};s.loadedPair=nil -- a later save is not the loaded witness
     log("SAVED pair="..pair.." patches="..#data.patches)
     return true,#data.patches
 end
 function W.load(info)
     local s=W.active
     if not current(s) or info~=s.info then return false,"CONTEXT" end
+    s.loaded={};s.loadedPair=nil
     local P=RealismExtensionsTerrainPersistence
     local status,pair=P.inspectSavePair(info)
     if status~="MATCHED" then return false,"MAIN_PAIR_UNVERIFIED" end
     local data,why=loadXML(info,s.reader,pair)
     if not data then log("LOAD_SKIPPED "..tostring(why));return false,why end
-    s.loaded={}
+    s.loadedPair=pair
     for _,p in ipairs(data.patches) do
-        local actual=readPatch(s.reader,p)
+        local actual=W.readPatch(s.reader,p)
         local r=W.comparePatch(p,actual)
         if r then
             s.loaded[#s.loaded+1]={patch=p,result=r}
@@ -261,9 +263,12 @@ end
 function W.replayPlan()
     local s=W.active
     if not current(s) then return nil,"CONTEXT" end
+    local P=RealismExtensionsTerrainPersistence
+    local state,pair=P.inspectSavePair(s.info)
+    if state~="MATCHED" or pair~=s.loadedPair then return {},"PAIR_CHANGED" end
     local plans={}
     for _,entry in ipairs(s.loaded) do
-        local actual=readPatch(s.reader,entry.patch)
+        local actual=W.readPatch(s.reader,entry.patch)
         local r=W.comparePatch(entry.patch,actual)
         if r and #r.candidates>0 then
             plans[#plans+1]={ix=entry.patch.ix,iz=entry.patch.iz,cells=r.candidates,

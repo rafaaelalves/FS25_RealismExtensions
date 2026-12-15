@@ -3,7 +3,7 @@
 -- metres, collision, authorship, persistence, or authority to write.
 RealismExtensionsTerrainFineDensityProbe={}
 local P=RealismExtensionsTerrainFineDensityProbe
-P.VERSION=2
+P.VERSION=3
 local function finite(n)return type(n)=="number" and n==n and math.abs(n)<math.huge end
 local function integer(n,lo,hi)return finite(n) and n>=lo and n<=hi and n%1==0 end
 local function report(state,reason,extra)
@@ -57,6 +57,24 @@ function P.inspect(mission,terrain)
         local got,sum,area,total=pcall(modifier.executeGet,modifier)
         if not got or sum~=raw%64 or area~=1 or (total~=nil and total~=1) then return nil end
         return raw,x,z
+    end
+    -- Never called by inspect/read. Explicit replay trial selects a
+    -- single cell, writes only its low six bits and independently
+    -- verifies the whole raw word. No retry or automatic rollback.
+    function reader:writeLowSix(ix,iz,expected,target)
+        if not integer(expected,0,127) or not integer(target,0,127)
+            or expected==target or math.floor(expected/64)~=math.floor(target/64)
+            or self.mission~=g_currentMission or self.terrain~=g_terrainNode
+            or type(modifier.executeSet)~="function" then return false,"WRITE_CONTEXT",false end
+        local raw=self:read(ix,iz)
+        if raw~=expected then return false,"PRE_RAW_CHANGED",false end
+        -- read() just established the exact same one-cell modifier area.
+        local ok,sum,area,total=pcall(modifier.executeSet,modifier,target%64)
+        local after=self:read(ix,iz)
+        if not ok or sum~=target%64 or area~=1 or (total~=nil and total~=1) or after~=target then
+            return false,"WRITE_OR_RAW_READBACK_UNVERIFIED",true
+        end
+        return true,"CELL_WRITTEN",true
     end
     local mid=math.floor(res/2)
     local half=mission.terrainSize/2

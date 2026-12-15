@@ -1174,6 +1174,8 @@ function A.cancelPlaytest()
     A.beforeSave()
 end
 function A.tryConfiguredCopy(rt,loaded)
+    local fine=RealismExtensionsTerrainFineDensityReplay
+    if fine and fine.active() then return false end
     local m=g_currentMission
     local info=m and m.missionInfo
     local cfg=RealismExtensionsConfig and RealismExtensionsConfig.terrainCareerPlaytest
