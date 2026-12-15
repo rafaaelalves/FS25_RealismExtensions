@@ -5,7 +5,7 @@
 RealismExtensionsTerrainRegionalPreflight =
     RealismExtensionsTerrainRegionalPreflight or {}
 local F=RealismExtensionsTerrainRegionalPreflight
-F.VERSION=5
+F.VERSION=6
 local function finite(x)
     return type(x)=="number" and x==x and math.abs(x)~=math.huge
 end
@@ -30,7 +30,7 @@ function F.fixturePatch(ix,iz,u,q)
         candidateVertices=2,wholeSteps=4,peakDepthM=2*q,
         state="SYNTHETIC_RECOVERY_FIXTURE_ONLY",doesNotWrite=true,authorizesMainWrite=false}
 end
-function F.inspect(planner,report,journal,ctx,fixture,reentry,allowFixedCompleted)
+function F.inspect(planner,report,journal,ctx,fixture,reentry,allowFixedCompleted,gradient)
     local r={state="REFUSED",reason="NO_BROAD_REGION",region="-",map="-",
         heightSamples=0,lattice="NOT_CHECKED",hypothesisQuantumM=nil,
         candidateVertices=0,wholeSteps=0,peakDepthM=0,
@@ -138,7 +138,7 @@ function F.inspect(planner,report,journal,ctx,fixture,reentry,allowFixedComplete
     r.hypothesisQuantumM=q
     local patch,reason
     if fixture==true then patch,reason=F.fixturePatch(ix,iz,u,q)
-    else patch,reason=planner:planMainPatch(ix,iz,1,q,0.02) end
+    else patch,reason=planner:planMainPatch(ix,iz,1,q,gradient==0.04 and 0.04 or 0.02) end
     if not patch then return stop(reason or "MODEL_ENVELOPE_UNAVAILABLE") end
     r.shape=fixture==true and "SYNTHETIC_FIXTURE_ONLY" or "MODEL_ENVELOPE_ONLY"
     r.candidateVertices=patch.candidateVertices

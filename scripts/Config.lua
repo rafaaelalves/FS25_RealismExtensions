@@ -48,6 +48,9 @@ RealismExtensionsConfig = {
     terrainCareerPlaytest = {
         enabled = false,
         continuous = true,
+        -- Optional stronger MAIN research envelope. Still requires
+        -- explicit exact copied-save authorization. Standard is default.
+        strong = false,
         confirmation = "",
         mapId = "",
         savegameDirectory = "",

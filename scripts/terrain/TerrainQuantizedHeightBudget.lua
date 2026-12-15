@@ -280,7 +280,7 @@ function Model:authorizeRegionalContinuation(pilot,point)
     elseif not J.validPaidDown(e) or e.paidQuantumM~=self.quantumM
         or e.paidSteps~=g.steps then return nil,"CONTINUATION_DOWN" end
     if math.abs(depth-g.steps*point.measured)>1e-12
-        or g.steps<1 or g.steps>=5 then return nil,"CONTINUATION_LATTICE" end
+        or g.steps<1 or g.steps>=(pilot.maxVertexSteps or 5) then return nil,"CONTINUATION_LATTICE" end
     local target=depth+self.quantumM
     -- Only compensate a binary addition ULP; actual raster growth must
     -- independently fund the resulting delta (no upward debt rounding).

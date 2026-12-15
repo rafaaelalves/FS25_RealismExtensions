@@ -5,9 +5,12 @@
 RealismExtensionsTerrainRegionalPilot =
     RealismExtensionsTerrainRegionalPilot or {}
 local P=RealismExtensionsTerrainRegionalPilot
-P.VERSION=18
+P.VERSION=19
 P.DEEP_MAX_STEPS=5
 P.DEEP_MAX_REGION_STEPS=20
+P.STRONG_MAX_STEPS=10
+P.STRONG_MAX_REGION_STEPS=40
+P.STRONG_GRADIENT=0.04
 P.REGIONAL_RETRY_MS=5000
 P.MAX_REGIONAL_OBSERVERS=4
 -- Continuous playtest has a separate sparse parked roster. The only
@@ -79,10 +82,22 @@ local function newPilot(o,careerRuntime)
     local deep=authoritative and multi and not fixture and coordinator~=nil
         and session and session.multi==true and session.deep==true
         and session.coordinator==coordinator and session.rt==careerRuntime
+    -- Stronger profile is a separate explicit copied-save opt-in.
+    -- No global slope relaxation for ordinary pilot, fixture or manual COPY.
+    local strong=deep and coordinator.indexed and session.strong==true
+    local gradient=strong and P.STRONG_GRADIENT or 0.02
+    local function extraFunding(ix,iz,i)
+        if i<=P.DEEP_MAX_STEPS then return true end
+        if not strong then return false end
+        local r=planner:projectMain(ix,iz)
+        return r and not r.majorityShallow and finite(r.sweptCoverage01)
+            and r.sweptCoverage01>=planner.minMainCellCoverage01
+            and finite(r.sweptProjectedDepthM) and r.sweptProjectedDepthM>=i*q
+    end
     local f
     if not resume then
     -- Re-run preflight now, not a previously logged snapshot.
-    f=F.inspect(planner,region,live,ctx,fixture,reentry,deep==true)
+    f=F.inspect(planner,region,live,ctx,fixture,reentry,deep==true,gradient)
     if f.state~="RESEARCH_PLAN_ONLY" then
         return nil,"PILOT_PREFLIGHT_"..tostring(f.reason)
     end
@@ -96,8 +111,11 @@ local function newPilot(o,careerRuntime)
     end
     -- Recovery of already sealed deeper debt must remain possible under
     -- any explicit career COPY, even if the new DOWN profile is shallow.
-    local maxVertexSteps=deep and P.DEEP_MAX_STEPS or 2
-    local maxRegionSteps=(resume or deep) and P.DEEP_MAX_REGION_STEPS or 8
+    local maxVertexSteps=strong and P.STRONG_MAX_STEPS or deep and P.DEEP_MAX_STEPS or 2
+    -- Restore and recover every supported paid chain even after switching
+    -- back to standard COPY. This is not permission to add new depth.
+    local maxRegionSteps=(resume or strong) and P.STRONG_MAX_REGION_STEPS
+        or deep and P.DEEP_MAX_REGION_STEPS or 8
     -- The existing single-rut agricultural handoff must not receive a
     -- multi-vertex ledger until its own admission contract is extended.
     if multi and o.requireTwoSteps then return nil,"PILOT_MULTI_HANDOFF_NOT_AVAILABLE" end
@@ -106,7 +124,7 @@ local function newPilot(o,careerRuntime)
         terrain=live.terrain,mapId=cal.mapId,started=ctx.nowMs,
         maxDurationMs=60000,authorizesProductionWrite=false,discardCopy=true,
         authoritative=authoritative,careerRuntime=careerRuntime,initialObservationCount=live.observationCount,
-        recoveryFixture=fixture,reentry=reentry,deep=deep==true},
+        recoveryFixture=fixture,reentry=reentry,deep=deep==true,strong=strong==true,gradient=gradient,maxVertexSteps=maxVertexSteps},
         {__index=P})
     local included,workKeys,restoreFences={},{},{}
     local v
@@ -143,13 +161,13 @@ local function newPilot(o,careerRuntime)
                         -- Exact constant measured lattice increment only.
                         -- No rounding a residual up to fund another step.
                         local n=math.floor(fence.paidRemainingM/fence.paidLastRaiseM+0.5)
-                        if n>=1 and n<P.DEEP_MAX_STEPS
+                        if n>=1 and n<=P.STRONG_MAX_STEPS
                             and math.abs(fence.paidRemainingM-n*fence.paidLastRaiseM)<=1e-12 then
                             kind="partial";steps=n;measured=fence.paidLastRaiseM
                         end
                     end
                     row=fence
-                elseif J.validPaidDown(owner) and owner.paidSteps<=P.DEEP_MAX_STEPS then
+                elseif J.validPaidDown(owner) and owner.paidSteps<=P.STRONG_MAX_STEPS then
                     kind="down";steps=owner.paidSteps;measured=owner.paidDepthM/steps;row=owner
                 end
                 if not kind or row.x~=point.x or row.z~=point.z
@@ -267,9 +285,14 @@ local function newPilot(o,careerRuntime)
         -- target to meet the gradient limit. Bound EVERY vertex by its
         -- worst-case zero-depth axial neighbor, then preserve all
         -- existing measured shape / collision checks per prefix.
-        local axial=math.floor(0.02*u/q)
-        if axial*q>0.02*u then axial=axial-1 end
+        local axial=math.floor(gradient*u/q)
+        if axial*q>gradient*u then axial=axial-1 end
         point.cap=math.min(self.singleFallback and 2 or maxVertexSteps,target.steps,deep and axial or maxVertexSteps)
+        -- Never fund stronger increments from a legacy rectangle,
+        -- majority-shallow projection or unrelated nearby volume.
+        while point.cap>P.DEEP_MAX_STEPS and not extraFunding(point.ix,point.iz,point.cap) do
+            point.cap=point.cap-1
+        end
         if point.cap<(multi and 2 or 1) then return nil,"PILOT_SELECTED_DEPTH_UNSUPPORTED" end
         point.calls=0;point.settled=0;point.sequences={}
         self.limit=self.limit+point.cap
@@ -303,7 +326,7 @@ local function newPilot(o,careerRuntime)
         for dx=-1,1 do for dz=-1,1 do
             if dx~=0 or dz~=0 then
                 local n=at(p,dx,dz)
-                if not n or math.abs(dep-(n.original-n.y))>0.02*u*math.sqrt(dx*dx+dz*dz) then return false end
+                if not n or math.abs(dep-(n.original-n.y))>gradient*u*math.sqrt(dx*dx+dz*dz) then return false end
             end
         end end
         local function relief(center,field)
@@ -325,7 +348,7 @@ local function newPilot(o,careerRuntime)
                 local hole,peak=relief(n,"y")
                 local oldHole,oldPeak=relief(n,"original")
                 if not hole or not oldHole or hole>math.max(0.12,oldHole)
-                    or peak>math.max(0.02*u,oldPeak) then ok=false;break end
+                    or peak>math.max(gradient*u,oldPeak) then ok=false;break end
             end
         end
         p.y=old
@@ -430,7 +453,7 @@ local function newPilot(o,careerRuntime)
     -- Only the full-support path can deepen the majority-shallow cap.
     local function freshGrowth(p,i)
         if not finite(p.growthBaseline) or not finite(i)
-            or i>maxVertexSteps or i*q>0.02*u or i*q>0.10 then return false end
+            or i>maxVertexSteps or i*q>gradient*u or i*q>0.10 then return false end
         local projected=planner:projectMain(p.ix,p.iz)
         return projected and not projected.majorityShallow
             and projected.sweptCoverage01>=planner.minMainCellCoverage01
@@ -439,6 +462,7 @@ local function newPilot(o,careerRuntime)
             and projected.sweptProjectedDepthM>=i*q
     end
     local function funded(p,i)
+        if not extraFunding(p.ix,p.iz,i) then return false end
         if self.growing and (self.growing~=p or not freshGrowth(p,i)) then return false end
         local patch
         if fixture then
@@ -446,7 +470,7 @@ local function newPilot(o,careerRuntime)
             local session=a and a.copySession
             if not session or not session.fixture or not session.scope or session.rt~=careerRuntime then return false end
             patch=F.fixturePatch(region.regionIx,region.regionIz,u,q)
-        else patch=planner:planMainPatch(region.regionIx,region.regionIz,1,q,0.02) end
+        else patch=planner:planMainPatch(region.regionIx,region.regionIz,1,q,gradient) end
         if not patch then return false end
         for _,a in ipairs(patch.points) do
             if a.key==p.key then return a.steps>=i and a.targetDepthM>=i*q end
@@ -556,8 +580,8 @@ local function newPilot(o,careerRuntime)
     end
     function self:epochGrowthFunding(p,steps,delta)
         if not finite(p.epochBaseline) or not finite(steps) or steps<1 or steps>=maxVertexSteps
-            or not finite(p.measured) or (steps+1)*p.measured>0.02*u
-            or (steps+1)*p.measured>0.10 then return false end
+            or not finite(p.measured) or (steps+1)*p.measured>gradient*u
+            or (steps+1)*p.measured>0.10 or not extraFunding(p.ix,p.iz,steps+1) then return false end
         local r=planner:projectMain(p.ix,p.iz)
         return r and not r.majorityShallow
             and r.sweptCoverage01>=planner.minMainCellCoverage01
@@ -915,6 +939,9 @@ local function newPilot(o,careerRuntime)
         end
         local Plan,Exec=RealismExtensionsTerrainWorkedRecoveryPlanner,RealismExtensionsTerrainWorkedRecoveryExecutor
         local ix,iz=region.regionIx,region.regionIz
+        -- The recovery planner preserves the existing and original
+        -- envelopes even if standard COPY resumes a stronger paid rut.
+        -- Keep its established 2% new-peak allowance; do not relax UP.
         local plan,why=Plan.plan(self.j,ix,iz,1,q,0.02,1,self.work,self.preDamage,true)
         if not plan then return self:abort(why) end
         if #plan.steps==0 then

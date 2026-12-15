@@ -1917,3 +1917,82 @@ print("continuous progressive paid DOWN: no replay, fresh broad growth, immutabl
     A.reset();RealismExtensionsTerrainRuntime=nil;g_server=nil
 end)()
 print("paid continuation after paired reload: partial fence retired only on settled new DOWN; replay denied; causal UP: OK")
+
+-- Strong profile is independently opt-in, bounded by real raster
+-- funding and physical shape; standard COPY can recover its saved debt.
+;(function()
+    local rt,o,sync,calls=runtimeFixture()
+    o.planner=assert(RealismExtensionsTerrainAbsoluteHeightPlanner.new({unitM=1}))
+    rt.absoluteShadow=o.planner
+    local j=rt.geometryJournal;j.paidPairVerified=true
+    local cfg=RealismExtensionsConfig.modules
+    cfg.TerrainControlledWriteTrial=true;cfg.TerrainRecovery=true;cfg.TerrainCausalRecovery=true
+    local tracker=RealismExtensionsTerrainPassTracker;tracker.shadowCloseErrors=0
+    local active,travel=0,0
+    tracker.getDiagnostics=function()return {passActive=active,shadowCloseErrors=0} end
+    local oldPlayer,oldManager,oldTranslation=g_localPlayer,g_farmlandManager,getWorldTranslation
+    g_localPlayer={getCurrentVehicle=function()return {rootNode=1} end}
+    getWorldTranslation=function(node)if node==2 then return travel,0,0 end;return 0,0,0 end
+    g_currentMission.getFarmId=function()return 1 end
+    g_farmlandManager={getFarmlandIdAtWorldPosition=function()return 7 end,getFarmlandOwner=function()return 1 end}
+    RealismExtensionsLoadedContactRegistry.overlapsCircle=function()return false end
+    assert(A.authorizePlaytest(q,"COPY",true));assert(A.tryConfiguredCopy(rt,true))
+    assert(A.copySession.strong)
+    local c=assert(P.currentCoordinator())
+    local e={available=true,supportWidthM=.9,footprintLengthM=.3,dirX=1,dirZ=0,pathContinuity=true,sweptContacts=true}
+    for i=-3,13 do assert(o.planner:observe("strong:"..i,i*.2,0,.09,0,nil,e)) end
+    local now=0
+    local function tick()
+        now=now+16;g_currentMission.time=now;A.update(rt,true);sync()
+        assert(not c.closed,c.reason)
+    end
+    local function untilTest(f,ms)
+        local deadline=now+ms
+        while not f() and now<deadline do tick() end
+        assert(f(),A.copyStatus())
+    end
+    untilTest(function()return c.count==1 and not c.lease end,60000)
+    local p
+    for _,row in pairs(c.entries) do p=row.pilot end
+    assert(p.strong and p.gradient==.04 and p.limit>15 and p.limit<=40)
+    local v=p.selected[1];local k=v.key;local original=v.original
+    assert(v.cap>5 and v.cap<=10 and J.validPaidDown(j.observations[k]))
+    local cap=v.cap
+    assert(A.beforeSave() and not j.quarantined);A.cancelPlaytest()
+    local old=j
+    j=J.new(999,{unitM=1,sample=function(x,z)return old:getHeight(x,z)end})
+    assert(j:importSnapshot(assert(old:exportSnapshot())));j.paidPairVerified=true
+    rt.geometryJournal=j;rt.absoluteShadow=assert(RealismExtensionsTerrainAbsoluteHeightPlanner.new({unitM=1}))
+    assert(A.authorizePlaytest(q,"COPY"));assert(A.tryConfiguredCopy(rt,true))
+    c=assert(P.currentCoordinator())
+    untilTest(function()return c.count==1 and not c.lease end,30000)
+    for _,row in pairs(c.entries) do p=row.pilot end
+    assert(p.resumed and not p.strong and p.maxVertexSteps==5 and p.grid[k].cap==cap)
+    v=p.grid[k]
+    local before=calls()
+    local vehicle={rootNode=2}
+    local function work(id)
+        local start=now+300;tracker.started=tracker.started+1;active=1
+        local op={vehicle=vehicle,physicallyWorking=true,processedArea=1,speedKph=5,
+            operationKind="CULTIVATOR",geometry={xs=v.x-.5,zs=v.z-.5,ux=1,uz=0,vx=0,vz=1},
+            toolProfile={id="TEST",surfaceRegrade01=1}}
+        for i=0,2 do
+            now=start+i*300;g_currentMission.time=now;op.nowMs=now;travel=travel+.5
+            assert(A.observeWork(op,id));A.update(rt,true)
+        end
+        assert(A.closeWork(vehicle,"CULTIVATOR",{passId=id,reason="INACTIVE",startedMs=start,lastActiveMs=now,distanceM=1.2})==1)
+        active=0
+    end
+    for pass=1,3 do
+        if v.y==original then break end
+        work(pass)
+        local deadline=now+30000
+        while now<deadline do tick() end
+    end
+    assert(v.y==original and J.validPaidCompleted(j.recoveryFences[k]),A.copyStatus())
+    assert(calls()==before+cap and A.beforeSave() and not j.quarantined)
+    A.cancelPlaytest()
+    getWorldTranslation=oldTranslation;g_localPlayer=oldPlayer;g_farmlandManager=oldManager
+    A.reset();RealismExtensionsTerrainRuntime=nil;g_server=nil
+end)()
+print("strong continuous COPY: broader funded depth, paired reload, standard-profile exact recovery: OK")

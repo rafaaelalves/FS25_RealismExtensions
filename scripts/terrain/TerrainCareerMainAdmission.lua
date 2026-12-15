@@ -705,7 +705,9 @@ function A.armCopy(rt,loaded,quantum,confirmation,localOnly,fixture,multi,deep,p
         end
         local c,why=RealismExtensionsTerrainRegionalPilot.newCoordinator(rt,"COPY",guard,playtest~=nil)
         if not c then return false,why end
-        s.multi=true;s.deep=deep==true;s.coordinator=c;s.mode=s.deep and "MULTI_DEEP" or "MULTI_LOCAL";s.phase="MULTI"
+        s.multi=true;s.deep=deep==true;s.coordinator=c
+        s.strong=s.deep and playtest~=nil and playtest.authorization.strong==true
+        s.mode=s.strong and "MULTI_STRONG" or s.deep and "MULTI_DEEP" or "MULTI_LOCAL";s.phase="MULTI"
         s.scheduler=A.newRegionalScheduler()
         s.startDown=j.stats.mainSettledDownSteps or 0
         s.startUp=j.stats.mainSettledUpSteps or 0
@@ -716,7 +718,7 @@ function A.armCopy(rt,loaded,quantum,confirmation,localOnly,fixture,multi,deep,p
     p.regionalScope=s.scope
     A.copySession=s;A.lastCopy=nil;A.lastTransaction=nil
     if s.multi then
-        logCopy(s,string.format("ARMED COPY %s scope=%s anchor=(%.2f,%.2f) farm=%d parcel=%d; max%d independent observers; one native lease; max%d q/vertex",s.mode,s.scope.parcelWide and "OWNED_PARCEL" or "30m",s.scope.x,s.scope.z,s.scope.farm,s.scope.farmland,s.coordinator.observerLimit,s.deep and 5 or 2))
+        logCopy(s,string.format("ARMED COPY %s scope=%s anchor=(%.2f,%.2f) farm=%d parcel=%d; max%d independent observers; one native lease; max%d q/vertex",s.mode,s.scope.parcelWide and "OWNED_PARCEL" or "30m",s.scope.x,s.scope.z,s.scope.farm,s.scope.farmland,s.coordinator.observerLimit,s.strong and 10 or s.deep and 5 or 2))
         return true,"CAREER "..s.mode.." COPY ARMED; local owned parcel; save/cancel disarms; copy assertion is operator responsibility"
     elseif s.fixture then
         logCopy(s,string.format("ARMED COPY RECOVERY_FIXTURE_ONLY region=%s world=(%.2f,%.2f); two adjacent vertices, two quanta each; move wheels >=8m away; NOT wheel-demand evidence",s.region,s.candidate.regionIx*s.unit,s.candidate.regionIz*s.unit))
@@ -1146,7 +1148,7 @@ end
 -- path. No ZIP edits, inferred copy, persistent opt-in or automatic
 -- activation on the original career. A reload requires a new assertion
 -- unless the owner separately configured the exact copied-save path.
-function A.authorizePlaytest(q,confirmation)
+function A.authorizePlaytest(q,confirmation,strong)
     local m=g_currentMission
     local info=m and m.missionInfo
     if confirmation~="COPY" or not finite(q) or q<0.003 or q>0.006
@@ -1157,7 +1159,7 @@ function A.authorizePlaytest(q,confirmation)
         or (m.missionDynamicInfo and m.missionDynamicInfo.isMultiplayer==true)
         or A.active() or A.copyActive() then return false,"PLAYTEST_COPY_CONTEXT_REQUIRED" end
     A.playtestAuthorization={mission=m,enabled=true,continuous=true,confirmation="COPY",
-        mapId=info.mapId,savegameDirectory=info.savegameDirectory,quantumM=q}
+        mapId=info.mapId,savegameDirectory=info.savegameDirectory,quantumM=q,strong=strong==true}
     A.configuredCopy=nil
     return true,"PLAYTEST COPY AUTHORIZED; wait for owned field and verified pair; cancel disables; reassert after reload"
 end
