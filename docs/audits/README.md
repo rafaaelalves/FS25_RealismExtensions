@@ -15,3 +15,9 @@ Minimum audit record:
 - recommendation: KEEP, INTEGRATE, FUNCTIONALLY REPLACE, ABSORB, or DO NOT USE.
 
 Never infer an absorption decision from feature similarity alone.
+
+## Candidate mod triage — 2026-12-16
+
+- [Alive Terrain 1.0.0.0](alive-terrain/2026-12-16-alive-terrain-1000.md) — study; do not install beside current owners.
+- [New Foliage 0.3.0.0](new-foliage/2026-12-16-new-foliage-0300.md) — optional map/content expansion, disposable save first.
+- [Manual Coupling 1.0.0.0](manual-coupling/2026-12-16-manual-coupling-1000.md) — third mutually exclusive coupling stack, not recommended.
