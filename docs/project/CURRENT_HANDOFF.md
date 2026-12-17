@@ -1,8 +1,50 @@
-# Current development handoff
+# Retomada do RE · 17/12/2026
 
-Updated: 2026-10-13 — supersedes the September 30 branch/current-task notes below. Earlier content is retained as a dated engineering log, not an instruction to check out or ship the v7 ZIP.
+**Objetivo imediato** — descobrir se o FS25 aceita escrever e desfazer uma célula FINE sem alterar as vizinhas nem a altura MAIN. Ainda falta provar que o sulco volta a ter efeito físico. O [teste de integração](https://github.com/rafaaelalves/FS25_RealismExtensions/blob/4ca2114a43947db33d06327c745b3a0e25af328f/tests/terrain_fine_reload_roundtrip_harness.lua) passou em Lua com o motor simulado. Não repetir a lavoura inteira para responder a essa pergunta.
 
-## Current handoff (after PTO V1.6 merge)
+[Estado das três bases](PROJECT_STATUS.md) · [Plano de lançamento](../superpowers/plans/2026-12-17-re-singleplayer.md) · [Fonte do ensaio](https://github.com/rafaaelalves/FS25_RealismExtensions/blob/48beecc4be1e83f05b60cc24a89f70b3629b119d/docs/tests/2026-12-17-fine-raw-loss-roundtrip.md)
+
+## Antes de usar o jogo
+
+1. Preservar o backup completo da carreira, inclusive o par gravado antes da recarga relatada em 17/12. Criar outra cópia descartável e desabilitar o salvamento automático. A palavra `COPY` é uma declaração do operador. O mod não consegue garantir que a pasta seja uma cópia.
+2. Conferir a origem do pacote. [Artefato de pesquisa #2158](https://github.com/rafaaelalves/FS25_RealismExtensions/actions/runs/49980375618/artifacts/17082671395) corresponde à fonte `48beecc4be1e83f05b60cc24a89f70b3629b119d`. Conferir o ZIP interno contra `SHA256SUMS.txt` e o identificador no log. O [artefato #2160](https://github.com/rafaaelalves/FS25_RealismExtensions/actions/runs/50149181368/artifacts/17161142053) de `4ca2114` também serve se ainda não iniciou o ensaio. Só mudou o teste fora do ZIP e a identidade gerada no build. Usar um único build e registrar qual. Se os artefatos expirarem, reproduzir o fluxo do SHA escolhido. Não usar o número 0.0.1.0 para escolher entre os ZIPs. Manter os demais mods e as versões ativas registrados no [estado do projeto](PROJECT_STATUS.md).
+3. A pasta da cópia precisa manter `realismExtensionsTerrain.xml`, `realismExtensionsGeometryJournal.xml` e `realismExtensionsFineWitness.xml` da mesma gravação. Preservar também `realismExtensionsFineRegional.xml` quando presente. Não juntar arquivos de backups diferentes. Em caso de recusa de gravação, divergência ou quarentena, parar e voltar à pasta íntegra.
+
+## Se o par original ainda existe
+
+- Carregar a cópia em singleplayer e aguardar `RE FineWitness` com `RELOAD`. No recorte `10292:11208` procurar `rawRoundTripCandidates=14`, zero conflitos e nenhuma mudança MAIN ou de flag. O recorte `10213:11214` teve 11 conflitos e deve ficar excluído. Se os dados divergirem, parar e guardar o log.
+- Ficar no veículo em terreno próprio, cerca de 8–20 m de x=262,56 e z=377,06. Manter as rodas afastadas do recorte, sem cultivar, acionar MAIN ou dirigir sobre ele. Essas coordenadas só valem para esta gravação.
+- Digitar uma vez, isoladamente, o comando abaixo. Ele pode modificar a malha nativa. Se for interrompido, a reversão pode não acontecer.
+
+```text
+reTerrainTrial fineRawRoundTrip COPY
+```
+
+- Aguardar dez segundos. Consultar o estado com o comando abaixo. Sair **sem salvar**, preservar os logs e descartar a cópia de ensaio.
+
+```text
+reTerrainTrial fineReplayStatus
+```
+
+| Resultado | Interpretação e ação |
+|---|---|
+| `PASS_RAW_ROUNDTRIP_PHYSICAL_UNVERIFIED` | Houve leitura do valor de teste e retorno aos valores originais do recorte. Medir deslocamento independente, contato e aparência em ensaio separado antes de qualquer restauração ampliada. |
+| `NO_LOCAL_LOST_FINE_CELL`, `LOCAL_CELL_CONTACT_BLOCKED`, `NATIVE_GUARD` ou outro bloqueio anterior à escrita | Examinar par, titularidade, posição, contato, trabalho desde a carga e integridade dos observadores. Não repetir às cegas nem relaxar os limites. |
+| `STOP` depois de tentativa, `DISCARD_COPY`, erro, vizinho alterado ou quarentena | Não rearmar, compensar ou salvar. Isolar a causa em teste Lua com o primeiro evento divergente. |
+
+## Se o par foi perdido
+
+As coordenadas anteriores deixam de valer. Usar uma nova cópia íntegra, fazer uma passagem curta em faixa própria úmida e descongelada, sair da faixa, aguardar estabilização e consultar `reTerrainTrial validation`. Procurar uma captura `FineWitness` com `quiet=true`. Salvar a cópia uma única vez, conferir o par e o registro da amostra, fechar e preservar esse novo backup antes de recarregar. Conferir os recortes antes de trafegar. `FineRegional` sozinho só mede retenção. Sem testemunho íntegro e elegível, encerrar em modo de leitura. [Procedimento passivo](https://github.com/rafaaelalves/FS25_RealismExtensions/blob/48beecc4be1e83f05b60cc24a89f70b3629b119d/docs/tests/2026-12-17-passive-fine-persistence.md).
+
+## Registro mínimo por sessão
+
+Guardar logs completos do FS25 e ModMixer quando disponível. Separar cada carregamento. Anotar SHA/build, mapa, mods ativos, veículo/implemento, par, recorte, contagens, comando, primeira recusa ou resultado, salvamento e próxima decisão. Anexar imagens comparáveis quando o teste envolver aparência. Evitar dados pessoais e caminhos locais em relatos públicos.
+
+## Arquivo histórico
+
+As seções seguintes preservam o histórico de outubro e setembro. As antigas orientações sobre #44, R1/R7, v7 e v9 não são instruções para o teste atual.
+
+### 13/10/2026 (after PTO V1.6 merge)
 
 **Production heads:** RE `main@5c6d51cbddab7ffe9ddde1289b7f80e88b18ecd3` (PRs #39/#45 merged), RC `main@e55dd9e141c7b536b63da799677c02d14c8a3efc` (PR #25 merged, then source/log documentation). Successful CI on both main branches; `PTOControl=true`, `TerrainDeformation=false` on production RE.
 

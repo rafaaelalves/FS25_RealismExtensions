@@ -1,10 +1,14 @@
 # Context
 
-Updated: 2026-09-28
+[Current handoff](CURRENT_HANDOFF.md) · [Release status](PROJECT_STATUS.md) · [Ownership](OWNERSHIP.md)
 
-## Read this first
+RE owns native PTO V1.6. RC adapts its state for MR/RMS. Keep Dynamic PTO out of this configuration. Terrain is experimental. For the first public release, PTO starts available and terrain requires a choice for each career.
 
-This is the shortest canonical handoff for a new contributor or a new ChatGPT conversation.
+## Archived project context · 2026-09-28
+
+### Original scope
+
+The remainder records the original assumptions and work queue before native PTO.
 
 ### Purpose
 
@@ -42,7 +46,7 @@ The first active module is planned to be TerrainDeformation:
 
 If successful, this can functionally absorb True AI Tracks and recover the most important FarmKit behavior lost when its monolithic wheel/ground core is suppressed.
 
-### Current state
+### September state
 
 Version 0.0.1.0 is foundation-only.
 
@@ -60,7 +64,7 @@ Foundation status:
 - normalized StateContract v1 exists;
 - no gameplay module is active.
 
-### Next action
+### Original work queue
 
 1. Continue candidate-mod capability/asset audits.
 2. Define StateContract v1 wheel/terrain fields from real source/runtime evidence.

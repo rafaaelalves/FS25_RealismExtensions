@@ -1,8 +1,20 @@
 # Roadmap
 
-The roadmap is intentionally capability-driven, not version-date driven.
+## Caminho até a primeira versão pública · 17/12/2026
 
-## Current priority and state (2026-10-13, after PTO V1.6)
+[Estado e evidências](PROJECT_STATUS.md) · [Escopo escolhido](../superpowers/specs/2026-12-17-re-singleplayer-design.md) · [Plano de execução](../superpowers/plans/2026-12-17-re-singleplayer.md)
+
+| Ordem | Entrega | Condição para avançar |
+|---|---|---|
+| 1 | Persistência dos sulcos, [#59](https://github.com/rafaaelalves/FS25_RealismExtensions/issues/59) e [#63](https://github.com/rafaaelalves/FS25_RealismExtensions/issues/63) | Separar códigos FINE, aparência, contato e altura MAIN. Demonstrar recarga física segura. |
+| 2 | Ciclo agrícola e segurança | Reparar a faixa trabalhada, conservar a outra, semear, carregar novamente e repetir com IA local. |
+| 3 | Controle por carreira e perfil público | TDP imediata, terreno por escolha com aviso de backup, sem comandos de pesquisa. Medir desempenho e testar falhas. |
+| 4 | Candidata reproduzível | Repetir os cenários essenciais no ZIP identificado, revisar compatibilidade e instruções de reversão. |
+| Depois | TDP V1.7/V2, duplos, esteiras, oficina, efeitos e multiplayer | Avaliar em trabalhos separados. Nenhuma dessas pesquisas amplia automaticamente o escopo desta entrega. |
+
+Até o fechamento, a [retomada](CURRENT_HANDOFF.md) substitui as instruções operacionais de outubro. As versões abaixo são marcos históricos de pesquisa, sem calendário de publicação.
+
+## Historical priority and state (2026-10-13, after PTO V1.6)
 
 **PTO V1.5/V1.6 is integrated in `main`**, with a tested subset of real implements and RC/MR/RMS compatibility; `TerrainDeformation=false` remains the safe mainline default. The PTO label **V1.6** names a functional milestone, not the FS25 mod's `modDesc` version (`0.0.1.0`).
 

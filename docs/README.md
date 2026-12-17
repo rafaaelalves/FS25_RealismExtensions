@@ -1,5 +1,7 @@
 # Documentation map
 
+**Start here** · [Release status](project/PROJECT_STATUS.md) → [Next field check](project/CURRENT_HANDOFF.md) → [Implementation plan](superpowers/plans/2026-12-17-re-singleplayer.md).
+
 Use documents by purpose instead of reading everything.
 
 - `project/CONTEXT.md`: shortest restart/handoff context.

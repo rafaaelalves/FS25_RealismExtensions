@@ -4,22 +4,11 @@ A modular Farming Simulator 25 project for realism phenomena that are **missing*
 
 RealismExtensions does not try to replace mature systems merely to reduce the mod count. It consumes authoritative state and adds or absorbs missing consequences only where ownership is genuinely missing.
 
-## Current state (2026-10-13)
+## Release target · 17 December 2026
 
-**Production `main` includes native PTO V1.6**, merged in PRs [#39](https://github.com/rafaaelalves/FS25_RealismExtensions/pull/39) and [#45](https://github.com/rafaaelalves/FS25_RealismExtensions/pull/45). The companion [RealismCompatibility](https://github.com/rafaaelalves/FS25_RealismCompatibility) `main` contains the MR/RMS bridge and the HM10-500 PROFILE 1000 vs MR raw 540 normalization fix ([RC #25](https://github.com/rafaaelalves/FS25_RealismCompatibility/pull/25)). Source/CI and selected singleplayer scenarios were validated; a real multiplayer session is **not validated**.
+**Singleplayer with native PTO and recoverable terrain.** PTO V1.6 is available on the development baseline. Terrain is disabled on `main`. The experimental ZIP is for disposable copies only. The public version will offer terrain separately in each career after a backup warning. This control is planned.
 
-**Current normal-play module settings:** `PTOControl=true`, `TerrainDeformation=false`, verbose/performance diagnostics disabled. Terrain's registration/bootstrap is inert while disabled, so the stable PTO build cannot create new research ruts. Experimental terrain branches require separate explicit opt-in and should not be used as the everyday `main` ZIP.
-
-The repository mod version remains `0.0.1.0` (active development); PTO `V1.6` is a functional milestone. The validated wheel-based terrain baseline exists in the repository, **not a completed production deformation/recovery module**. Its next acceptance gate is repeated-pass rut recovery followed by a traversable seedbed and ordinary soil-yield restraint.
-
-**What's next:** [current roadmap and ownership](docs/project/ROADMAP.md), [post-PTO-V1.6 priority review](docs/project/2026-10-13-POST-PTO-V16-ROADMAP-REVIEW.md) and [current handoff](docs/project/CURRENT_HANDOFF.md). The old `feat/terrain-distance-response-v7` instructions farther below are historical research checkout examples, **not the present active development branch**.
-
-Start here:
-1. `docs/project/CURRENT_HANDOFF.md` — exact active development handoff.
-2. `docs/project/PROJECT_STATUS.md` — current state and completion blockers.
-3. `docs/project/OWNERSHIP.md` — normative phenomenon ownership.
-4. `docs/project/ARCHITECTURE.md` — boundaries and module rules.
-5. `docs/project/ROADMAP.md` — capability roadmap.
+Start with the [current status and tested versions](docs/project/PROJECT_STATUS.md), the [next field check](docs/project/CURRENT_HANDOFF.md) and the [release plan in Portuguese](docs/superpowers/plans/2026-12-17-re-singleplayer.md). Use the [ownership matrix](docs/project/OWNERSHIP.md) and [architecture](docs/project/ARCHITECTURE.md) for integration decisions. The [roadmap](docs/project/ROADMAP.md) separates launch requirements from later research.
 
 ## Relationship with RealismCompatibility
 
@@ -112,18 +101,6 @@ git switch <branch-name>
 git pull --ff-only origin <branch-name>
 ```
 
-For an **older archived v7 terrain experiment (not current release)**:
-
-```bash
-git fetch origin --prune
-git switch --track origin/feat/terrain-distance-response-v7
-```
-
-If that branch already exists locally, use:
-
-```bash
-git switch feat/terrain-distance-response-v7
-git pull --ff-only origin feat/terrain-distance-response-v7
-```
+Use the [current handoff](docs/project/CURRENT_HANDOFF.md) to identify the terrain research revision. Old terrain ZIPs and their test commands belong to the dated notes.
 
 The `main` branch should remain a coherent, reviewable state. Runtime-test settings belong on focused branches and must be restored to safe production defaults before merge.
