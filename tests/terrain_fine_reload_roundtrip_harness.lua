@@ -48,8 +48,15 @@ end
 function getTerrainDataPlaneByName() return 9, 1 end
 function getDensityMapSize() return 16384 end
 function getTerrainDetailNumChannels() return 6 end
-function getDensityAtWorldPos(_, x, _, z) return raw[at(x,z)] or 96 end
-function getTerrainHeightAtWorldPos(_, x, _, z) return 50 + x/100 + z/200 end
+local rawReads, mainReads = {}, {}
+function getDensityAtWorldPos(_, x, _, z)
+    rawReads[at(x,z)] = true
+    return raw[at(x,z)] or 96
+end
+function getTerrainHeightAtWorldPos(_, x, _, z)
+    mainReads[at(x,z)] = true
+    return 50 + x/100 + z/200
+end
 DensityCoordType = {POINT_POINT_POINT=1}
 DensityMapModifier = {}
 function DensityMapModifier.new(_, first, width)
@@ -150,6 +157,14 @@ local function tick(ms)
     mission.time = ms
     Replay.update()
 end
+local function verifySettlingTick(ms)
+    rawReads, mainReads = {}, {}
+    tick(ms)
+    for _, cell in ipairs(clean) do
+        local id = key(cell.ix, cell.iz)
+        assert(rawReads[id] and mainReads[id], "missing raw or MAIN readback at "..ms.." ms")
+    end
+end
 assert(Trial:consoleCommand("fineRawRoundTrip", "COPY"):find("FINE_RAW_ROUNDTRIP_ARMED"))
 tick(499)
 assert(#writes == 0)
@@ -158,16 +173,16 @@ tick(500)
 local target = key(10290,11208)
 assert(#writes == 1 and writes[1].id == target)
 assert(writes[1].before == 96 and writes[1].after == 91)
-tick(600)
-tick(700)
+verifySettlingTick(600)
+verifySettlingTick(700)
 assert(#writes == 1 and Replay.status() == "SETTLING")
-tick(800)
+verifySettlingTick(800)
 assert(#writes == 2 and writes[2].id == target, "must restore exactly the selected cell")
 assert(writes[2].before == 91 and writes[2].after == 96)
-tick(900)
-tick(1000)
+verifySettlingTick(900)
+verifySettlingTick(1000)
 assert(Replay.status() == "RESTORE_SETTLING")
-tick(1100)
+verifySettlingTick(1100)
 assert(Replay.status() == "PASS_RAW_ROUNDTRIP_PHYSICAL_UNVERIFIED")
 assert(not RealismExtensionsTerrainRuntime.nativeDamageQuarantined)
 for _, entry in ipairs({rejected, eligible}) do
