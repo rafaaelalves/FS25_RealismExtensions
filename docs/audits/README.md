@@ -21,3 +21,8 @@ Never infer an absorption decision from feature similarity alone.
 - [Alive Terrain 1.0.0.0](alive-terrain/2026-12-16-alive-terrain-1000.md) — study; do not install beside current owners.
 - [New Foliage 0.3.0.0](new-foliage/2026-12-16-new-foliage-0300.md) — optional map/content expansion, disposable save first.
 - [Manual Coupling 1.0.0.0](manual-coupling/2026-12-16-manual-coupling-1000.md) — third mutually exclusive coupling stack, not recommended.
+
+## Candidate mod triage — 2026-12-17
+
+- [Alive Terrain 1.0.0.0 (same-version update)](alive-terrain/2026-12-17-alive-terrain-1000-same-version-update.md) — independent recovery/winch study; terrain unchanged.
+- [ProMechanic 1.0.0.0](pro-mechanic/2026-12-17-pro-mechanic-1000.md) — study physical workshop; do not install alongside RMS/MR/WR/Reifen/Mud owners.
