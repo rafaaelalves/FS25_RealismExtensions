@@ -17,3 +17,10 @@ This candidate consolidates the changes since the last live-tested #2120. It is 
 - Partial tillage reduces only eligible worked MAIN references, leaves untreated strip intact. No stale wheel demand after reload. Retained FINE observations carried forward; lost raw values diagnosed but not automatically restored.
 - Actual wheel contact and appearance, native FINE restore behavior and frame cost require live evidence. A quiet high-certainty witness may not be captured in one session; don't classify this as automatic native write proof.
 - Do not promote or enable production by CI alone. Production profile remains separate, including explicit decision on FINE write feature. No assumption that visual decals are FINE or that a MAIN ray proves wheel contact.
+
+
+## 17-Dec-2026 — build correction and actual RC baseline
+
+The operator reports RC 0.2.0.15 installed. Keep it unchanged for the consolidated terrain comparison; RC PR66 has since advanced to 0.2.0.16 (RMS beta.5 arbitration), which is a separate live acceptance stream. The 0.2.0.15 source at dd2dc83a has provider API/wheel-context 2/2, supported by this RE branch; exact installed ZIP and active specialist versions still need the next boot log. Do not assume RMS beta.5 compatibility on 0.2.0.15. Keep stock WR, do not activate used-wheel transfer, and defer optional candidate mods (Alive Terrain, Manual Coupling, ProMechanic, New Foliage) until this test is complete. Preserve WWR as research only; MAIN/FINE separation remains necessary.
+
+CI #2152/#2153 stopped at the PTO release gate because the explicit experimental channel was renamed without updating its two dependent harnesses. Correct their exact expected channel (production still requires nil and disabled terrain). All 101 top-level harnesses and Lua syntax passed locally with liblua 5.4 on the exact branch source and these two test edits; actual ZIP workflow and GIANTS live acceptance are separate gates. No runtime/config or production-main change in this correction.
