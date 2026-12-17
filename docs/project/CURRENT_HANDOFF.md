@@ -2,6 +2,10 @@
 
 **Resume entry point:** [TERRAIN_RESUME.md](TERRAIN_RESUME.md). The sections below are dated evidence/history, not independently current task instructions.
 
+## 17-Dec-2026 — passive FINE persistence diagnosis
+
+#2154 live test had duplicate pasted COPY token; MAIN remained OFF, prior eight paid/partial observations still verified, FINE archive empty. User reported lost visible ruts and wheels again sinking on reload. Actual RC 0.2.0.16 + RMS beta.5. Decouple bounded read-only owned-field FINE capture from MAIN COPY authorization (experimental SHADOW opt-in). Add passiveMarked/copyMarked/codeChanged and bounded raw cell deltas; no native replay or permissions change. All 101 local harnesses pass. Next test needs only a fresh wet owned-field wheel path, one save, and one stationary reload before driving; no MAIN command. See [passive FINE persistence diagnosis](../tests/2026-12-17-passive-fine-persistence.md).
+
 ## 15-Dec-2026 — integrated copied-save playtest candidate
 
 #2150/#2151 green at 61c42cf; 30 settled DOWN (three 10q vertices) and standard-profile recovery. No increase beyond 4% / ten q before live acceptance. Consolidate release channel terrain-integrated-playtest, no production enablement or version claim. Add read-only reTerrainTrial validation summary (pair, authority, paid/partial/completed/unknown counts, max paid depth, MAIN and FINE counters). Normal career logging: full status at most every 30s, compact progress every 5s, transient waiting logs every 10s; verbose restores per-progress detail. Save boundary may permit rearm with leased pilot only before next native setter, all other observers parked, exact journal count and no pending/unsettled footprints; same paired promotion guard; handoff remains parked-only. Never rearm an unconfirmed edit. Test harness verifies boundary/refusals. See [consolidated terrain playtest](../tests/2026-12-15-consolidated-terrain-playtest.md). FINE observation only; isolated replay remains explicit, not automatic. Actual visual persistence, clipping/wheel contact and real FPS remain open. RC/PTO/main unchanged.

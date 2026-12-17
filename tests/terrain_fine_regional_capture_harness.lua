@@ -84,7 +84,7 @@ for i=1,200 do
     m.time=m.time+16;local before=reads;R.update();assert(reads-before<=R.READ_BUDGET)
     if not s.loaded then break end
 end
-assert(not s.loaded and s.stats.changed==saved and s.stats.flagChanged==saved and s.count==0)
+assert(not s.loaded and s.stats.changed==saved and s.stats.flagChanged==saved and s.stats.codeChanged==saved and s.count==0)
 pair="other";assert(not R.load(info));pair="pair-next"
 local field="fineRegional.tile(0)#raw";local old=d[field];d[field]=string.rep("ff",64)
 assert(not R.load(info));d[field]=old
@@ -117,4 +117,65 @@ R.WORK_BUDGET_PER_TICK=0;m.time=m.time+16
 R.observeWork({physicallyWorking=true,processedArea=1,geometry={xs=0,zs=0,ux=1,uz=0,vx=0,vz=1}})
 assert(s.count==0 and s.pendingCount==0 and not s.loaded and s.stats.workBudgetFallback==1)
 R.reset()
+-- Natural gameplay can preserve diagnostic raw observations even if
+-- the operator failed to authorize MAIN. Only the controlled vehicle
+-- on its owned parcel can mark passive observations.
+A.copySession=nil
+A.active=function()return false end
+A.COPY_LOCAL_RADIUS_M=30
+local controlled,foreign={},{}
+g_localPlayer={getCurrentVehicle=function()return controlled end}
+local scopeCalls=0
+local parcelOK=true
+A.makeLocalScope=function(mission,radius)
+    scopeCalls=scopeCalls+1
+    assert(mission==m and radius==30)
+    if parcelOK then return scope end
+end
+RealismExtensionsConfig={modules={TerrainFineDensityResearch=true,
+    TerrainFineRegionalPassiveObservation=true,TerrainPermanentActuator="SHADOW"}}
+R.WORK_BUDGET_PER_TICK=8192
+reader.writeLowSix=function()error("passive observation must never write")end
+function reader:read(ix,iz)reads=reads+1;return rawByKey[ix..":"..iz] or 52 end
+function reader:readRaw(ix,iz)return rawByKey[ix..":"..iz] or 52 end
+rawByKey={}
+assert(R.start(reader))
+local function passive(vehicle)return R.observe(c,f,0,0,.5,0,p,vehicle)end
+assert(passive(foreign)==0)
+assert(passive(controlled)>0 and scopeCalls==1)
+assert(R.active.stats.passiveMarked>0 and R.active.stats.copyMarked==0)
+m.time=m.time+16;parcelOK=false
+assert(passive(controlled)==0)
+m.time=m.time+16;parcelOK=true
+RealismExtensionsConfig.modules.TerrainFineRegionalPassiveObservation=false
+assert(passive(controlled)==0)
+RealismExtensionsConfig.modules.TerrainFineRegionalPassiveObservation=true
+RealismExtensionsConfig.modules.TerrainPermanentActuator="NATIVE"
+assert(passive(controlled)==0)
+RealismExtensionsConfig.modules.TerrainPermanentActuator="SHADOW"
+A.copySession={continuous=false,mission=m,scope=scope}
+assert(passive(controlled)==0)
+A.copySession=nil
+A.active=function()return true end
+assert(passive(controlled)==0)
+A.active=function()return false end
+-- Ownership changes after marking: no native reads from another farm.
+g_farmlandManager.getFarmlandOwner=function()return 2 end
+m.time=m.time+3000
+local before=reads;R.update();assert(reads==before)
+g_farmlandManager.getFarmlandOwner=function()return 1 end
+m.time=m.time+16;assert(passive(controlled)>0)
+for i=1,60 do m.time=m.time+100;R.update() end
+assert(R.active.stats.recorded>0)
+pair="passive"
+local ok3,n3=R.save(info,pair)
+assert(ok3 and n3>0)
+assert(R.start(reader));assert(R.load(info))
+function reader:read(ix,iz)reads=reads+1;return 32 end
+for i=1,200 do m.time=m.time+16;R.update();if not R.active.loaded then break end end
+assert(not R.active.loaded and R.active.stats.changed==n3 and R.active.stats.codeChanged==n3
+    and R.active.stats.flagChanged==0 and R.active.count==0)
+assert(not A.copySession)
+R.reset()
+print("FINE passive capture without MAIN authorization, ownership recheck, same-flag low-six reload changes: OK")
 print("FINE sparse regional capture: measured path, bounded reads, local work invalidation, paired compact archive and reload comparison: OK")

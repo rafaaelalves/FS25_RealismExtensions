@@ -299,6 +299,12 @@ function Trial:consoleCommand(action,confirmation,extraConfirmation)
         local ran,ok,why=pcall(fine.arm,confirmation)
         return speak(ran and why or ("FINE_REPLAY_REFUSED "..tostring(ok)))
     elseif action=="careerplaytest" or action=="careerplayteststrong" then
+        -- GIANTS can pass a duplicated paste as COPYreTerrainTrial.
+        -- Never silently normalize malformed write consent or probe hooks.
+        local q=tonumber(confirmation)
+        if extraConfirmation~="COPY" or not finite(q) or q<0.003 or q>0.006 then
+            return speak("PLAYTEST_EXACT_Q_AND_COPY_REQUIRED; no write authorized; type the command once, end with COPY")
+        end
         local core=RealismExtensionsCore
         if not career or not core or core.geometryJournalLoadAttempted~=true or core.terrainCareerAdmissionFailed
             or not Trial.isSinglePlayer() then return speak("CAREER PLAYTEST CONTEXT_REQUIRED") end

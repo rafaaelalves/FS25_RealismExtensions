@@ -58,9 +58,11 @@ RealismExtensionsConfig = {
     },
     modules = {
         -- Read-only discovery/witness in this experimental branch.
-        -- Regional capture additionally requires authorized continuous COPY.
+        -- Passive regional capture on owned soil is independent of MAIN COPY
+        -- authorization. It records raw observations, never restores geometry.
         -- Native FINE replay remains a separate explicit one-cell trial.
         TerrainFineDensityResearch = true,
+        TerrainFineRegionalPassiveObservation = true,
         PTOControl = true,
         TerrainDeformation = true,
         -- OBSERVATION ONLY: record the native fine wheel-displacement

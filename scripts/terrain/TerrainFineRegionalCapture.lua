@@ -33,6 +33,37 @@ local function copyScope(s)
         or c.scope.manager~=g_farmlandManager or c.scope.mission~=s.reader.mission then return nil end
     return c.scope
 end
+-- Passive sampling is independent of MAIN authority. No scope from this
+-- path is passed to a native writer. Reuse only the parcel identity of
+-- the CURRENT controlled vehicle, with exact per-cell owner rechecks
+-- before the bounded native read and again at save.
+local function passiveScope(s,vehicle)
+    local cfg=RealismExtensionsConfig and RealismExtensionsConfig.modules
+    local A=RealismExtensionsTerrainCareerMainAdmission
+    local replay=RealismExtensionsTerrainFineDensityReplay
+    if not cfg or cfg.TerrainFineDensityResearch~=true
+        or cfg.TerrainFineRegionalPassiveObservation~=true
+        or cfg.TerrainPermanentActuator~="SHADOW"
+        or not A or type(A.makeLocalScope)~="function" or A.copySession
+        or (A.active and A.active()) or (replay and replay.active()) then return nil end
+    local now=s.reader.mission.time
+    if not finite(now) then return nil end
+    if s.passiveTick~=now then
+        s.passiveTick=now;s.passiveVehicle=nil;s.passiveScope=nil
+        local player=g_localPlayer
+        if player and type(player.getCurrentVehicle)=="function" then
+            local ok,v=pcall(player.getCurrentVehicle,player)
+            if ok and v then
+                s.passiveVehicle=v
+                local scope=A.makeLocalScope(s.reader.mission,A.COPY_LOCAL_RADIUS_M)
+                if scope and scope.manager==g_farmlandManager and scope.mission==s.reader.mission then
+                    s.passiveScope=scope
+                end
+            end
+        end
+    end
+    if vehicle~=nil and vehicle==s.passiveVehicle then return s.passiveScope end
+end
 local function owned(s,scope,x,z)
     if not scope or scope.manager~=g_farmlandManager or scope.mission~=s.reader.mission then return false end
     local ok,v=pcall(function()
@@ -74,7 +105,7 @@ local function slotCoords(t,slot)
 end
 local function stats()
     return {marked=0,read=0,recorded=0,capacity=0,expired=0,workDropped=0,
-        workUnknown=0,workCellsDropped=0,workBudgetFallback=0,saveDropped=0,loaded=0,retained=0,changed=0,flagChanged=0,readFailed=0,carried=0,loadSuperseded=0,earlySaveCarried=0}
+        workUnknown=0,workCellsDropped=0,workBudgetFallback=0,saveDropped=0,loaded=0,retained=0,changed=0,flagChanged=0,codeChanged=0,passiveMarked=0,copyMarked=0,readFailed=0,carried=0,loadSuperseded=0,earlySaveCarried=0}
 end
 function R.reset()R.active=nil end
 function R.start(reader)
@@ -104,7 +135,7 @@ end
 -- Geometry from the already accepted wheel path, not a claim of exact
 -- native contact or of a physical rut. Record only measured continuous
 -- segments, with actual support dimensions and a bounded local mask.
-function R.observe(context,footprint,lastX,lastZ,x,z,continuity)
+function R.observe(context,footprint,lastX,lastZ,x,z,continuity,vehicle)
     local s=R.active
     if not current(s) or not continuity or continuity.state~="CONTINUOUS"
         or not continuity.pathContinuous or not continuity.completeCoverage
@@ -112,6 +143,8 @@ function R.observe(context,footprint,lastX,lastZ,x,z,continuity)
         or context.hardFrozen~=false or not finite(context.physicalGroundWetness)
         or context.physicalGroundWetness<0.5 then return 0 end
     local scope=copyScope(s)
+    local passive=scope==nil
+    if passive then scope=passiveScope(s,vehicle) end
     if not scope then return 0 end
     local r=s.reader
     local now=r.mission.time
@@ -164,6 +197,8 @@ function R.observe(context,footprint,lastX,lastZ,x,z,continuity)
         end
     end end
     s.stats.marked=s.stats.marked+marked
+    if passive then s.stats.passiveMarked=s.stats.passiveMarked+marked
+    else s.stats.copyMarked=s.stats.copyMarked+marked end
     return marked
 end
 -- Broad-phase bounds plus separating axes of the work parallelogram.
@@ -339,6 +374,14 @@ local function compareLoaded(s,budget)
                         if currentOwner(s,ix,iz) then put(s,t,slot,old,true) end
                     elseif integer(raw,0,127) then
                         s.stats.changed=s.stats.changed+1
+                        if raw%64~=old%64 then s.stats.codeChanged=s.stats.codeChanged+1 end
+                        -- At most eight exact cells per load, never interpret
+                        -- raw values as metres or assume 32 is neutral.
+                        if s.stats.changed<=8 then
+                            local x,z=world(s,ix,iz)
+                            print(string.format("RE FineRegional | CELL_RELOAD ix=%d iz=%d x=%.3f z=%.3f raw=%d->%d low6=%d->%d OBSERVATION_ONLY",
+                                ix,iz,x,z,old,raw,old%64,raw%64))
+                        end
                         if math.floor(raw/64)~=math.floor(old/64) then s.stats.flagChanged=s.stats.flagChanged+1 end
                     else s.stats.readFailed=s.stats.readFailed+1 end
                     -- Only confirmed retained cells enter the live archive.
@@ -535,7 +578,7 @@ function R.summary()
     local s=R.active
     if not s then return "OFF" end
     local t=s.stats
-    return string.format("tiles=%d pending=%d marked=%d reads=%d recorded=%d capacity=%d expired=%d workDropped=%d workCellsDropped=%d workUnknown=%d workBudgetFallback=%d saveDropped=%d loaded=%d retained=%d carried=%d earlySaveCarried=%d loadSuperseded=%d changed=%d flagChanged=%d readFailed=%d",
-        s.count,s.pendingCount,t.marked,t.read,t.recorded,t.capacity,t.expired,t.workDropped,t.workCellsDropped,t.workUnknown,t.workBudgetFallback,t.saveDropped,t.loaded,t.retained,t.carried,t.earlySaveCarried,t.loadSuperseded,t.changed,t.flagChanged,t.readFailed)
+    return string.format("tiles=%d pending=%d marked=%d reads=%d recorded=%d capacity=%d expired=%d workDropped=%d workCellsDropped=%d workUnknown=%d workBudgetFallback=%d saveDropped=%d loaded=%d retained=%d carried=%d earlySaveCarried=%d loadSuperseded=%d changed=%d flagChanged=%d codeChanged=%d passiveMarked=%d copyMarked=%d readFailed=%d",
+        s.count,s.pendingCount,t.marked,t.read,t.recorded,t.capacity,t.expired,t.workDropped,t.workCellsDropped,t.workUnknown,t.workBudgetFallback,t.saveDropped,t.loaded,t.retained,t.carried,t.earlySaveCarried,t.loadSuperseded,t.changed,t.flagChanged,t.codeChanged,t.passiveMarked,t.copyMarked,t.readFailed)
 end
 return R
