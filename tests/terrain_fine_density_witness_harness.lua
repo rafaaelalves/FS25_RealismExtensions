@@ -58,7 +58,7 @@ RealismExtensionsTerrainPassTracker={started=0}
 values["32:32"]={raw=96,main=50,ray=50}
 assert(W.start(reader));assert(W.load(info))
 local r=W.active.loaded[1].result
-assert(r.lost==1 and r.rayLost==1 and #r.candidates==1)
+assert(r.lost==1 and r.rayLost==1 and #r.candidates==1 and #r.rawCandidates==1)
 local p=assert(W.replayPlan());assert(#p==1 and p[1].cells[1].targetRaw==84 and not p[1].authorizesNativeWrite)
 -- Current different code, high-bit edit, or MAIN change must win.
 values["32:32"]={raw=90,main=50,ray=49.99};assert(#W.replayPlan()==0)
@@ -74,7 +74,24 @@ RealismExtensionsTerrainPassTracker.started=1;assert(#W.replayPlan()==0)
 local mixed={ix=32,iz=32,quiet=false,cells=W.active.loaded[1].patch.cells}
 local actual={}
 for i,c in ipairs(mixed.cells) do actual[i]={raw=c.before,main=c.mainBefore,ray=c.rayBefore} end
-assert(#W.comparePatch(mixed,actual).candidates==0)
+assert(#W.comparePatch(mixed,actual).candidates==0 and #W.comparePatch(mixed,actual).rawCandidates==0)
+local clean={ix=32,iz=32,quiet=true,cells=mixed.cells}
+for _,c in ipairs(actual) do c.ray=nil end
+local rawReport=W.comparePatch(clean,actual)
+assert(#rawReport.candidates==0 and #rawReport.rawCandidates==1)
+actual[1].raw=90
+assert(#W.comparePatch(clean,actual).rawCandidates==0)
+actual[1].raw=96;actual[1].main=50.01
+assert(#W.comparePatch(clean,actual).rawCandidates==0)
+actual[1].main=50
+-- Raw candidates survive only an exact unchanged reload envelope.
+RealismExtensionsTerrainPassTracker.started=0
+local oldRay=RealismExtensionsTerrainWheelCollisionProbe.sampleDisplacementRay
+RealismExtensionsTerrainWheelCollisionProbe.sampleDisplacementRay=function()return nil end
+assert(W.load(info));assert(#W.replayPlan()==0 and #W.replayPlan(true)==1)
+values["32:32"]={raw=90,main=50};assert(#W.replayPlan(true)==0)
+values["32:32"]={raw=96,main=50,ray=50}
+RealismExtensionsTerrainWheelCollisionProbe.sampleDisplacementRay=oldRay
 -- No reuse across a mismatched MAIN pair, corrupted data, or wrong map.
 pair="pair2";assert(not W.load(info));pair="pair1"
 local field="fineWitness.patch(0).cell(12)#after";local old=data[field];data[field]=83

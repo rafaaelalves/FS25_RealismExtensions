@@ -1,10 +1,12 @@
 -- Explicit one-cell native FINE replay experiment, never production.
 -- Current code/ray must equal the earlier natural baseline; exact saved
 -- code is replayed, not an inferred depth. Collision must settle to the
--- observed saved ray independently. Failure disarms all RE native edits.
+-- observed saved ray independently for physical replay. Separate raw-only
+-- round trip restores the original word and makes no physical claim.
+-- Failure disarms all RE native edits.
 RealismExtensionsTerrainFineDensityReplay={}
 local R=RealismExtensionsTerrainFineDensityReplay
-R.VERSION=1
+R.VERSION=2
 local function finite(v)return type(v)=="number" and v==v and math.abs(v)<math.huge end
 local function log(msg)print("RE FineReplay | "..msg.." COPY_RESEARCH_ONLY")end
 function R.active()return R.trial~=nil end
@@ -67,11 +69,25 @@ local function patchMatch(t,after)
             return false,"RAW_OR_MAIN_CHANGED:"..i
         end
     end
+    if t.rawOnly then
+        -- Ray evidence is optional for the raw experiment only. If a ray
+        -- was available at baseline, returning to baseline must restore it.
+        if not after then
+            for i,c in ipairs(actual) do
+                local b=t.baseline[i]
+                if finite(b.ray) and (not finite(c.ray) or math.abs(c.ray-b.ray)>0.00005) then
+                    return true,false
+                end
+            end
+        end
+        return true,true
+    end
     local target=actual[t.cell.index]
     local ray=after and t.cell.targetRay or t.cell.beforeRay
     return true,finite(target.ray) and math.abs(target.ray-ray)<=0.00005
 end
-function R.arm(confirmation)
+function R.arm(confirmation,rawOnly)
+    rawOnly=rawOnly==true
     if confirmation~="COPY" or R.trial or R.usedMission==g_currentMission then return false,"COPY_AND_UNUSED_REQUIRED" end
     local W,A=RealismExtensionsTerrainFineDensityWitness,RealismExtensionsTerrainCareerMainAdmission
     local s=W and W.active
@@ -81,9 +97,15 @@ function R.arm(confirmation)
     if not s or not m or not j or not A or not s.reader.writeLowSix then return false,"FINE_WITNESS_REQUIRED" end
     local scope,why=A.makeLocalScope(m,30)
     if not scope then return false,why end
-    local plans,why=W.replayPlan()
+    local plans,why=W.replayPlan(rawOnly)
     if not plans then return false,why end
+    local F=RealismExtensionsTerrainRegionalPreflight
+    local counts=counters()
+    if not F or not counts then return false,"NATIVE_GUARD" end
+    local context=F.runtimeContext(rt,counts.t.getDiagnostics())
+    if not context.contactClear then return false,"CONTACT_OBSERVER_REQUIRED" end
     local best
+    local nearBlocked=false
     for _,plan in ipairs(plans) do
         local patch
         for _,e in ipairs(s.loaded) do if e.patch.ix==plan.ix and e.patch.iz==plan.iz then patch=e.patch;break end end
@@ -93,27 +115,32 @@ function R.arm(confirmation)
                 if raw==cell.expectedRaw and finite(x) and finite(z) then
                     local mx,mz=math.floor(x/j.unitM+0.5),math.floor(z/j.unitM+0.5)
                     local distance=(scope.x-x)^2+(scope.z-z)^2
-                    if A.scopeAllows(scope,mx,mz,j.unitM) and (not best or distance<best.distance) then
-                        best={cell=cell,patch=patch,x=x,z=z,mx=mx,mz=mz,distance=distance}
+                    if A.scopeAllows(scope,mx,mz,j.unitM) then
+                        if not context.contactClear(x,z,math.max(6*j.unitM,5*s.reader.step),m.time) then
+                            nearBlocked=true
+                        elseif not best or distance<best.distance then
+                            best={cell=cell,patch=patch,x=x,z=z,mx=mx,mz=mz,distance=distance}
+                        end
                     end
                 end
             end
         end
     end
-    if not best then return false,"NO_LOCAL_LOST_FINE_CELL" end
+    if not best then return false,nearBlocked and "LOCAL_CELL_CONTACT_BLOCKED" or "NO_LOCAL_LOST_FINE_CELL" end
     local t=best
+    t.rawOnly=rawOnly
     t.mission=m;t.info=m.missionInfo;t.dir=t.info.savegameDirectory;t.reader=s.reader;t.witness=s
-    t.rt=rt;t.j=j;t.scope=scope;t.counts=counters();t.last=m.time;t.started=m.time;t.state="CLEAR_INTERVAL"
+    t.rt=rt;t.j=j;t.scope=scope;t.counts=counts;t.last=m.time;t.started=m.time;t.state="CLEAR_INTERVAL"
     if not t.counts or not guard(t) then return false,"NATIVE_GUARD" end
     local actual=W.readPatch(t.reader,t.patch)
     local report=W.comparePatch(t.patch,actual)
     local eligible=false
-    for _,c in ipairs(report and report.candidates or {}) do if c.index==t.cell.index then eligible=true end end
+    for _,c in ipairs(report and (rawOnly and report.rawCandidates or report.candidates) or {}) do if c.index==t.cell.index then eligible=true end end
     if not eligible then return false,"REFERENCE_CHANGED" end
     t.baseline=actual
     R.trial=t
-    log(string.format("ARMED cell=%d:%d raw=%d->%d world=(%.3f,%.3f)",t.cell.ix,t.cell.iz,t.cell.expectedRaw,t.cell.targetRaw,t.x,t.z))
-    return true,"FINE_REPLAY_ARMED"
+    log(string.format("ARMED mode=%s cell=%d:%d raw=%d->%d world=(%.3f,%.3f)",rawOnly and "RAW_ROUNDTRIP" or "PHYSICAL_REPLAY",t.cell.ix,t.cell.iz,t.cell.expectedRaw,t.cell.targetRaw,t.x,t.z))
+    return true,rawOnly and "FINE_RAW_ROUNDTRIP_ARMED" or "FINE_REPLAY_ARMED"
 end
 function R.update()
     local t=R.trial
@@ -135,14 +162,26 @@ function R.update()
         t.state="SETTLING";t.writeTime=now;t.lastScan=now;t.agreements=0
         return
     end
-    if now-t.writeTime>5000 then return R.abort("DISPLACEMENT_RAY_TIMEOUT") end
+    if now-t.writeTime>5000 then return R.abort(t.rawOnly and "RAW_ROUNDTRIP_TIMEOUT" or "DISPLACEMENT_RAY_TIMEOUT") end
     if now-t.lastScan<100 then return end
     t.lastScan=now
-    local ok,aligned=patchMatch(t,true)
+    local ok,aligned=patchMatch(t,t.state~="RESTORE_SETTLING")
     if not ok then return R.abort(aligned) end
     if aligned then t.agreements=t.agreements+1 else t.agreements=0 end
     if t.agreements>=3 then
         if not guard(t) then return R.abort("FINAL_GUARD") end
+        if t.rawOnly then
+            if t.state=="SETTLING" then
+                log("RAW_SET_VERIFIED; restoring baseline")
+                local wrote,why=t.reader:writeLowSix(t.cell.ix,t.cell.iz,t.cell.targetRaw,t.cell.expectedRaw)
+                if not wrote then return R.abort("RAW_RESTORE_"..tostring(why)) end
+                t.state="RESTORE_SETTLING";t.writeTime=now;t.lastScan=now;t.agreements=0
+                return
+            end
+            R.trial=nil;R.last="PASS_RAW_ROUNDTRIP_PHYSICAL_UNVERIFIED"
+            log(R.last.." original 25-cell raw/MAIN envelope restored; no persistence or collision claim")
+            return true,R.last
+        end
         R.trial=nil;R.last="PASS_RAW_AND_DISPLACEMENT_RAY"
         log(R.last.." one cell; wheel collision and visual appearance still unverified")
         return true,R.last

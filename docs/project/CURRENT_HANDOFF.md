@@ -2,6 +2,10 @@
 
 **Resume entry point:** [TERRAIN_RESUME.md](TERRAIN_RESUME.md). The sections below are dated evidence/history, not independently current task instructions.
 
+## 17-Dec-2026 — confirmed raw FINE loss, isolated reversible setter test
+
+Later #2154 logs: 28 observed changed raw cells returned exactly to pre-pass codes across reload, no retained changed cells; clean 14-cell patch x=262.5625 z=377.0625, second patch has 11 conflicts and must not be used. MAIN pair preserved, no displacement ray evidence. Supersedes the need to repeat the passive route solely to prove raw loss. Explicit fineRawRoundTrip COPY tests one existing candidate and restores its exact baseline, never authorizes physical replay or production. Use untouched copied save, do not save again, no MAIN. All 101 local harnesses pass. See [raw loss and reversible setter test](../tests/2026-12-17-fine-raw-loss-roundtrip.md).
+
 ## 17-Dec-2026 — passive FINE persistence diagnosis
 
 #2154 live test had duplicate pasted COPY token; MAIN remained OFF, prior eight paid/partial observations still verified, FINE archive empty. User reported lost visible ruts and wheels again sinking on reload. Actual RC 0.2.0.16 + RMS beta.5. Decouple bounded read-only owned-field FINE capture from MAIN COPY authorization (experimental SHADOW opt-in). Add passiveMarked/copyMarked/codeChanged and bounded raw cell deltas; no native replay or permissions change. All 101 local harnesses pass. Next test needs only a fresh wet owned-field wheel path, one save, and one stationary reload before driving; no MAIN command. See [passive FINE persistence diagnosis](../tests/2026-12-17-passive-fine-persistence.md).

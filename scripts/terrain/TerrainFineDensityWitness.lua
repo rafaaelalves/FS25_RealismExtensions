@@ -107,7 +107,7 @@ end
 function W.comparePatch(p,actual)
     if not actual or #actual~=25 then return nil,"PATCH_UNAVAILABLE" end
     local r={retained=0,lost=0,conflict=0,mainChanged=0,flagChanged=0,rayRetained=0,
-        rayLost=0,candidates={},quiet=p.quiet}
+        rayLost=0,candidates={},rawCandidates={},quiet=p.quiet}
     local pure=p.quiet
     for i,c in ipairs(p.cells) do
         local a=actual[i]
@@ -120,6 +120,9 @@ function W.comparePatch(p,actual)
             if a.raw==c.after then r.retained=r.retained+1
             elseif a.raw==c.before then
                 r.lost=r.lost+1
+                -- Separate copied-save raw round trip, not a physical replay.
+                r.rawCandidates[#r.rawCandidates+1]={index=i,ix=c.ix,iz=c.iz,
+                    expectedRaw=c.before,targetRaw=c.after,main=c.mainAfter}
                 -- Candidate must have a real, independently observed
                 -- downward ray change. Never infer direction from code.
                 if c.rayBefore and c.rayAfter and c.rayBefore-c.rayAfter>=0.0005
@@ -134,7 +137,7 @@ function W.comparePatch(p,actual)
                 and math.abs(a.ray-c.rayBefore)<=0.00005 then r.rayLost=r.rayLost+1 end
         elseif a.raw~=c.after then r.conflict=r.conflict+1 end
     end
-    if not pure or r.conflict~=0 or r.mainChanged~=0 or r.flagChanged~=0 then r.candidates={} end
+    if not pure or r.conflict~=0 or r.mainChanged~=0 or r.flagChanged~=0 then r.candidates={};r.rawCandidates={} end
     return r
 end
 -- A save-time re-read prevents an earlier observation of a subsequently
@@ -289,15 +292,16 @@ function W.load(info)
         local r=W.comparePatch(p,actual)
         if r then
             s.loaded[#s.loaded+1]={patch=p,result=r,actual=actual}
-            log(string.format("RELOAD ix=%d iz=%d retained=%d lost=%d conflict=%d mainChanged=%d flagChanged=%d rayRetained=%d rayLost=%d replayCandidates=%d",
-                p.ix,p.iz,r.retained,r.lost,r.conflict,r.mainChanged,r.flagChanged,r.rayRetained,r.rayLost,#r.candidates))
+            log(string.format("RELOAD ix=%d iz=%d retained=%d lost=%d conflict=%d mainChanged=%d flagChanged=%d rayRetained=%d rayLost=%d replayCandidates=%d rawRoundTripCandidates=%d",
+                p.ix,p.iz,r.retained,r.lost,r.conflict,r.mainChanged,r.flagChanged,r.rayRetained,r.rayLost,#r.candidates,#r.rawCandidates))
         else log("RELOAD_UNAVAILABLE "..pointKey(p.ix,p.iz)) end
     end
     return true,#s.loaded
 end
 -- Read-only fresh replay plan. All native edits remain unarmed until
 -- an isolated low-six-bit setter and displacement collision proof exist.
-function W.replayPlan()
+function W.replayPlan(rawOnly)
+    local candidateKey=rawOnly==true and "rawCandidates" or "candidates"
     local s=W.active
     if not current(s) then return nil,"CONTEXT" end
     local P=RealismExtensionsTerrainPersistence
@@ -322,13 +326,13 @@ function W.replayPlan()
                 or (finite(b.ray) and math.abs(now.ray-b.ray)>0.00005) then unchanged=false end
         end
         local r=unchanged and W.comparePatch(entry.patch,actual)
-        if r and #r.candidates>0 then
+        if r and #r[candidateKey]>0 then
             local initial={}
-            for _,c in ipairs(entry.result.candidates) do initial[c.index]=true end
+            for _,c in ipairs(entry.result[candidateKey]) do initial[c.index]=true end
             local cells={}
-            for _,c in ipairs(r.candidates) do if initial[c.index] then cells[#cells+1]=c end end
+            for _,c in ipairs(r[candidateKey]) do if initial[c.index] then cells[#cells+1]=c end end
             if #cells>0 then plans[#plans+1]={ix=entry.patch.ix,iz=entry.patch.iz,cells=cells,
-                authorizesNativeWrite=false} end
+                authorizesNativeWrite=false,rawOnly=rawOnly==true} end
         end
     end
     return plans

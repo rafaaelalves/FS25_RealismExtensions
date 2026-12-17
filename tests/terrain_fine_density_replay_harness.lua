@@ -25,7 +25,7 @@ local cell={index=13,ix=32,iz=32,expectedRaw=96,targetRaw=84,beforeRay=50,target
 local s={reader=reader,loaded={{patch=patch}}}
 RealismExtensionsTerrainFineDensityWitness={active=s,
     replayPlan=function()return {{ix=32,iz=32,cells={cell}}} end,
-    comparePatch=function()return {candidates=raw==96 and {cell} or {}} end,
+    comparePatch=function()return {candidates=raw==96 and {cell} or {},rawCandidates=raw==96 and {cell} or {}} end,
     readPatch=function()
         local rows={}
         for i=1,25 do rows[i]={raw=i==13 and raw or 96,main=50,ray=i==13 and rayY or 50} end
@@ -64,3 +64,26 @@ assert(R.arm("COPY"));m.time=2500;R.update()
 assert(writes==2 and not R.active() and rt.nativeDamageQuarantined)
 assert(not R.arm("COPY"))
 print("FINE isolated native replay: explicit cell, high flag, clear interval, independent ray settlement and fail-closed: OK")
+
+-- Raw-only lane: no displacement ray is available, two exact writes,
+-- with every neighboring cell and MAIN value unchanged.
+R.reset();rt.nativeDamageQuarantined=nil;failFlag=false;raw=96;rayY=nil;m.time=3000
+local readPatch=RealismExtensionsTerrainFineDensityWitness.readPatch
+RealismExtensionsTerrainFineDensityWitness.readPatch=function()
+    local rows=readPatch()
+    for _,row in ipairs(rows) do row.ray=nil end
+    return rows
+end
+assert(R.arm("COPY",true))
+m.time=3500;R.update();assert(writes==3 and raw==84)
+for i=1,3 do m.time=3500+i*100;R.update()end
+assert(R.active() and R.status()=="RESTORE_SETTLING" and writes==4 and raw==96)
+for i=1,3 do m.time=3800+i*100;R.update()end
+assert(not R.active() and R.status()=="PASS_RAW_ROUNDTRIP_PHYSICAL_UNVERIFIED" and not rt.nativeDamageQuarantined)
+assert(not R.arm("COPY",true))
+-- Restoration is not attempted once an external observer changes.
+R.reset();m.time=5000;assert(R.arm("COPY",true))
+m.time=5500;R.update();assert(writes==5 and raw==84)
+q.stats.submissions=1;m.time=5600;R.update()
+assert(not R.active() and writes==5 and rt.nativeDamageQuarantined)
+print("FINE raw-only round trip: exact inverse, no ray claim and fail-closed: OK")
