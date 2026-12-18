@@ -3,7 +3,7 @@
 -- metres, collision, authorship, persistence, or authority to write.
 RealismExtensionsTerrainFineDensityProbe={}
 local P=RealismExtensionsTerrainFineDensityProbe
-P.VERSION=3
+P.VERSION=4
 local function finite(n)return type(n)=="number" and n==n and math.abs(n)<math.huge end
 local function integer(n,lo,hi)return finite(n) and n>=lo and n<=hi and n%1==0 end
 local function report(state,reason,extra)
@@ -50,21 +50,24 @@ function P.inspect(mission,terrain)
         if not ok or not integer(raw,0,127) then return nil end
         return raw,x,z
     end
-    function reader:read(ix,iz)
+    function reader:read(ix,iz,diag)
         if not integer(ix,0,res-1) or not integer(iz,0,res-1)
             or self.mission.terrainSize~=self.size
             or (self.mission.terrainRootNode~=nil and self.mission.terrainRootNode~=self.terrain) then return nil end
         local x=(ix+0.5)*step-self.size/2
         local z=(iz+0.5)*step-self.size/2
         local ok,raw=pcall(getDensityAtWorldPos,id,x,0,z)
+        if diag then diag.rawOK=ok;diag.raw=raw end
         if not ok or not integer(raw,0,127) then return nil end
         -- Independently verify local addressing, not just map centre.
         local inset=step*0.1
         local areaOK=pcall(modifier.setParallelogramWorldCoords,modifier,
             x-step/2+inset,z-step/2+inset,x+step/2-inset,z-step/2+inset,
             x-step/2+inset,z+step/2-inset,DensityCoordType.POINT_POINT_POINT)
+        if diag then diag.areaOK=areaOK end
         if not areaOK then return nil end
         local got,sum,area,total=pcall(modifier.executeGet,modifier)
+        if diag then diag.getOK=got;diag.getSum=sum;diag.getArea=area;diag.getTotal=total end
         if not got or sum~=raw%64 or area~=1 or (total~=nil and total~=1) then return nil end
         return raw,x,z
     end
@@ -80,10 +83,26 @@ function P.inspect(mission,terrain)
         if raw~=expected then return false,"PRE_RAW_CHANGED",false end
         -- read() just established the exact same one-cell modifier area.
         local ok,sum,area,total=pcall(modifier.executeSet,modifier,target%64)
-        local after=self:read(ix,iz)
-        if not ok or sum~=target%64 or area~=1 or (total~=nil and total~=1) or after~=target then
-            return false,"WRITE_OR_RAW_READBACK_UNVERIFIED",true
+        local diag={}
+        local after=self:read(ix,iz,diag)
+        -- GIANTS legacy density setters return the OLD density sum.
+        -- FS25's actual receipt has not been observed yet: recognize
+        -- either exact prior or target sum, but never rely on it as
+        -- proof of writing. Exact independent raw+modifier readback
+        -- and single-cell pixel counts remain required for both.
+        local receipt=ok and (sum==expected%64 and "PREVIOUS"
+            or sum==target%64 and "TARGET" or "UNKNOWN") or "EXCEPTION"
+        local function value(v)
+            return tostring(v):gsub("[%c]"," "):sub(1,160)
         end
+        print(string.format("RE FineSetter | cell=%d:%d before=%d target=%d setOK=%s setSum=%s setArea=%s setTotal=%s receipt=%s rawOK=%s raw=%s selectOK=%s getOK=%s getSum=%s getArea=%s getTotal=%s verifiedRaw=%s COPY_RESEARCH_ONLY",
+            ix,iz,expected,target,value(ok),value(sum),value(area),value(total),receipt,
+            value(diag.rawOK),value(diag.raw),value(diag.areaOK),value(diag.getOK),
+            value(diag.getSum),value(diag.getArea),value(diag.getTotal),value(after)))
+        if not ok then return false,"SET_EXCEPTION",true end
+        if area~=1 or (total~=nil and total~=1) then return false,"SET_PIXEL_COUNT_UNVERIFIED",true end
+        if after~=target then return false,"RAW_READBACK_UNVERIFIED",true end
+        if receipt=="UNKNOWN" then return false,"SET_RETURN_UNRECOGNIZED",true end
         return true,"CELL_WRITTEN",true
     end
     local mid=math.floor(res/2)

@@ -72,7 +72,8 @@ function DensityMapModifier.new(_, first, width)
             local before = raw[selected] or 96
             raw[selected] = before - before%64 + value
             writes[#writes+1] = {id=selected, before=before, after=raw[selected]}
-            return value, 1, 1
+            -- Legacy GIANTS density setters report the displaced (previous) sum.
+            return before%64, 1, 1
         end
     }
 end
@@ -194,3 +195,4 @@ end
 assert(Trial:consoleCommand("fineRawRoundTrip", "COPY"):find("COPY_AND_UNUSED_REQUIRED"))
 assert(not Replay.active() and #writes == 2)
 print("FINE reload: only the clean patch permits one reversible raw trial, no physical claim: OK")
+

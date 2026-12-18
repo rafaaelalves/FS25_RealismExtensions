@@ -2,6 +2,10 @@
 
 **Resume entry point:** [TERRAIN_RESUME.md](TERRAIN_RESUME.md). The sections below are dated evidence/history, not independently current task instructions.
 
+## 18-Dec-2026 — live FINE setter reached, ambiguous receipt/readback classified
+
+Live 4ca2114 (test/fine-reload-2026-12-17, # run 50149181368) confirms clean 14 and conflicting 14/11 on reload. Local COPY accepted ix10290:11210, raw32->0, x262.312 z377.312; previous ambiguous WRITE_OR_RAW_READBACK_UNVERIFIED after attempted setter, before inverse. Quit without observed save. No proof that write failed or succeeded. Retain strict single-cell and 25-cell settlement requirements, but recognize exact old OR new density sum only when independent full raw word + modifier and pixel counts confirm target. Log actual native return and each verification gate; no blind retry; copy-only. Adopt test branch ancestry (both additional integration-test commits) on experimental terrain feature; 103 local Lua harnesses pass including synthetic previous-sum reproduction of observed refusal. See [live setter receipt investigation](../tests/2026-12-18-fine-setter-receipt.md). Next: same untouched paired copied save, stationary tractor, fineRawRoundTrip COPY once, 10s, quit without save. No MAIN, RC, ModFixes or production changes. Physical/persistence proof still absent.
+
 ## 17-Dec-2026 — confirmed raw FINE loss, isolated reversible setter test
 
 Later #2154 logs: 28 observed changed raw cells returned exactly to pre-pass codes across reload, no retained changed cells; clean 14-cell patch x=262.5625 z=377.0625, second patch has 11 conflicts and must not be used. MAIN pair preserved, no displacement ray evidence. Supersedes the need to repeat the passive route solely to prove raw loss. Explicit fineRawRoundTrip COPY tests one existing candidate and restores its exact baseline, never authorizes physical replay or production. Use untouched copied save, do not save again, no MAIN. All 101 local harnesses pass. See [raw loss and reversible setter test](../tests/2026-12-17-fine-raw-loss-roundtrip.md).
