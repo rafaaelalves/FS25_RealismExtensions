@@ -1,4 +1,4 @@
-# Plano de implementação do RE para singleplayer
+# Plano de implementação do RE para o modo individual
 
 > **Para execução por agentes** — Usar `superpowers:executing-plans` ou `superpowers:subagent-driven-development` por tarefa. Marcar cada verificação concluída com `[x]`.
 
@@ -11,7 +11,7 @@
 ## Restrições globais
 
 - [#63](https://github.com/rafaaelalves/FS25_RealismExtensions/issues/63) e [#59](https://github.com/rafaaelalves/FS25_RealismExtensions/issues/59) orientam o aceite em campo. Não liberar uma versão apenas com TDP. Multiplayer fica fora.
-- Base de engenharia para tarefas 1–3 em `feat/terrain-native-transaction-v1-2026-10-23@48beecc`. Os arquivos experimentais citados abaixo só existem nesse ramo. Base de distribuição em `main@6ada949`. Reconfirmar os SHAs antes de integrar. [#64](https://github.com/rafaaelalves/FS25_RealismExtensions/pull/64) é pesquisa e [#86](https://github.com/rafaaelalves/FS25_RealismExtensions/pull/86) é comparação para CI.
+- A tarefa 1 partiu de `48beecc`. Para as tarefas 2 e 3, consultar a revisão de pesquisa indicada no [estado do projeto](../../project/PROJECT_STATUS.md). Os módulos de terreno citados abaixo pertencem ao ramo experimental. Base de distribuição em `main@6ada949`. Reconfirmar os SHAs antes de integrar. [#64](https://github.com/rafaaelalves/FS25_RealismExtensions/pull/64) é pesquisa e [#86](https://github.com/rafaaelalves/FS25_RealismExtensions/pull/86) é comparação para CI.
 - Usar apenas cópias descartáveis nos testes de jogo. Nenhuma chave de pesquisa, comando ou número de slot autoriza a versão pública. Preservar integridade de pares, titularidade, proteção de contato, fila exclusiva, limites de cobertura e declive. Nunca elevar a partir de histórico especulativo.
 - [Responsabilidades](../../project/OWNERSHIP.md) da base principal prevalecem. Não importar conteúdo externo, adicionar carga artificial à TDP, trocar RC durante uma comparação ou tornar ModFixes obrigatório.
 - Cada mudança de comportamento começa com uma regressão que falha. Executar o teste isolado, corrigir, executar a suíte completa, registrar os resultados e fazer um commit por entrega. Não promover resultado simulado a evidência de jogo.
@@ -28,7 +28,7 @@
 
 ## 1 · Reproduzir a perda de 17/12 em Lua
 
-**Concluído em simulação.** O [teste 4ca2114](https://github.com/rafaaelalves/FS25_RealismExtensions/blob/4ca2114a43947db33d06327c745b3a0e25af328f/tests/terrain_fine_reload_roundtrip_harness.lua) está em `test/fine-reload-2026-12-17`, baseado em `48beecc`. O ramo só acrescenta o teste. Para reproduzir, executar os comandos desta etapa nesse ramo. As demais tarefas continuam abertas.
+**Concluído em simulação.** O [teste 4ca2114](https://github.com/rafaaelalves/FS25_RealismExtensions/blob/4ca2114a43947db33d06327c745b3a0e25af328f/tests/terrain_fine_reload_roundtrip_harness.lua) está em `test/fine-reload-2026-12-17`, baseado em `48beecc`. O ramo só acrescenta o teste. Para reproduzir, executar os comandos desta etapa nesse ramo. O ramo de pesquisa incorporou esses testes e acrescentou a verificação do retorno do motor.
 
 **Arquivo novo** em `tests/terrain_fine_reload_roundtrip_harness.lua`. Usar os módulos reais `TerrainFineDensityObservation`, `TerrainFineDensityWitness`, `TerrainFineDensityProbe`, `TerrainFineDensityReplay` e `TerrainControlledWriteTrial` de `scripts/terrain/`. Simular XML e ambiente nativo em memória. Os valores são sintéticos, com as contagens observadas.
 
@@ -40,7 +40,9 @@
 
 **Arquivos** em `scripts/terrain/TerrainFineDensityReplay.lua`, `TerrainFineDensityProbe.lua` e `TerrainWheelCollisionProbe.lua` do mesmo diretório. Guardar achados por build em `docs/tests/`.
 
-- [ ] Executar o [roteiro curto](../../project/CURRENT_HANDOFF.md) com #2158. Antes de seguir, registrar recorte, comando e resultado exato. Sem candidato ou após recusa, diagnosticar o primeiro bloqueio. Após tentativa incerta, descartar a cópia.
+- [x] Verificar a tentativa em jogo da #2160. A seleção foi correta e o motor recebeu a chamada. A parada não permitiu comprovar a leitura de retorno. [Diagnóstico e comparação](../../tests/2026-12-18-ensaio-fine.md).
+- [x] Reproduzir a ambiguidade em Lua e revisar a #2161. O retorno anterior é uma hipótese testada e ainda não confirmada no FS25.
+- [ ] Analisar o `log.txt` do [teste indicado](../../project/CURRENT_HANDOFF.md). Encerrar a etapa de escrita bruta quando houver leitura e inversão confirmadas. Se houver recusa, reproduzir a primeira divergência antes de solicitar outra sessão.
 - [ ] Se o ciclo bruto passar, comparar `sampleDisplacementRay(terrain,x,z,main)` com a altura MAIN no mesmo ponto antes, após estabilização e após desfazer. Cobrir máscara ausente, idêntica a MAIN, retorno nulo e atraso em `tests/terrain_wheel_collision_probe_harness.lua`. Ausência de leitura independente continua inconclusiva.
 - [ ] Em outra cópia, exigir que a própria passagem tenha gerado evidência física salva e que a recarga indique perda correspondente. Só então testar a recuperação física isolada. Comparar aparência e contato em faixa de controle com o mesmo equipamento, carga, pressão, umidade e percurso. Guardar a observação anterior à primeira nova passagem. Não usar a nova marca da roda como prova de restauração.
 - [ ] Se só os códigos mudarem, investigar atualização da malha e colisão. Se houver deslocamento sem contato ou sem aparência persistente, isolar a diferença. Sem prova, manter bloqueada a restauração automática. Registrar a decisão antes de projetar ampliação.
@@ -65,7 +67,7 @@
 
 ## 5 · Integrar e validar a candidata
 
-- [ ] Criar ramo de integração a partir da principal atualizada. Em 17/12, `git rev-list --left-right --count 6ada949...48beecc` retornou 37 e 1254. `git merge-tree --write-tree 6ada949 48beecc` apontou conflitos em `docs/project/PROJECT_STATUS.md`, `docs/project/ROADMAP.md` e `docs/tests/2026-10-18-011600-eligibility-reference-retry.md`. Reavaliar após as mudanças. Preservar evidências datadas e a matriz de TDP da principal. Integrar apenas o caminho aprovado, sem publicar o perfil experimental.
+- [ ] Criar ramo de integração a partir da principal atualizada. Em 18/12, `git rev-list --left-right --count 6ada949...097f567` retornou 37 e 1257. `git merge-tree --write-tree 6ada949 097f567` apontou conflitos em `docs/project/PROJECT_STATUS.md`, `docs/project/ROADMAP.md` e `docs/tests/2026-10-18-011600-eligibility-reference-retry.md`. Reavaliar após as mudanças. Preservar evidências datadas e a matriz de TDP da principal. Integrar apenas o caminho aprovado, sem publicar o perfil experimental.
 - [ ] Em `tests/pto_release_gate_harness.lua` e `tests/terrain_pto_coexistence_harness.lua`, distinguir perfis principal, pesquisa e público. Reprovar perfil público com ensaio habilitado, comandos de escrita acessíveis, MP ou terreno ligado sem escolha. Em `modDesc.xml` propor `multiplayer supported="false"` e verificar recusa também em Lua. Sem provedor válido, terreno inerte e TDP standalone preservada.
 - [ ] Repetir em SP engate, HUD, bloqueio de troca sob carga e retorno de IA. Fiat/HM10 deve manter relação física 1000 com referência MR 540. Krone deve reagir ao engate. Horsch sem cardã não pode criar TDP mecânica. Berthoud 500 não comprova família física. Confirmar ausência de carga duplicada com RC/RMS beta.5. Não exigir pesquisa de vazão V2.
 - [ ] Comparar o mesmo percurso com terreno desligado e ligado, incluindo sessão prolongada, pausa e recarga. Registrar tempos de quadro medianos e p95, memória, tamanho do save, custo de gravação, fila e contagens após repouso. Repetir controle se houver diferença. Bloquear crescimento contínuo, filas presas, travamento perceptível ou regressão sustentada além da variação do controle. Se inconclusivo, medir novamente antes de promover.
@@ -73,7 +75,7 @@
 
 ## Verificação reproduzível
 
-A partir da raiz do checkout correspondente, com Lua 5.4 e Bash. A suíte do ramo experimental inclui o novo teste quando ele estiver presente.
+A partir da raiz do checkout correspondente, com Lua 5.4 e Bash. Em 18/12 a revisão experimental `097f567` contém 103 testes e a base `6ada949` contém 18.
 
 ```bash
 set -euo pipefail

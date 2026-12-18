@@ -1,87 +1,26 @@
-# Architecture
+# Arquitetura do Realism Extensions
 
-## Boundary between RC and Extensions
+## Como os dados chegam ao RE
 
-The desired dependency direction is:
+Os mods especialistas calculam o estado físico. O RealismCompatibility (RC) resolve sobreposições e expõe um provedor. O RE consulta esse provedor para modelar o relevo. No sentido inverso, o RE publica o estado da tomada de potência (TDP) para o RC adaptar as relações usadas por MR e RMS. A [matriz de responsabilidades](OWNERSHIP.md) define quem controla cada função.
 
-```text
-specialist mods
-      |
-      v
-RealismCompatibility adapters / normalized provider
-      |
-      v
-RealismExtensions StateContract
-      |
-      +--> TerrainDeformation
-      +--> CropInteraction
-      +--> SurfaceEffects
-      +--> future presentation/diagnostics consumers
-```
+- [Contrato de rodas da base principal](../../scripts/api/StateContract.lua). A função `discoverProvider()` procura `RealismCompatStateProvider` no ambiente do RC. A base exige versão 2 da API e do contexto de rodas. `getWheelContext(vehicle, wheel, hints)` devolve `nil` quando os dados não são válidos.
+- [Contrato de rodas do ramo de pesquisa](https://github.com/rafaaelalves/FS25_RealismExtensions/blob/097f5675aa64ab8173a79f804cde38d6655a10f7/scripts/api/StateContract.lua). A revisão examinada aceita os pares 1/1 e 2/2. Versões misturadas ou desconhecidas são recusadas. O suporte de uma interface não certifica o comportamento físico de todas as combinações.
+- [Contrato da TDP](../../scripts/api/PTOContract.lua). A API de versão 1 expõe disponibilidade, estado por veículo e revisão do estado. A interface da TDP tem numeração própria.
 
-Feature modules should not import or patch specialist internals merely because those internals are available.
+## Terreno experimental
 
-## StateContract
+A malha principal (MAIN) registra altura e referência por vértice. Uma solicitação na fila não comprova que a altura mudou. O diário separa operações pendentes de alterações confirmadas. A recuperação depende de trabalho agrícola efetivo na área e de uma referência ainda válida.
 
-`scripts/api/StateContract.lua` is the consumer-side boundary.
+A camada fina (FINE) possui observações próprias. A captura regional e os recortes de 5×5 têm finalidades distintas. O ensaio de uma célula usa o recorte local, verifica vizinhos e tenta desfazer a escrita. A validade do código lido, o aspecto do sulco e o contato da roda são três verificações diferentes. Consulte a [análise da escrita](../tests/2026-12-18-ensaio-fine.md).
 
-A future provider should expose wheel context approximately like:
+## Regras para módulos
 
-```lua
-{
-    grounded = true,
-    worldX = 0,
-    worldY = 0,
-    worldZ = 0,
+1. Declarar a função, os dados necessários e o comportamento quando estiverem ausentes. Bloquear operações dependentes de dados inválidos.
+2. Permitir desativação independente. Respeitar o estado mantido por outros mods e consumir as interfaces acordadas.
+3. Documentar unidades e origem de cada campo com evidência de código ou de execução. Não inferir uma unidade física a partir de um nome.
+4. Registrar os diagnósticos necessários para validar cada transição. Separar alterações pretendidas das que foram observadas.
+5. Descobrir veículos por eventos, reaproveitar leituras dentro do período de validade, limitar trabalho por região e por atualização e evitar repetir cálculos quando o estado não mudou.
+6. Evitar percorrer a frota inteira a cada quadro, reescrever física inalterada e enviar operações de terreno sem limite.
 
-    longitudinalSlip = 0,
-    lateralSlip = 0,
-
-    localWetness = 0,
-    sinkDepth = 0,
-
-    structuralRadius = 0,
-    tireWidth = 0,
-    wheelLoad = nil,
-
-    surface = nil,
-    frozen = false,
-
-    isAIControlled = false,
-    isImplementWheel = false
-}
-```
-
-This is illustrative, not yet the frozen schema. Fields must be added only after source/runtime evidence defines their semantics and units.
-
-## Module rules
-
-Each gameplay module must:
-1. declare the phenomenon it owns;
-2. list the states it consumes;
-3. avoid writing state owned by another module/mod;
-4. be independently disableable;
-5. fail closed when required state is unavailable;
-6. expose diagnostics/telemetry adequate to validate runtime behavior;
-7. keep per-frame/global scans bounded and justified.
-
-## Performance rules
-
-Prefer:
-- event/registration-driven vehicle discovery;
-- cached wheel contexts;
-- spatial/temporal throttling;
-- deformation thresholds and budgets;
-- change-driven updates.
-
-Avoid:
-- scanning every vehicle every frame;
-- rewriting unchanged physics state;
-- unbounded terrain brush operations;
-- multiple modules querying the same specialist internals independently.
-
-## Compatibility philosophy
-
-Absorb another mod only when doing so clearly reduces duplicate ownership/hooks, improves state quality, improves performance/maintenance, or enables a coherent phenomenon impossible to compose externally.
-
-A smaller dependency graph is not itself sufficient reason to rewrite a mature specialist.
+Uma substituição de outro mod precisa de benefício demonstrável em coerência, desempenho, manutenção ou qualidade dos dados. Reduzir a quantidade de mods por si só não justifica a troca.

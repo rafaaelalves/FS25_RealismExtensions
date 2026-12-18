@@ -1,37 +1,41 @@
-# Ownership matrix
+# Responsabilidades dos mods
 
-This file is normative. When implementation and this table disagree, stop and resolve the ownership decision explicitly.
+Esta matriz orienta as decisões do RE. Se a implementação divergir, resolver a diferença antes de ampliar a funcionalidade. Para substituir uma responsabilidade existente, registrar a decisão de arquitetura em [decisões](../decisions/) antes de implementar.
 
-| Phenomenon | Current owner | RealismExtensions role |
+## Tomada de potência
+
+| Função | Responsável | Papel do RE |
 |---|---|---|
-| Drivetrain / gearbox | MoreRealistic | consume only |
-| Base traction / friction | MR + Mud + RC composition | consume only |
-| Local wetness / mud ground state | MudSystemPhysics | consume |
-| Wheel sink / terrain resistance / stuck | MudSystemPhysics | consume |
-| Tire wear / structural radius | Reifenverschleiss + RC | consume |
-| Persistent agronomic compaction | SoilCompaction | consume |
-| Mechanical subsystem degradation | RMS | consume |
-| Operator-selected mechanical PTO mode / effective gearbox ratio, hand throttle and PTO HUD | **RealismExtensions PTO V1.6** | **authoritative owner**; native GIANTS standalone adapter |
-| PTO conversion into MR / RMS canonical motor ratio | **RealismCompatibility** | publish compact, source-backed PTO state; RC scopes MR/RMS compatibility only |
-| PTO mechanical load / engine torque and fuel | **MoreRealistic** (GIANTS fallback) | **no duplicate synthetic PTO load** |
-| PTO gearbox/clutch wear and failure | **RMS** (when active) | read/compose only; no second failure simulation |
-| External Dynamic PTO controller | **alternative owner, not simultaneous** | native RE PTO mutually exclusive; maintain RC legacy bridge separately |
-| Harvest processing realism | RealisticHarvesting | consume/bridge only when justified |
-| Player slip/scrub geometric ruts | currently unowned in target profile | **planned owner** |
-| AI/implement geometric tracks/deformation | True AI Tracks currently | **candidate replacement/owner** |
-| Speed/load/wetness crop interaction | FarmKit optional / vanilla baseline | candidate future owner |
-| Off-field vegetation damage | fragmented | candidate future owner |
-| Wheel dirt/mud particles | Mud | do not duplicate |
-| Implement dust | FarmKit currently | evaluate, not first prototype |
-| Road water spray | FarmKit currently | evaluate, not first prototype |
-| Spatial engine sound | FarmKit currently; soundExpansion unresolved | audit before touching |
-| Load spill | RealPhysics LoadSpill | keep external for now |
-| Unified realism HUD | no authoritative single owner | future consumer of normalized state |
+| Modo, relação efetiva da TDP, acelerador manual e painel | RE, TDP V1.6 | Controlar e publicar o estado. Há um adaptador para o jogo base. |
+| Conversão da relação para MR e RMS | RealismCompatibility (RC) | Fornecer o estado da TDP ao RC. |
+| Carga mecânica, torque e combustível | MoreRealistic (MR) ou GIANTS | Respeitar a carga existente, sem acrescentar carga sintética. |
+| Desgaste e falhas da caixa e da embreagem | RealisticMechanicalSystems (RMS), quando ativo | Consultar os efeitos já calculados. |
+| Controle alternativo Dynamic PTO | Dynamic PTO, em outra configuração | Usar apenas um controlador. Com a TDP nativa do RE, manter Dynamic PTO desativado. |
 
-## Rule
+## Rodas, solo e colheita
 
-If a proposed feature requires RealismExtensions to overwrite a current specialist owner, it needs an explicit ADR before implementation.
+| Função | Responsável | Papel do RE |
+|---|---|---|
+| Transmissão e caixa de marchas | MR | Consumir o estado. |
+| Tração e atrito | MR e Mud, coordenados pelo RC | Consumir a resposta física. |
+| Umidade, lama, afundamento, resistência e atolamento | MudSystemPhysics | Usar o estado local no cálculo de relevo. |
+| Desgaste e raio estrutural dos pneus | Reifenverschleiss e RC | Consumir os valores normalizados. |
+| Compactação agronômica persistente | SoilCompaction | Preservar a simulação existente. |
+| Degradação de subsistemas mecânicos | RMS | Consultar o estado. |
+| Processamento da colheita | RealisticHarvesting | Integrar apenas quando houver necessidade demonstrada. |
+| Sulcos geométricos provocados por patinagem e arraste | RE em pesquisa | Confirmar a altura e recuperar somente alterações atribuíveis ao RE. |
+| Rastros de IA e implementos | True AI Tracks em configurações externas | Avaliar substituição. Manter True AI Tracks desligado na comparação isolada do RE. |
 
-## Current stage after PTO V1.6 (2026-10-13)
+## Assuntos fora do primeiro lançamento
 
-The PTO entries above supersede the historical Dynamic PTO ownership notes in earlier audits. `RealismExtensionsConfig.modules.PTOControl=true` and `TerrainDeformation=false` on `main`; the terrain module stays an experimental geometry writer until field recovery is validated. See [current roadmap review](2026-10-13-POST-PTO-V16-ROADMAP-REVIEW.md). Real-world MP safety remains untested; RE issue #46 tracks it without a deadline.
+| Função | Referência atual | Decisão |
+|---|---|---|
+| Interação com culturas por velocidade, carga e umidade | Jogo base ou FarmKit | Pesquisar depois. |
+| Dano à vegetação fora do campo | Vários mods | Avaliar separadamente. |
+| Sujeira das rodas e partículas de lama | Mud | Evitar duplicação. |
+| Poeira de implementos e borrifo em estrada | FarmKit | Avaliar depois. |
+| Som espacial do motor | FarmKit, integração com soundExpansion em aberto | Auditar antes de alterar. |
+| Derramamento de carga | RealPhysics LoadSpill | Manter externo. |
+| Painel unificado de realismo | Sem responsável único | Possível consumidor de estados existentes. |
+
+ModFixes mantém correções independentes para versões específicas de outros mods. O RE não depende dele. Consulte o [estado do projeto](PROJECT_STATUS.md) para a combinação usada em cada teste.
