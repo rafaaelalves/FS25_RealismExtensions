@@ -19,6 +19,52 @@ local function finite(v)
         and v ~= math.huge and v ~= -math.huge
 end
 
+-- Optional exact-pair proof of collision-settled DOWN chain.
+function Journal.validPaidDown(e)
+    if type(e)~="table" or e.owned~=true or not finite(e.paidQuantumM)
+        or not finite(e.paidDepthM) or not finite(e.paidSteps)
+        or not finite(e.preREHeightM) or not finite(e.observedHeightM) then return false end
+    local q,n=e.paidQuantumM,e.paidSteps
+    return q>=0.003 and q<=0.012 and n>=1 and n<=34 and n==math.floor(n)
+        and e.paidDepthM>0 and e.paidDepthM<=0.10
+        and e.paidDepthM==e.preREHeightM-e.observedHeightM
+        and math.abs(e.paidDepthM-n*q)<=n*0.000001
+end
+-- Partial recovery proof is distinct from the generic accounted fence.
+-- Its exact remaining depth and last measured rise are fingerprinted.
+function Journal.validPaidPartial(f)
+    if type(f)~="table" or f.trusted~=true or f.accounted~=true
+        or f.completed~=false or f.pendingProof==true
+        or not finite(f.paidQuantumM) or not finite(f.paidRemainingM)
+        or not finite(f.paidLastRaiseM) or not finite(f.originalY)
+        or not finite(f.observedHeightM) then return false end
+    local q=f.paidQuantumM
+    return q>=0.003 and q<=0.012 and f.paidRemainingM>=0.003
+        and f.paidRemainingM<=0.10 and f.paidRemainingM==f.originalY-f.observedHeightM
+        and f.paidLastRaiseM>=0.003 and f.paidLastRaiseM<=q+0.000000001
+        and math.abs(f.paidLastRaiseM-q)<=0.000001
+end
+-- Completed paid references are fixed terrain neighbors, never a
+-- recovered-depth budget or automatic permission for new damage.
+function Journal.validPaidCompleted(f)
+    return type(f)=="table" and f.trusted==true and f.accounted==true
+        and f.completed==true and f.pendingProof~=true
+        and finite(f.originalY) and f.originalY==f.observedHeightM
+        and finite(f.paidQuantumM) and f.paidQuantumM>=0.003 and f.paidQuantumM<=0.012
+        and f.paidRemainingM==0 and finite(f.paidLastRaiseM) and f.paidLastRaiseM>=0.003
+        and f.paidLastRaiseM<=f.paidQuantumM+0.000000001
+        and math.abs(f.paidLastRaiseM-f.paidQuantumM)<=0.000001
+end
+function Journal.validPaidFence(f)
+    return Journal.validPaidPartial(f) or Journal.validPaidCompleted(f)
+end
+local function clearPartial(f)
+    f.paidQuantumM=nil;f.paidRemainingM=nil;f.paidLastRaiseM=nil
+end
+local function clearPaid(e)
+    e.paidQuantumM=nil;e.paidDepthM=nil;e.paidSteps=nil
+end
+
 local function unitForTerrain(terrain, fallback)
     local v
     -- C++/Luau bindings emit a script error even inside pcall when given nil.
@@ -79,6 +125,7 @@ function Journal.new(terrain, options)
             requested = 0,started = 0,overlapRejected = 0,
             unavailable = 0,aborted = 0,completed = 0,
             movedVertices = 0,loweredVertices = 0,raisedVertices = 0,
+            mainSettledDownSteps=0,mainSettledUpSteps=0,mainFixtureDownSteps=0,mainFixtureUpSteps=0,
             noEffect = 0,untrustedRise = 0,
             submitChecks = 0,submitDriftRejected = 0,
             submitHeightUnavailable = 0,submitMaxDriftM = 0,
@@ -497,9 +544,12 @@ function Journal:complete(token,successful,maxChangeIgnoreM)
             if self.observations[p.key]==nil then
                 self.observationCount=self.observationCount+1
             end
+            clearPaid(entry)
+            entry.paidRevision=(entry.paidRevision or 0)+1
             self.observations[p.key]=entry
             local fence=self.recoveryFences[p.key]
             if fence~=nil then
+                clearPartial(fence)
                 if delta<0 and entry.owned==true
                     and fence.trusted==true
                     and math.abs(fence.observedHeightM-p.beforeY)
@@ -589,7 +639,9 @@ function Journal:invalidateRecoveryCandidate(token,point)
         if f~=nil then
             f.trusted=false
             f.accounted=false
+            f.pendingProof=false
         end
+        self.recoveryProofs[p.key]=nil
     end
     if self.observations[point.key]==nil then
         local y=self:getHeight(point.x,point.z)
@@ -615,6 +667,56 @@ end
 -- Experimental causal restitution applies only to a geometry vertex with
 -- verified pre-RE reference and an unchanged, still-owned RE lowering.
 -- It never infers a height from legacy 0.20m mechanical rut debt.
+-- A synchronous native attempt whose collision settlement was interrupted
+-- is not recoverable ownership. Persist the ENTIRE known 3x3 footprint
+-- as unknown, including vertices with no measurable immediate change.
+-- Do not undo terrain, invent a baseline, or evict unrelated records.
+function Journal:denyUnsettledAbsolute(points,reason)
+    if self.quarantined then return false,"GEOMETRY_JOURNAL_QUARANTINED" end
+    if self.pendingCount~=0 or self.reservedObservationSlots~=0
+        or type(points)~="table" or #points~=9 then
+        return self:quarantine("UNSETTLED_FOOTPRINT_NOT_IDLE")
+    end
+    local staged,seen,missing={},{},0
+    local loX,hiX,loZ,hiZ
+    for _,p in ipairs(points) do
+        if type(p)~="table" or not finite(p.x) or not finite(p.z) or not finite(p.beforeY) then
+            return self:quarantine("UNSETTLED_FOOTPRINT_INVALID")
+        end
+        local ix,iz=math.floor(p.x/self.unitM+0.5),math.floor(p.z/self.unitM+0.5)
+        local k=tostring(ix)..":"..tostring(iz)
+        if p.key~=k or seen[k] or ix*self.unitM~=p.x or iz*self.unitM~=p.z
+            or self.pendingByVertex[k] then return self:quarantine("UNSETTLED_FOOTPRINT_INVALID") end
+        seen[k]=true
+        loX=loX and math.min(loX,ix) or ix;hiX=hiX and math.max(hiX,ix) or ix
+        loZ=loZ and math.min(loZ,iz) or iz;hiZ=hiZ and math.max(hiZ,iz) or iz
+        local y=self:getHeight(p.x,p.z)
+        if not finite(y) then return self:quarantine("UNSETTLED_HEIGHT_UNAVAILABLE") end
+        local e=self.observations[k]
+        if not e then missing=missing+1 end
+        staged[#staged+1]={p=p,k=k,y=y,entry=e}
+    end
+    if hiX-loX~=2 or hiZ-loZ~=2 then return self:quarantine("UNSETTLED_FOOTPRINT_NOT_3X3") end
+    if self.observationCount+missing>self.maxObservations then
+        return self:quarantine("UNSETTLED_DENY_CAPACITY")
+    end
+    for _,v in ipairs(staged) do
+        local e=v.entry
+        if not e then
+            e={x=v.p.x,z=v.p.z,preREHeightM=v.p.beforeY}
+            self.observations[v.k]=e;self.observationCount=self.observationCount+1
+        end
+        e.owned=false;e.observedHeightM=v.y
+        clearPaid(e)
+        e.paidRevision=(e.paidRevision or 0)+1
+        local f=self.recoveryFences[v.k]
+        if f then f.trusted=false;f.accounted=false;f.pendingProof=false;clearPartial(f) end
+        self.recoveryProofs[v.k]=nil
+    end
+    self.stats.unsettledAbsoluteDenied=(self.stats.unsettledAbsoluteDenied or 0)+1
+    return true,tostring(reason or "UNSETTLED_ABSOLUTE")
+end
+
 function Journal:getRecoverablePoint(ix, iz, minDepthM)
     if self.quarantined or not finite(self.unitM) then return nil end
     local key=tostring(ix)..":"..tostring(iz)
@@ -678,10 +780,17 @@ end
 -- This differs from the LOWER callback path: a known RE depression may
 -- legitimately be raised toward its immutable first-touch height. Every
 -- altered *other* native vertex is flagged as collateral, not re-attributed.
-function Journal:finishRecovery(token,success)
+function Journal:finishRecovery(token,success,maxChangeIgnoreM)
     if type(token)~="table" or token.active~=true
         or self.pendingByLogicalKey[token.key]~=token
         or token.targetKey==nil then return nil,"STALE_RECOVERY_TOKEN" end
+    local collateralThreshold=Journal.OWNED_HEIGHT_DRIFT_M
+    if maxChangeIgnoreM~=nil then
+        if not finite(maxChangeIgnoreM) or maxChangeIgnoreM<=0 then
+            return nil,"INVALID_RECOVERY_MOVEMENT_LIMIT"
+        end
+        collateralThreshold=math.min(collateralThreshold,maxChangeIgnoreM)
+    end
     token.active=false
     for _,p in ipairs(token.points) do
         if self.pendingByVertex[p.key]==token then
@@ -711,7 +820,7 @@ function Journal:finishRecovery(token,success)
         local delta=y-p.beforeY
         if p.key==token.targetKey then
             target=y
-        elseif math.abs(delta)>Journal.OWNED_HEIGHT_DRIFT_M then
+        elseif math.abs(delta)>collateralThreshold then
             collateral=collateral+1
             local e=self.observations[p.key]
             if e~=nil then e.owned=false;e.observedHeightM=y end
@@ -738,6 +847,8 @@ function Journal:finishRecovery(token,success)
     local completed=safe and afterDeficit<=completedToleranceM
     local e=self.observations[token.targetKey]
     if e~=nil then
+        clearPaid(e)
+        e.paidRevision=(e.paidRevision or 0)+1
         e.observedHeightM=target
         if not safe then
             -- Unsafe brush movement is not recovery evidence and
@@ -909,11 +1020,14 @@ function Journal:exportSnapshot()
             unknown=unknown+1
             entry.owned=false
         end
+        if current~=entry.observedHeightM or not Journal.validPaidDown(entry)
+            or self.recoveryFences[key]~=nil then clearPaid(entry) end
         entry.observedHeightM=current
         cells[#cells+1]={
             key=key,x=entry.x,z=entry.z,
             preREHeightM=entry.preREHeightM,
-            observedHeightM=current,owned=entry.owned==true
+            observedHeightM=current,owned=entry.owned==true,
+            paidQuantumM=entry.paidQuantumM,paidDepthM=entry.paidDepthM,paidSteps=entry.paidSteps
         }
     end
     if #cells~=self.observationCount then
@@ -930,11 +1044,20 @@ function Journal:exportSnapshot()
     end
     for key,f in pairs(self.recoveryFences) do
         self:getRecoveryFence(key)
+        local owner=self.observations[key]
+        local validOwner=(f.completed and owner==nil)
+            or (not f.completed and owner and owner.owned==true
+                and owner.preREHeightM==f.originalY and owner.observedHeightM==f.observedHeightM)
+        if not Journal.validPaidFence(f) or not validOwner
+            or self:getHeight(f.x,f.z)~=f.observedHeightM or self.recoveryProofs[key] then
+            clearPartial(f)
+        end
         fences[#fences+1]={
             x=f.x,z=f.z,originalY=f.originalY,
             observedHeightM=f.observedHeightM,
             completed=f.completed==true,trusted=f.trusted==true,
-            accounted=f.accounted==true
+            accounted=f.accounted==true,
+            paidQuantumM=f.paidQuantumM,paidRemainingM=f.paidRemainingM,paidLastRaiseM=f.paidLastRaiseM
         }
     end
     table.sort(fences,function(a,b)
@@ -989,6 +1112,7 @@ function Journal:importSnapshot(snapshot)
         return self:quarantine("RECOVERY_FENCE_IMPORT_CAPACITY")
     end
     local loaded,fences={},{}
+    self.paidPairVerified=false
     local restored,rejected,legacyDowngraded,driftDowngraded=0,0,0,0
     local foreignDowngraded=0
     for _,cell in ipairs(snapshot.cells) do
@@ -1025,6 +1149,16 @@ function Journal:importSnapshot(snapshot)
                     owned=formerlyOwned and not legacyV1
                         and physicallyTrusted
                 }
+                if strict and (cell.paidQuantumM~=nil or cell.paidDepthM~=nil or cell.paidSteps~=nil) then
+                    if not Journal.validPaidDown(cell) then
+                        return self:quarantine("GEOMETRY_PAID_DOWN_MALFORMED")
+                    end
+                    if current==cell.observedHeightM and loaded[key].owned then
+                        loaded[key].paidQuantumM=cell.paidQuantumM
+                        loaded[key].paidDepthM=cell.paidDepthM
+                        loaded[key].paidSteps=cell.paidSteps
+                    end
+                end
                 if legacyV1 and formerlyOwned then
                     legacyDowngraded=legacyDowngraded+1
                 elseif formerlyOwned and not physicallyTrusted then
@@ -1091,6 +1225,18 @@ function Journal:importSnapshot(snapshot)
                         completed=f.completed,trusted=trusted==true,
                         accounted=accounted==true,pendingProof=false
                     }
+                    if strict and (f.paidQuantumM~=nil or f.paidRemainingM~=nil or f.paidLastRaiseM~=nil) then
+                        if not Journal.validPaidFence(f) then
+                            return self:quarantine("GEOMETRY_PAID_PARTIAL_MALFORMED")
+                        end
+                        if accounted and y==f.observedHeightM
+                            and ((f.completed and e==nil) or (not f.completed and e and e.owned
+                                and e.preREHeightM==f.originalY and e.observedHeightM==y)) then
+                            fences[key].paidQuantumM=f.paidQuantumM
+                            fences[key].paidRemainingM=f.paidRemainingM
+                            fences[key].paidLastRaiseM=f.paidLastRaiseM
+                        end
+                    end
                     fenceCount=fenceCount+1
                     if f.trusted and not trusted then
                         self.stats.recoveredFenceDowngraded=
@@ -1107,6 +1253,9 @@ function Journal:importSnapshot(snapshot)
     local importedObservationCount=0
     for _ in pairs(loaded) do
         importedObservationCount=importedObservationCount+1
+    end
+    for key in pairs(fences) do
+        if loaded[key] then clearPaid(loaded[key]) end
     end
     self.observations=loaded
     self.observationCount=importedObservationCount
@@ -1125,6 +1274,7 @@ function Journal:importSnapshot(snapshot)
 end
 
 function Journal:reset()
+    self.paidPairVerified=false
     self.quarantined=false
     self.quarantineReason=nil
     self.recoveryFenceCount=0

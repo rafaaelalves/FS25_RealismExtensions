@@ -28,6 +28,14 @@ local sp={owner={},checkIntegrity=function() return true end}
 RealismExtensionsTerrainNativeQueueProbe=q
 RealismExtensionsTerrainNativeSpatialProbe=sp
 
+-- A duplicated console paste is never valid COPY consent.
+local called=0
+RealismExtensionsTerrainCareerMainAdmission={active=function()return false end,copyActive=function()return false end,authorizePlaytest=function()called=called+1 end}
+local denied=Trial:consoleCommand("careerPlaytestStrong","0.0038910505836576","COPYreTerrainTrial")
+assert(denied:find("PLAYTEST_EXACT_Q_AND_COPY_REQUIRED",1,true) and called==0)
+assert(not Trial.isArmed())
+RealismExtensionsTerrainCareerMainAdmission=nil
+
 -- Refusal must be explicit when observer integrity or causal ownership fails.
 sp.owner=nil
 Trial:consoleCommand("arm")

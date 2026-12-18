@@ -3,7 +3,7 @@
 dofile("scripts/Config.lua")
 local config = RealismExtensionsConfig
 assert(config.modules.PTOControl == true)
-local experimental = config.releaseChannel == "experimental-terrain-pto"
+local experimental = config.releaseChannel == "terrain-integrated-playtest"
 if experimental then
     assert(config.modules.TerrainDeformation == true)
     assert(config.modules.TerrainRecovery == true)

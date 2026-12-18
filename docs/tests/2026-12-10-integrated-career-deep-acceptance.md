@@ -1,0 +1,21 @@
+# Integrated terrain gameplay acceptance — build #2095
+
+Candidate: 50cae8056e954b0dee1b5b0bd5ac23146346bf3a. [Artifact](https://github.com/rafaaelalves/FS25_RealismExtensions/actions/runs/48762266957/artifacts/16509373997). CI #2095 and #2096 passed. Purpose: first natural-wheel, automatic multi-region deep MAIN lifecycle in live FS25, not a release or synthetic fixture test.
+
+## Setup
+- Preserve original save untouched; use disposable copy, same map with verified q=255/65535m (~3.89105mm). COPY is operator assertion, not verified clone. Replace RE ZIP only, keep RC/current mod stack unchanged; do not introduce competing terrain writers. If map differs, do not reuse q without evidence.
+- Start in owned field, inside controlled broad-tire vehicle, center of a small area clear of buildings/parcel boundaries. Prefer wet unfrozen soil (not frozen; do not force weather or change arbitrary settings merely for result), use normal time scale. Use actual wide support (ideally ~0.85m or more; nominal tire name not proof). No need to repeat prior isolated fixture.
+- Console `reTerrainTrial careerDeep 0.0038910505836576 COPY`; confirm ARMED COPY MULTI_DEEP. Fixed radius30m, scope checks all halo samples; only local owned terrain. `reTerrainTrial careerStatus` shows state, coordinates, distances, DOWN/UP and per-vertex depth/credit/coverage. Save/cancel disarms; session expires 30min mission time. `reTerrainTrial cancel` stops. Never arm on original career.
+
+## Gameplay
+1. Drive a normal few passes within the small area, clear the wheel contacts by moving vehicle and equipment away from affected strip (guard radius roughly 6m, can be larger relative to contact). Allow several seconds without work active; do not repeatedly issue commands. Observe selected coordinates in careerStatus/log if any. Broad MAIN support must be earned by real continuous wheel path, not artificially widen.
+2. If confirmed DOWN, cultivate same strip using ordinary cultivator, fully covering the target area, lift/stop implement and move away; allow stable clear interval and collision settlement. Check UP progress. Repeat only as needed for gameplay and until recovered; compare actual observed count with controlled harness, no guarantee 3 passes. No need to force an exact result.
+3. Optional if confirmed residual: clean save on copy (disarms), quit/reload same copy, rearm at same area, do fresh cultivation. Prior credit not persisted. A second natural deformation after COMPLETE is useful only if convenient, not mandatory to complete this session.
+4. If no DOWN after a few eligible passes, stop and send logs rather than continuing indefinitely. Absence of visible track is not failure by itself (native fine vs MAIN, 19mm max); look at telemetry. Stop/cancel if exception, BLOCKED, unexpected spike or collateral. Save only copy if useful.
+
+## Evidence
+Send game log and ModMixer log, ideally screenshots of visible terrain and status if convenient, note machine/implement and whether saved/reloaded. Main acceptance: build identity correct, paid settlement counters >0 for natural DOWN, causal local work credit/UP, no unintended neighbor deformation or errors, expected scope, normal performance. No fixture credit counted as natural evidence. Mixed/recurrent and save/reload are optional incremental evidence. If no natural admission, inspect broad coverage, pressure/yield, footprint path continuity, quantum, scope and contacts; don't ask for repeat synthetic test. Do not approve production until live evidence; native fine persistence unsupported.
+
+## 11-Dec update after the #2083 live refusal
+
+Same commands and local copy. Deep mode may now accept a fully supported singleton (max2q, about 7.78mm); fixed completed references can coexist with fresh/repeat targets. A blocked local contact hint yields to another due region after 2.5s, no change to global work/exclusivity requirements. Look for settledDown >0 and actual local targets, not visibility alone. If no DOWN after a few normal passes, send log: WAIT_BROAD_TWO_QUANTA includes broad count, local peak coverage/projected/eligible/required depth and projectionErrors; WAIT_GLOBAL_IDLE and WAIT_LOCAL_CONTACT distinguish blocking guards. REENTRY_DOWN label alone does not prove selected vertex was previously deformed. Do not increase widths, force terrain changes or repeat fixture.
