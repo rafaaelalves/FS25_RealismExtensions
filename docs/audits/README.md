@@ -26,3 +26,10 @@ Never infer an absorption decision from feature similarity alone.
 
 - [Alive Terrain 1.0.0.0 (same-version update)](alive-terrain/2026-12-17-alive-terrain-1000-same-version-update.md) — independent recovery/winch study; terrain unchanged.
 - [ProMechanic 1.0.0.0](pro-mechanic/2026-12-17-pro-mechanic-1000.md) — study physical workshop; do not install alongside RMS/MR/WR/Reifen/Mud owners.
+
+## Candidate mod triage — 2026-12-18
+
+- [RealClutch 1.0.0.0](realclutch/2026-12-18-realclutch-1000.md) — isolated test candidate; prove RC/MR/RMS governor composition before adoption.
+- [Manual Coupling 1.0.0.0 (same-version update)](manual-coupling/2026-12-18-manual-coupling-1000-same-version-update.md) — reopen independent alternative C evaluation; previous PTO toggle defect fixed, remaining state/MP/braking gates; not a companion to A/B.
+- [JDA ADS + ProMechanic bridge 1.0.0.0](ads-pm-bridge/2026-12-18-ads-pm-bridge-1000.md) — architecture study; keep RMS and previous ProMechanic decision, no wheel lifecycle fix. ADS dev API cross-check only, exact ADS release ZIP not verified.
+- [Reproducible source-stub fixtures](2026-12-18-candidate-source-fixtures.md) — 3 supplied archives, no engine/runtime certification.

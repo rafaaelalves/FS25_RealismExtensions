@@ -17,3 +17,7 @@ Lua 5.3 actual MCConnectionState.lua loaded with stub TurnOnVehicle.getCanBeTurn
 ## Recommendation
 
 Keep A for now and planned B when ready. No new RC integration, no switch just because C exists. Study exact hotspot selection, exterior controls/support stand feedback only if future operator interaction capability explicitly approved; prefer existing AIM/NMAL if implements wanted. Don't install C with either A/B or use in terrain acceptance. New standalone mod could be tested only separately on disposable save if user explicitly wants alternative comparison; test native shaft reciprocity, PTO loads, hoses, hydraulics, brake chain and AI, reload and MP. No vendor ZIP edits or changes to runtime repo.
+
+## Follow-up — 2026-12-18
+
+A distinct same-version ZIP changes this decision to independent alternative C evaluation only. The specific disable/PTO defect is fixed, category multiplayer events and per-hose grab now exist; remaining false-positive hose state, partial-state replication, persistence and braking concerns block adoption. See [updated audit](2026-12-18-manual-coupling-1000-same-version-update.md); this file remains evidence for the earlier hash.
