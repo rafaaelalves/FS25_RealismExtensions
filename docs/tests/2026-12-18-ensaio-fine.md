@@ -1,5 +1,7 @@
 # O que aconteceu com a célula de terreno no teste de 18/12
 
+**Histórico da #2160.** A [análise seguinte](2026-12-19-fine-sem-retorno.md) esclareceu a escrita. Não repetir as versões desta página.
+
 **A tentativa chegou ao motor do FS25. O resultado da escrita ficou indeterminado.** A #2160 interrompeu o ensaio antes da operação inversa. A #2161 registra separadamente o retorno do motor e a leitura do valor que ficou na célula. Ainda não há um resultado da #2161 no jogo nos arquivos desta análise.
 
 [Instruções para quem joga](../project/CURRENT_HANDOFF.md) · [Alteração analisada](https://github.com/rafaaelalves/FS25_RealismExtensions/commit/097f5675aa64ab8173a79f804cde38d6655a10f7) · [Código da verificação](https://github.com/rafaaelalves/FS25_RealismExtensions/blob/097f5675aa64ab8173a79f804cde38d6655a10f7/scripts/terrain/TerrainFineDensityProbe.lua#L77-L107)

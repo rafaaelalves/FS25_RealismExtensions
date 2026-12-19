@@ -1,23 +1,22 @@
-# Teste do terreno no FS25 · 18/12/2026
+# Teste de terreno no FS25 · #2163
 
-**O que enviar aqui** — basta o `log.txt` completo da sessão com a **#2161**. Copie o arquivo logo após sair, antes de abrir o jogo outra vez. O `ModMixer.log` é opcional. Pode enviar mesmo se aparecer erro. Não precisa procurar linhas, mandar a carreira, gravar vídeo ou interpretar o resultado.
+**Envie apenas o `log.txt` completo da sessão com a #2163.** Se já fez esse teste, basta enviar o arquivo. A #2162 confirmou a escrita de 32 para 0. A pergunta agora é se o RE consegue devolver o valor 32 sem mudar as células vizinhas. As versões anteriores já cumpriram seu papel.
 
-**Se já fez o teste com a #2161, encerre aqui.** Os registros da #2160 já foram analisados. O comando estava correto. A versão anterior parou sem informar se o jogo escreveu o valor. A #2161 separa a resposta do jogo da leitura do terreno.
+## Antes de abrir o jogo
 
-## Se ainda não fez o teste com a #2161
+1. Faça **uma nova cópia descartável da pasta inteira do backup anterior à #2160**. Mantenha o backup e a carreira original intactos. Descarte a cópia da #2162, que pode ter ficado alterada. Se não tiver o backup, pare aqui e avise.
+2. Com o jogo fechado, guarde o RE anterior fora de `mods`. Coloque só o novo `FS25_RealismExtensions.zip` em `mods`, **sem descompactar o mod**. Se usar o [pacote externo do GitHub da #2163](https://github.com/rafaaelalves/FS25_RealismExtensions/actions/runs/50434855257/artifacts/17287613639), extraia dele apenas o ZIP do mod. Mantenha os demais mods como estavam.
 
-1. **Use uma cópia nova da pasta inteira do backup anterior ao teste da #2160.** Descarte a cópia usada na tentativa anterior. Mantenha a carreira original e o backup intactos. Se o backup não existir mais, pare aqui e avise. Não é preciso cultivar outra área.
-2. Com o jogo fechado, guarde o ZIP anterior fora de `mods`. Baixe o [artefato oficial da #2161](https://github.com/rafaaelalves/FS25_RealismExtensions/actions/runs/50313367246/artifacts/17233664754). Extraia **só o pacote externo** e coloque `FS25_RealismExtensions.zip` fechado em `mods`. Se já recebeu esse ZIP interno, use-o diretamente. Deixe uma única cópia do RE e mantenha os outros mods como estavam.
-3. Desative o salvamento automático. Abra **apenas a cópia** em modo individual. Aguarde a fazenda terminar de carregar. Fique no trator parado, na mesma posição do último teste. Não dirija, cultive ou ative outro modo de terreno.
-4. Abra o console e digite **uma única vez** o comando abaixo. Ele tenta alterar uma célula e devolver seu valor original. Em caso de falha, a alteração pode permanecer. A palavra `COPY` não cria uma cópia.
+## Uma tentativa
+
+1. Desative o salvamento automático. Abra **somente a cópia** no modo individual. Aguarde o carregamento. Fique no trator parado na mesma posição. Não ative outro modo de terreno.
+2. Digite uma vez no console o comando abaixo. A palavra `COPY` confirma que você preparou a cópia. O RE não cria uma para você e pode parar antes de desfazer a alteração.
 
    ```text
    reTerrainTrial fineRawRoundTrip COPY
    ```
 
-5. Aguarde dez segundos com o jogo rodando. **Saia sem salvar**, mesmo se o comando for recusado. Não repita o comando. Descarte a cópia de teste.
-6. Envie aqui o arquivo `Documentos/My Games/FarmingSimulator2025/log.txt`. Se o jogo salvou automaticamente ou se o trator estava em outra posição, acrescente uma frase contando isso. Não publique o log em uma issue aberta, pois ele pode conter caminhos pessoais.
+3. Feche o console e aguarde dez segundos com o jogo rodando, sem dirigir. **Saia sem salvar e descarte a cópia**, inclusive se houver erro ou recusa. Não repita o comando.
+4. Antes de abrir o FS25 de novo, copie `Documentos/My Games/FarmingSimulator2025/log.txt` e envie aqui, em privado. Não precisa interpretar o log, enviar o ModMixer, procurar um sulco ou gravar vídeo.
 
-O teste mede a escrita e a restauração de um valor. Você não precisa enxergar um sulco ou passar a roda por cima dele.
-
-[Resultado da sessão anterior e análise da mudança](../tests/2026-12-18-ensaio-fine.md) · [Estado do projeto](PROJECT_STATUS.md)
+[O que a #2162 mostrou e o que mudou](../tests/2026-12-19-fine-sem-retorno.md) · [Estado do projeto](PROJECT_STATUS.md)

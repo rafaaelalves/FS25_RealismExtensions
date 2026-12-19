@@ -1,6 +1,6 @@
 # Etapas do lançamento
 
-## Caminho até a primeira versão pública · 18/12/2026
+## Caminho até a primeira versão pública · 19/12/2026
 
 [Estado e evidências](PROJECT_STATUS.md) · [Escopo escolhido](../superpowers/specs/2026-12-17-re-singleplayer-design.md) · [Plano de execução](../superpowers/plans/2026-12-17-re-singleplayer.md)
 
@@ -13,6 +13,6 @@
 | 5 | Candidata reproduzível | Repetir os cenários essenciais no ZIP identificado, revisar compatibilidade e instruções de reversão. |
 | Depois | TDP V1.7/V2, duplos, esteiras, oficina, efeitos e multiplayer | Avaliar em trabalhos separados. Nenhuma dessas pesquisas amplia automaticamente o escopo desta entrega. |
 
-A [última sessão](../tests/2026-12-18-ensaio-fine.md) chegou à tentativa de escrita. A etapa 2 permanece aberta. O próximo resultado necessário é a leitura registrada pelo jogo. O [roteiro para quem joga](CURRENT_HANDOFF.md) é a única instrução operacional.
+A [última sessão](../tests/2026-12-19-fine-sem-retorno.md) confirmou a escrita de uma célula. A etapa 2 permanece aberta. A #2163 verifica se o jogo permite desfazer a alteração sem afetar a vizinhança. Mesmo com sucesso ainda será preciso verificar a aparência, a colisão e a recarga. O [roteiro para quem joga](CURRENT_HANDOFF.md) é a única instrução operacional.
 
 [Prioridades antigas e pesquisas por módulo, em inglês](../archive/2026-12-17/ROADMAP.md)

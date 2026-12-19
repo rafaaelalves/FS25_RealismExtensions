@@ -2,7 +2,7 @@
 
 **Vou testar no FS25** → [Instruções para o jogador e arquivo a enviar](project/CURRENT_HANDOFF.md).
 
-**Quero entender o resultado** → [Análise da sessão de 18/12](tests/2026-12-18-ensaio-fine.md) e [estado do projeto](project/PROJECT_STATUS.md).
+**Quero entender o resultado** → [Resultado da #2162 e mudança na #2163](tests/2026-12-19-fine-sem-retorno.md) e [estado do projeto](project/PROJECT_STATUS.md).
 
 **Vou continuar o desenvolvimento** → [Retomada e glossário](project/CONTEXT.md), [escopo da primeira versão](superpowers/specs/2026-12-17-re-singleplayer-design.md), [etapas do lançamento](project/ROADMAP.md) e [plano de execução](superpowers/plans/2026-12-17-re-singleplayer.md).
 

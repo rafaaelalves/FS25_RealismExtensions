@@ -41,7 +41,9 @@
 **Arquivos** em `scripts/terrain/TerrainFineDensityReplay.lua`, `TerrainFineDensityProbe.lua` e `TerrainWheelCollisionProbe.lua` do mesmo diretório. Guardar achados por build em `docs/tests/`.
 
 - [x] Verificar a tentativa em jogo da #2160. A seleção foi correta e o motor recebeu a chamada. A parada não permitiu comprovar a leitura de retorno. [Diagnóstico e comparação](../../tests/2026-12-18-ensaio-fine.md).
-- [x] Reproduzir a ambiguidade em Lua e revisar a #2161. O retorno anterior é uma hipótese testada e ainda não confirmada no FS25.
+- [x] Reproduzir a ambiguidade em Lua e revisar a #2161. A revisão distinguia o valor antigo do novo, mas ainda exigia a contagem.
+- [x] Conferir a [#2162](../../tests/2026-12-19-fine-sem-retorno.md). O valor foi alterado e os três campos vieram vazios. Código equivalente à #2161.
+- [x] Reproduzir a interrupção e testar o ciclo de ida e volta na #2163, com resposta vazia apenas no ensaio em cópia, duas leituras independentes, vizinhança estável e registro das alturas disponíveis.
 - [ ] Analisar o `log.txt` do [teste indicado](../../project/CURRENT_HANDOFF.md). Encerrar a etapa de escrita bruta quando houver leitura e inversão confirmadas. Se houver recusa, reproduzir a primeira divergência antes de solicitar outra sessão.
 - [ ] Se o ciclo bruto passar, comparar `sampleDisplacementRay(terrain,x,z,main)` com a altura MAIN no mesmo ponto antes, após estabilização e após desfazer. Cobrir máscara ausente, idêntica a MAIN, retorno nulo e atraso em `tests/terrain_wheel_collision_probe_harness.lua`. Ausência de leitura independente continua inconclusiva.
 - [ ] Em outra cópia, exigir que a própria passagem tenha gerado evidência física salva e que a recarga indique perda correspondente. Só então testar a recuperação física isolada. Comparar aparência e contato em faixa de controle com o mesmo equipamento, carga, pressão, umidade e percurso. Guardar a observação anterior à primeira nova passagem. Não usar a nova marca da roda como prova de restauração.
@@ -75,7 +77,7 @@
 
 ## Verificação reproduzível
 
-A partir da raiz do checkout correspondente, com Lua 5.4 e Bash. Em 18/12 a revisão experimental `097f567` contém 103 testes e a base `6ada949` contém 18.
+A partir da raiz do checkout correspondente, com Lua 5.4 e Bash. Em 19/12 a revisão experimental `39ada10` contém 103 testes e a base `6ada949` contém 18.
 
 ```bash
 set -euo pipefail

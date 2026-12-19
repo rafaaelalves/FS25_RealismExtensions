@@ -1,6 +1,6 @@
 # Estado do RE
 
-## 18/12/2026 · TDP e terreno no modo individual
+## 19/12/2026 · TDP e terreno no modo individual
 
 **Lançamento bloqueado pela persistência jogável dos sulcos.** A TDP V1.6 está integrada. O diário preservou oito referências de altura. O jogador relatou que, após a recarga, sulcos visíveis desapareceram e as rodas voltaram a afundar. Falta verificar o efeito físico da malha fina, terminar o ciclo agrícola e entregar a opção de terreno por carreira.
 
@@ -8,20 +8,20 @@
 
 ### Última sessão e ação pendente
 
-O `log.txt` de 18/12 identifica a **#2160**. O comando correto chegou à tentativa de escrever 32 → 0 em uma célula. A rotina parou sem confirmar a gravação e sem executar a inversão. Não repetir essa compilação. A **#2161** distingue o retorno da chamada da leitura do valor resultante. Os testes simulados passaram. Falta o log dessa versão no FS25.
+Na **#2162**, duas leituras confirmaram a escrita de 32 para 0. Faltaram os três campos de retorno da chamada. O RE parou antes da inversão. A **#2163** completou 32 → 0 → 32 em simulação. Falta verificar a inversão e a estabilidade das 25 células no FS25.
 
-[Análise dos dois logs, comparação e critérios para avançar](../tests/2026-12-18-ensaio-fine.md)
+[Análise da #2162 e critérios para avançar](../tests/2026-12-19-fine-sem-retorno.md)
 
 ### Qual código consultar
 
 | Projeto | Referência | Como usar |
 |---|---|---|
 | RE principal | [6ada949](https://github.com/rafaaelalves/FS25_RealismExtensions/tree/6ada949ebf85ee1c04115a92e780ec189a509b55) · mod 0.0.1.0 | TDP ligada, terreno desligado. Cenários individuais da TDP aceitos. Sem validação de rede. |
-| RE em teste | [#2161 · 097f567](https://github.com/rafaaelalves/FS25_RealismExtensions/tree/097f5675aa64ab8173a79f804cde38d6655a10f7) · mesmo número de versão no XML | Ramo `feat/terrain-native-transaction-v1-2026-10-23`, canal `terrain-integrated-playtest`. Só em cópia descartável. O ramo de teste da #2160 já faz parte deste código. |
+| RE em teste | [#2163 · 39ada10](https://github.com/rafaaelalves/FS25_RealismExtensions/tree/39ada10e5199fcd353c0babf94201064455ef62b) · mesmo número de versão no XML | Ramo `fix/fine-raw-readback-2026-12-19`, derivado de `097f567`. Apenas ensaio reversível em cópia descartável. |
 | RC | `main@3155865` 0.2.0.14 · [candidata #66](https://github.com/rafaaelalves/FS25_RealismCompatibility/pull/66) 0.2.0.16, fonte [eb0c95b](https://github.com/rafaaelalves/FS25_RealismCompatibility/blob/eb0c95b6ce5162d4bfdad9df332061d835b08023/docs/project/PROJECT_STATUS.md) | Manter o ZIP 0.2.0.16 do ensaio de dezembro, identificado no log como compilação do PR `5500f9e`. Não confundir SHA de integração com ponta do ramo. Conferir API/contexto 2/2 e pontes ativas. |
 | ModFixes | `main@62c3bc0` só com apresentação · [candidata #1](https://github.com/rafaaelalves/FS25_ModFixes/pull/1) 0.2.0.0, [7058aa4](https://github.com/rafaaelalves/FS25_ModFixes/blob/7058aa4897808a9d15febb344420fe64aeaf43c8/docs/validation/2026-12-12-integrated-live.md) | Correções independentes. Conservar durante a comparação se já estava ativo. O log de versão sozinho não identifica o arquivo. Os erros de contato durante reconfiguração do Fiat ainda não têm autor confirmado. |
 
-**Sessão #2160 confirmada no log de 18/12.** RC 0.2.0.16, MR 0.26.10.08, Mud 1.4.5.0, Wheel Replacement 1.0.3.3, Reifen 1.2.2.70, RMS beta.5 e ModFixes 0.2.0.0. Usar o log de inicialização de cada sessão para conferir o que realmente carregou. Não trocar pneus usados entre veículos. O [estudo RC de RMS beta.5](https://github.com/rafaaelalves/FS25_RealismCompatibility/blob/eb0c95b6ce5162d4bfdad9df332061d835b08023/docs/audits/2026-12-15-rms-beta5-source-stack-audit.md) preserva MR como responsável pela demanda mecânica. Medir a TDP sob carga antes de certificar essa combinação.
+**Sessões #2160 e #2162 conferidas em 18/12, pela data dos registros.** RC 0.2.0.16, MR 0.26.10.08, Mud 1.4.5.0, Wheel Replacement 1.0.3.3, Reifen 1.2.2.70, RMS beta.5 e ModFixes 0.2.0.0. Usar o log de inicialização de cada sessão para conferir o que realmente carregou. Não trocar pneus usados entre veículos. O [estudo RC de RMS beta.5](https://github.com/rafaaelalves/FS25_RealismCompatibility/blob/eb0c95b6ce5162d4bfdad9df332061d835b08023/docs/audits/2026-12-15-rms-beta5-source-stack-audit.md) preserva MR como responsável pela demanda mecânica. Medir a TDP sob carga antes de certificar essa combinação.
 
 ### Evidência em ordem de decisão
 
@@ -32,13 +32,15 @@ O `log.txt` de 18/12 identifica a **#2160**. O comando correto chegou à tentati
 | [#2120](https://github.com/rafaaelalves/FS25_RealismExtensions/blob/48beecc4be1e83f05b60cc24a89f70b3629b119d/docs/project/TERRAIN_RESUME.md) | 12 reduções e 6 recuperações. Oito referências recarregadas sem desvio de altura. | Houve perda visual. O perfil forte de 10 passos não foi validado por esse resultado. |
 | [#2154, primeira análise](https://github.com/rafaaelalves/FS25_RealismExtensions/blob/48beecc4be1e83f05b60cc24a89f70b3629b119d/docs/tests/2026-12-17-passive-fine-persistence.md) | Comando duplicado recusado, MAIN desligado e arquivo regional vazio. | Sem nova escrita MAIN. Zero amostras regionais não mede retenção. |
 | [#2154, análise posterior](https://github.com/rafaaelalves/FS25_RealismExtensions/blob/48beecc4be1e83f05b60cc24a89f70b3629b119d/docs/tests/2026-12-17-fine-raw-loss-roundtrip.md) | Nos dois recortes de 5×5 salvos, 14 + 14 células voltaram ao valor anterior. Só o primeiro recorte estava sem conflitos. | O segundo contém 11 conflitos. Nenhum dos dois comprovou deslocamento físico independente. |
-| [#2160 · 18/12](../tests/2026-12-18-ensaio-fine.md) | Os mesmos dois recortes foram localizados. Só a área sem conflitos forneceu candidatas ao ensaio. | Uma tentativa interrompida. A escrita, a inversão e a restauração física continuam sem confirmação. |
+| [#2160 · 18/12](../tests/2026-12-18-ensaio-fine.md) | Os mesmos dois recortes foram localizados. Só a área sem conflitos forneceu candidatas ao ensaio. | Uma tentativa interrompida. A #2160 deixou a escrita em aberto. |
+| [#2162 · 18/12](../tests/2026-12-19-fine-sem-retorno.md) | Escrita confirmada, leitura de uma célula com valor 0. O código do mod equivale ao da #2161. | Sem inversão ou prova física. Não repetir. |
+| [#2163 · simulação](../tests/2026-12-19-fine-sem-retorno.md) | Ciclo reversível com três campos vazios e seis verificações temporizadas. | Falta o resultado no jogo. |
 
-As sessões até #2154 foram reconstruídas a partir das análises versionadas. A #2160 foi conferida diretamente nos dois arquivos recebidos. Não somar leituras das mesmas amostras em carregamentos diferentes.
+As sessões até #2154 foram reconstruídas a partir das análises versionadas. Cada sessão posterior foi conferida nos arquivos recebidos. Não somar leituras das mesmas amostras em carregamentos diferentes.
 
 ### Testes automatizados
 
-Em 17/12 passaram os 18 testes da base principal do RE, 101 do ramo experimental inicial, 46 execuções da candidata do RC e uma do ModFixes. O [teste de integração da #2160](https://github.com/rafaaelalves/FS25_RealismExtensions/blob/4ca2114a43947db33d06327c745b3a0e25af328f/tests/terrain_fine_reload_roundtrip_harness.lua) elevou a suíte experimental a 102 e detectou regressões introduzidas de propósito na seleção, na inversão e nas releituras. Em 18/12 a suíte da #2161 passou em 103/103, incluindo o contrato de escrita. Todos esses testes simulam o motor do jogo.
+Em 17/12 passaram os 18 testes da base principal do RE, 101 do ramo experimental inicial, 46 execuções da candidata do RC e uma do ModFixes. O [teste de integração da #2160](https://github.com/rafaaelalves/FS25_RealismExtensions/blob/4ca2114a43947db33d06327c745b3a0e25af328f/tests/terrain_fine_reload_roundtrip_harness.lua) elevou a suíte experimental a 102 e detectou regressões introduzidas de propósito na seleção, na inversão e nas releituras. Em 18/12 a suíte da #2161 passou em 103/103, incluindo o contrato de escrita. Em 19/12 a #2163 passou nos 103 testes, com cobertura ampliada em três deles. Todos esses testes simulam o motor do jogo.
 
 ### Trabalho que fica separado
 
