@@ -35,3 +35,7 @@ Never infer an absorption decision from feature similarity alone.
 - [Reproducible source-stub fixtures](2026-12-18-candidate-source-fixtures.md) — 3 supplied archives, no engine/runtime certification.
 - [Manual Coupling resubmission (2)](manual-coupling/2026-12-18-manual-coupling-1000-same-version-update.md#re-submission-verification--2026-12-18) — byte-identical to (1); assessment unchanged.
 - [Tagesfinanzen 1.0.0.0](tagesfinanzen/2026-12-18-tagesfinanzen-1000.md) — KEEP candidate, recommend copied-save SP trial; read-only financial ledger, German/euro presentation and farm-ID lifecycle caveat; no RC/RE patch.
+
+## Candidate mod triage — 2026-12-19
+
+- [Manual Coupling 1.2.0.0](manual-coupling/2026-12-19-manual-coupling-1200.md) — SP persistence and AI improvements; remaining native-connection, brakes and MP gates; alternative C only.
