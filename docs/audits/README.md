@@ -33,3 +33,5 @@ Never infer an absorption decision from feature similarity alone.
 - [Manual Coupling 1.0.0.0 (same-version update)](manual-coupling/2026-12-18-manual-coupling-1000-same-version-update.md) — reopen independent alternative C evaluation; previous PTO toggle defect fixed, remaining state/MP/braking gates; not a companion to A/B.
 - [JDA ADS + ProMechanic bridge 1.0.0.0](ads-pm-bridge/2026-12-18-ads-pm-bridge-1000.md) — architecture study; keep RMS and previous ProMechanic decision, no wheel lifecycle fix. ADS dev API cross-check only, exact ADS release ZIP not verified.
 - [Reproducible source-stub fixtures](2026-12-18-candidate-source-fixtures.md) — 3 supplied archives, no engine/runtime certification.
+- [Manual Coupling resubmission (2)](manual-coupling/2026-12-18-manual-coupling-1000-same-version-update.md#re-submission-verification--2026-12-18) — byte-identical to (1); assessment unchanged.
+- [Tagesfinanzen 1.0.0.0](tagesfinanzen/2026-12-18-tagesfinanzen-1000.md) — KEEP candidate, recommend copied-save SP trial; read-only financial ledger, German/euro presentation and farm-ID lifecycle caveat; no RC/RE patch.

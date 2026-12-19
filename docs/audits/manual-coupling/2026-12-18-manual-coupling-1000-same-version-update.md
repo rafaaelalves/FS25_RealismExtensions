@@ -16,3 +16,7 @@
 
 ## Actual source tests
 Lua 5.3 stubs unmodified modules: previous PTO disable issue fixed; no free port falsely marks hydraulic category complete; join snapshot accepts client-originated invocation and omits partial hose map. These are isolated code path findings, not observed game errors. No vendor code/assets reused, gameplay or performance verification.
+
+## Re-submission verification — 2026-12-18
+
+`FS25_ManualCoupling(2).zip`, 181906 bytes, SHA-256 `1843783f91a4ed17e08e70036ff3e39df6440895b124fe3c8cab5ecd85a2620f`, is byte-for-byte identical to `FS25_ManualCoupling(1).zip`; all 29 member contents match. ZIP CRC, 6 Lua and 1 XML parse pass. The audit, alternative C qualification, and unresolved gates above are unchanged. No new RC/RE changes or build.
