@@ -6,8 +6,9 @@
 -- Failure disarms all RE native edits.
 RealismExtensionsTerrainFineDensityReplay={}
 local R=RealismExtensionsTerrainFineDensityReplay
-R.VERSION=2
+R.VERSION=3
 local function finite(v)return type(v)=="number" and v==v and math.abs(v)<math.huge end
+local function metres(v)return finite(v) and string.format("%.7f",v) or "NA" end
 local function log(msg)print("RE FineReplay | "..msg.." COPY_RESEARCH_ONLY")end
 function R.active()return R.trial~=nil end
 function R.status()return R.trial and R.trial.state or R.last or "OFF" end
@@ -61,8 +62,12 @@ local function patchMatch(t,after)
     local W=RealismExtensionsTerrainFineDensityWitness
     local actual,why=W.readPatch(t.reader,t.patch)
     if not actual then return false,why end
-    for i,c in ipairs(actual) do
-        local b=t.baseline[i]
+    if #actual~=25 or #t.baseline~=25 then return false,"INCOMPLETE_PATCH" end
+    for i=1,25 do
+        local c,b=actual[i],t.baseline[i]
+        if not c or not b or not finite(c.main) or not finite(b.main) then
+            return false,"INCOMPLETE_PATCH"
+        end
         local expected=after and i==t.cell.index and t.cell.targetRaw or b.raw
         if c.raw~=expected or math.abs(c.main-b.main)>0.00001 then
             if math.abs(c.main-b.main)>0.00001 and t.attempted then t.j:quarantine("FINE_REPLAY_MAIN_CHANGED") end
@@ -70,6 +75,7 @@ local function patchMatch(t,after)
         end
     end
     if t.rawOnly then
+        t.lastRay=actual[t.cell.index].ray
         -- Ray evidence is optional for the raw experiment only. If a ray
         -- was available at baseline, returning to baseline must restore it.
         if not after then
@@ -85,6 +91,19 @@ local function patchMatch(t,after)
     local target=actual[t.cell.index]
     local ray=after and t.cell.targetRay or t.cell.beforeRay
     return true,finite(target.ray) and math.abs(target.ray-ray)<=0.00005
+end
+-- Both directions use the same checks. A receipt-free write must also
+-- match the whole patch immediately, before the three timed scans begin.
+local function writeCell(t,restoring)
+    local c=t.cell
+    local from,to=c.expectedRaw,c.targetRaw
+    if restoring then from,to=to,from end
+    local wrote,why,attempted=t.reader:writeLowSix(c.ix,c.iz,from,to,t.rawOnly)
+    if wrote and why=="RAW_PATCH_CHECK_REQUIRED" then
+        local ok,reason=patchMatch(t,not restoring)
+        if not ok then return false,reason,true end
+    end
+    return wrote,why,attempted
 end
 function R.arm(confirmation,rawOnly)
     rawOnly=rawOnly==true
@@ -156,7 +175,7 @@ function R.update()
         if not guard(t) then return R.abort("PRE_SET_GUARD") end
         R.usedMission=t.mission -- never another native attempt this mission
         t.attempted=true
-        local wrote,why,attempted=t.reader:writeLowSix(t.cell.ix,t.cell.iz,t.cell.expectedRaw,t.cell.targetRaw)
+        local wrote,why,attempted=writeCell(t,false)
         if attempted==false then t.attempted=false end
         if not wrote then return R.abort(why) end
         t.state="SETTLING";t.writeTime=now;t.lastScan=now;t.agreements=0
@@ -172,12 +191,16 @@ function R.update()
         if not guard(t) then return R.abort("FINAL_GUARD") end
         if t.rawOnly then
             if t.state=="SETTLING" then
+                t.setRay=t.lastRay
                 log("RAW_SET_VERIFIED; restoring baseline")
-                local wrote,why=t.reader:writeLowSix(t.cell.ix,t.cell.iz,t.cell.targetRaw,t.cell.expectedRaw)
+                local wrote,why=writeCell(t,true)
                 if not wrote then return R.abort("RAW_RESTORE_"..tostring(why)) end
                 t.state="RESTORE_SETTLING";t.writeTime=now;t.lastScan=now;t.agreements=0
                 return
             end
+            local base=t.baseline[t.cell.index]
+            log("RAW_SAMPLES mainM="..metres(base.main).." rayBeforeM="..metres(base.ray)
+                .." raySetM="..metres(t.setRay).." rayRestoredM="..metres(t.lastRay))
             R.trial=nil;R.last="PASS_RAW_ROUNDTRIP_PHYSICAL_UNVERIFIED"
             log(R.last.." original 25-cell raw/MAIN envelope restored; no persistence or collision claim")
             return true,R.last

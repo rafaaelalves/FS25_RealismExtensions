@@ -41,6 +41,7 @@ function fileExists(path) return files[path] ~= nil end
 
 -- Keep the high flag set and expose no displacement ray.
 local raw, writes = {}, {}
+local noReceipt = false
 local function key(ix, iz) return iz * 16384 + ix end
 local function at(x, z)
     return key(math.floor((x+1024)*8), math.floor((z+1024)*8))
@@ -72,7 +73,7 @@ function DensityMapModifier.new(_, first, width)
             local before = raw[selected] or 96
             raw[selected] = before - before%64 + value
             writes[#writes+1] = {id=selected, before=before, after=raw[selected]}
-            -- Legacy GIANTS density setters report the displaced (previous) sum.
+            if noReceipt then return end
             return before%64, 1, 1
         end
     }
@@ -196,3 +197,20 @@ assert(Trial:consoleCommand("fineRawRoundTrip", "COPY"):find("COPY_AND_UNUSED_RE
 assert(not Replay.active() and #writes == 2)
 print("FINE reload: only the clean patch permits one reversible raw trial, no physical claim: OK")
 
+-- Same saved pair, fresh simulated load with the #2162 setter contract.
+Replay.reset()
+startWitness()
+assert(Witness.load(info))
+noReceipt = true
+writes = {}
+assert(Trial:consoleCommand("fineRawRoundTrip","COPY"):find("FINE_RAW_ROUNDTRIP_ARMED"))
+tick(1600)
+assert(#writes==1 and writes[1].id==target and Replay.status()=="SETTLING")
+for _,ms in ipairs({1700,1800,1900}) do verifySettlingTick(ms) end
+assert(#writes==2 and writes[2].id==target and Replay.status()=="RESTORE_SETTLING")
+for _,ms in ipairs({2000,2100,2200}) do verifySettlingTick(ms) end
+assert(raw[target]==96 and #writes==2 and not Replay.active())
+assert(Replay.status()=="PASS_RAW_ROUNDTRIP_PHYSICAL_UNVERIFIED")
+assert(not RealismExtensionsTerrainRuntime.nativeDamageQuarantined)
+assert(not Replay.arm("COPY",true))
+print("FINE paired reload: no receipt, six stable scans and one exact inverse: OK")

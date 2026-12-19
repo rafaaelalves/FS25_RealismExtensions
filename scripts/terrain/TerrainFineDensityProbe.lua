@@ -3,7 +3,7 @@
 -- metres, collision, authorship, persistence, or authority to write.
 RealismExtensionsTerrainFineDensityProbe={}
 local P=RealismExtensionsTerrainFineDensityProbe
-P.VERSION=4
+P.VERSION=5
 local function finite(n)return type(n)=="number" and n==n and math.abs(n)<math.huge end
 local function integer(n,lo,hi)return finite(n) and n>=lo and n<=hi and n%1==0 end
 local function report(state,reason,extra)
@@ -74,23 +74,23 @@ function P.inspect(mission,terrain)
     -- Never called by inspect/read. Explicit replay trial selects a
     -- single cell, writes only its low six bits and independently
     -- verifies the whole raw word. No retry or automatic rollback.
-    function reader:writeLowSix(ix,iz,expected,target)
+    function reader:writeLowSix(ix,iz,expected,target,rawRoundTrip)
         if not integer(expected,0,127) or not integer(target,0,127)
             or expected==target or math.floor(expected/64)~=math.floor(target/64)
             or self.mission~=g_currentMission or self.terrain~=g_terrainNode
             or type(modifier.executeSet)~="function" then return false,"WRITE_CONTEXT",false end
-        local raw=self:read(ix,iz)
+        local before=rawRoundTrip==true and {} or nil
+        local raw=self:read(ix,iz,before)
         if raw~=expected then return false,"PRE_RAW_CHANGED",false end
+        if before and before.getTotal~=1 then return false,"PRE_PIXEL_COUNT_UNVERIFIED",false end
         -- read() just established the exact same one-cell modifier area.
         local ok,sum,area,total=pcall(modifier.executeSet,modifier,target%64)
         local diag={}
         local after=self:read(ix,iz,diag)
-        -- GIANTS legacy density setters return the OLD density sum.
-        -- FS25's actual receipt has not been observed yet: recognize
-        -- either exact prior or target sum, but never rely on it as
-        -- proof of writing. Exact independent raw+modifier readback
-        -- and single-cell pixel counts remain required for both.
-        local receipt=ok and (sum==expected%64 and "PREVIOUS"
+        -- FS25 1.26 (#2162) gave three nil fields despite exact independent
+        -- readback. Only the reversible COPY trial may settle that case.
+        local receipt=ok and (sum==nil and area==nil and total==nil and "ABSENT"
+            or sum==expected%64 and "PREVIOUS"
             or sum==target%64 and "TARGET" or "UNKNOWN") or "EXCEPTION"
         local function value(v)
             return tostring(v):gsub("[%c]"," "):sub(1,160)
@@ -100,8 +100,17 @@ function P.inspect(mission,terrain)
             value(diag.rawOK),value(diag.raw),value(diag.areaOK),value(diag.getOK),
             value(diag.getSum),value(diag.getArea),value(diag.getTotal),value(after)))
         if not ok then return false,"SET_EXCEPTION",true end
-        if area~=1 or (total~=nil and total~=1) then return false,"SET_PIXEL_COUNT_UNVERIFIED",true end
-        if after~=target then return false,"RAW_READBACK_UNVERIFIED",true end
+        if receipt=="ABSENT" then
+            if rawRoundTrip~=true then return false,"SET_RECEIPT_REQUIRED",true end
+        elseif area~=1 or ((rawRoundTrip==true or total~=nil) and total~=1) then
+            return false,"SET_PIXEL_COUNT_UNVERIFIED",true
+        end
+        -- read() validates the full word, low six bits and one-cell area.
+        -- The reversible trial also requires explicit totals on both reads.
+        if after~=target or (rawRoundTrip==true and diag.getTotal~=1) then
+            return false,"RAW_READBACK_UNVERIFIED",true
+        end
+        if receipt=="ABSENT" then return true,"RAW_PATCH_CHECK_REQUIRED",true end
         if receipt=="UNKNOWN" then return false,"SET_RETURN_UNRECOGNIZED",true end
         return true,"CELL_WRITTEN",true
     end

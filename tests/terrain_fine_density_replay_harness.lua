@@ -4,6 +4,7 @@ local P,R=RealismExtensionsTerrainFineDensityProbe,RealismExtensionsTerrainFineD
 local m={terrainRootNode=7,terrainSize=16,time=0,missionInfo={isValid=true,savegameDirectory="copy",mapId="map"}}
 g_currentMission=m;g_server={};g_terrainNode=7
 local raw,rayY=96,50
+local noReceipt=false
 local writes=0;local failFlag=false
 getTerrainDataPlaneByName=function()return 9,1 end
 getDensityMapSize=function()return 128 end
@@ -15,7 +16,9 @@ local x,z
 DensityMapModifier={new=function()return {
     setParallelogramWorldCoords=function(_,x1,z1,x2,z2,x3,z3)x=(x1+x2)/2;z=(z1+z3)/2 end,
     executeGet=function()return (isTarget(x,z) and raw or 96)%64,1,1 end,
-    executeSet=function(_,v)assert(isTarget(x,z));writes=writes+1;raw=(failFlag and 0 or 64)+v;return v,1,1 end}end}
+    executeSet=function(_,v)assert(isTarget(x,z));writes=writes+1;raw=(failFlag and 0 or 64)+v
+        if not noReceipt then return v,1,1 end
+    end}end}
 local detail,reader=P.inspect(m,7)
 assert(reader and detail:find("READ_MATCH") and writes==0)
 assert(not reader:writeLowSix(32,32,96,20));assert(writes==0)
@@ -87,3 +90,85 @@ m.time=5500;R.update();assert(writes==5 and raw==84)
 q.stats.submissions=1;m.time=5600;R.update()
 assert(not R.active() and writes==5 and rt.nativeDamageQuarantined)
 print("FINE raw-only round trip: exact inverse, no ray claim and fail-closed: OK")
+
+-- A missing setter receipt never suffices for the physical replay command.
+local function freshTrial(start)
+    R.reset()
+    rt.nativeDamageQuarantined=nil
+    raw, writes, m.time, noReceipt = 96, 0, start, true
+end
+local rawPatch=RealismExtensionsTerrainFineDensityWitness.readPatch
+RealismExtensionsTerrainFineDensityWitness.readPatch=readPatch
+rayY=50
+freshTrial(6000)
+assert(R.arm("COPY",false))
+m.time=6500;R.update()
+assert(not R.active() and rt.nativeDamageQuarantined and writes==1)
+
+-- A neighbor changes during settlement. Never issue a compensating write.
+RealismExtensionsTerrainFineDensityWitness.readPatch=rawPatch
+freshTrial(7000)
+assert(R.arm("COPY",true))
+m.time=7500;R.update()
+assert(R.status()=="SETTLING" and writes==1 and raw==84)
+local stablePatch=RealismExtensionsTerrainFineDensityWitness.readPatch
+RealismExtensionsTerrainFineDensityWitness.readPatch=function()
+    local rows=stablePatch()
+    rows[1].raw=95
+    return rows
+end
+m.time=7600;R.update()
+assert(not R.active() and rt.nativeDamageQuarantined and writes==1)
+assert(not R.arm("COPY",true))
+RealismExtensionsTerrainFineDensityWitness.readPatch=stablePatch
+
+-- After the inverse, a changed MAIN neighbor prevents a false success.
+freshTrial(8000)
+assert(R.arm("COPY",true))
+for _,ms in ipairs({8500,8600,8700,8800}) do m.time=ms;R.update() end
+assert(R.status()=="RESTORE_SETTLING" and writes==2 and raw==96)
+RealismExtensionsTerrainFineDensityWitness.readPatch=function()
+    local rows=stablePatch()
+    rows[25].main=51
+    return rows
+end
+m.time=8900;R.update()
+assert(not R.active() and rt.nativeDamageQuarantined and j.quarantined and writes==2)
+assert(not R.arm("COPY",true))
+print("FINE no-receipt guard: physical replay denied, neighbor drift stops both phases: OK")
+
+-- A missing neighbor in the first scan must not be masked by later, complete scans.
+RealismExtensionsTerrainFineDensityWitness.readPatch=function()
+    local rows=stablePatch()
+    if writes==1 then rows[14]=nil end
+    return rows
+end
+j.quarantined=nil
+freshTrial(9000)
+assert(R.arm("COPY",true))
+m.time=9500;R.update()
+assert(R.status()=="STOP INCOMPLETE_PATCH" and rt.nativeDamageQuarantined and writes==1)
+assert(not R.arm("COPY",true))
+
+-- Reuse the existing target samples. A moving ray is diagnostic only.
+RealismExtensionsTerrainFineDensityWitness.readPatch=readPatch
+local emit,trace=print,{}
+print=function(message) trace[#trace+1]=message end
+for i=1,2 do
+    local start=10000*i
+    RealismExtensionsTerrainFineDensityWitness.readPatch=i==1 and readPatch or rawPatch
+    freshTrial(start)
+    rayY=i==1 and 50 or nil
+    assert(R.arm("COPY",true))
+    m.time=start+500;R.update()
+    rayY=i==1 and 49.975 or nil
+    for _,ms in ipairs({600,700,800}) do m.time=start+ms;R.update() end
+    rayY=i==1 and 50 or nil
+    for _,ms in ipairs({900,1000,1100}) do m.time=start+ms;R.update() end
+    assert(R.status()=="PASS_RAW_ROUNDTRIP_PHYSICAL_UNVERIFIED" and writes==2)
+end
+print=emit
+local samples=table.concat(trace,"\n")
+assert(samples:find("mainM=50.0000000 rayBeforeM=50.0000000 raySetM=49.9750000 rayRestoredM=50.0000000",1,true))
+assert(samples:find("rayBeforeM=NA raySetM=NA rayRestoredM=NA",1,true))
+print("FINE raw diagnostics: sampled heights and unavailable rays distinguished: OK")
