@@ -1,25 +1,37 @@
-# Comparação automática das alturas ao carregar a carreira
+# Resultado da #2164 · a consulta da malha fina retornou zero impactos
 
-A [#2163](2026-12-22-fine-inversao-2163.md) confirmou a sequência de escrita e inversão em jogo. A **#2164** procura a causa das três leituras indisponíveis. O resultado no FS25 ainda está pendente.
+**Ensaio parado encerrado em 22/12 às 12h51.** As 20 comparações chegaram ao motor. Nos mesmos pontos em que MAIN encontrou terreno, a consulta exclusiva de deslocamento retornou zero e nenhuma chamada de resposta. Isso explica o `NA` desta sessão. A profundidade do sulco não foi medida.
 
-[Roteiro do jogador](../project/CURRENT_HANDOFF.md) · [Código revisado](https://github.com/rafaaelalves/FS25_RealismExtensions/tree/12670ab60d9523e753bab5b272a45e80afc65236) · [Compilação](https://github.com/rafaaelalves/FS25_RealismExtensions/actions/runs/51099752521)
+[Orientações ao jogador](../project/CURRENT_HANDOFF.md) · [Código testado](https://github.com/rafaaelalves/FS25_RealismExtensions/tree/12670ab60d9523e753bab5b272a45e80afc65236) · [Compilação](https://github.com/rafaaelalves/FS25_RealismExtensions/actions/runs/51099752521)
 
-## O que procurar no log
+## O que o jogo registrou
 
-1. Conferir `[RealismExtensions] BuildIdentity` com execução `51099752521` e revisão `12670ab`. A versão no XML continua 0.0.1.0.
-2. Conferir o par reconhecido e os recortes de `RE FineWitness | RELOAD`. Em cada recorte carregado com sucesso, procurar cinco linhas `RAY_PAIR` com `phase=LOAD` e cinco com `phase=DELAYED`. A segunda leitura ocorre a partir de cinco segundos de simulação. Com os dois recortes do teste anterior, são 20 linhas. O limite é de 60 raios adicionais se os três recortes possíveis estiverem presentes.
-3. Comparar o mesmo `cell` entre fases, em especial `10290:11210` se o recorte anterior estiver presente. Conferir `raw` e `mainM` antes de interpretar mudanças. A referência MAIN vem do mapa. `mainY` e `fineY` são as alturas dos impactos de dois raios independentes. Os campos `Count` e `Hits` distinguem o número devolvido pela chamada do número de respostas recebidas antes de ela terminar.
+FS25 1.26.0.0. A linha 1806 confirma o RE `12670ab` na execução `51099752521`. O par foi reconhecido e oito referências MAIN foram carregadas sem rejeições. Os dois recortes são os mesmos das sessões anteriores. No primeiro havia 14 perdas sem conflitos e no segundo 14 perdas e 11 conflitos. Nenhum admitia restauração física. As linhas 1803 e 2197–2200 registram essas verificações. O RC permaneceu na compilação `8710949`, com Mud 1.4.6.0. Entre os 246 nomes de mods com identificador de arquivo nas três sessões de 22/12, só o RE mudou.
 
-| Resultado | Interpretação e decisão |
-|---|---|
-| `MASK_MISSING`, `MASK_INVALID`, `MAIN_MASK_UNVERIFIED`, `MASK_EQUALS_MAIN` ou `MASK_OVERLAPS_MAIN` | A seleção independente não foi garantida. Verificar a definição das máscaras antes de discutir altura. |
-| `API_MISSING`, `RAY_QUERY_FAILED` | Conferir a disponibilidade e o contrato da função de consulta. |
-| `NO_HIT`, `NO_RETURN`, `NO_COUNT_WITH_HIT`, `RAY_NOT_SINGLE_HIT` | Comparar as contagens com o controle MAIN. Uma resposta sem contagem continua sem validação. Se só a fase tardia funcionar, investigar o momento de inicialização. |
-| `RAY_NOT_TERRAIN_ROOT`, `RAY_GEOMETRY_INVALID` | A identidade ou a geometria do impacto falhou. Preservar a rejeição. |
-| `OK` nos dois raios | Comparar alturas com o valor da malha principal. Mesmo uma diferença reproduzível não demonstra por si só contato da roda ou persistência de um sulco. |
-| Sem pares completos | Conferir `RAY_STOP`, `LOAD_SKIPPED`, `RELOAD_UNAVAILABLE` e os motivos de leitura por ponto. A ausência de dados não representa deslocamento zero. |
+| Leitura | Carga · linhas 2201–2210 | Após 5,006 s · linhas 2260–2269 |
+|---|---:|---:|
+| Coordenadas distintas por fase | 10 | As mesmas 10 |
+| Células com código bruto 32 | 10 | 10 |
+| MAIN · máscara 256, um impacto válido | 10 | 10 |
+| FINE · máscara 1024, zero impactos | 10 | 10 |
+| Maior diferença absoluta entre a altura principal e o raio MAIN | 0,0153 mm | 0,0153 mm |
 
-O diagnóstico usa os quatro cantos e o centro do recorte, inclusive em recortes com conflito. Consultar um ponto não concede autorização para restaurá-lo. As medições ficam apenas no log. O ensaio não precisa de comandos, passagens, alterações de terreno ou gravação da carreira.
+O recorte de 5 × 5 fornece cinco pontos por fase, nos cantos e no centro. São dez posições medidas duas vezes. Os resultados coincidem por coordenada entre as duas fases. Na célula `10290:11210`, o mapa e o raio MAIN indicaram 151,3694 m em ambas. A diferença máxima da tabela compara dois métodos de leitura da malha principal no mesmo instante. Ela não mede afundamento nem variação entre fases.
+
+As máscaras estavam presentes e separadas. O [diagnóstico de raios](https://github.com/rafaaelalves/FS25_RealismExtensions/blob/12670ab60d9523e753bab5b272a45e80afc65236/scripts/terrain/TerrainWheelCollisionProbe.lua#L331-L407) devolveu `fineRay=NO_HIT fineY=NA fineCount=0 fineHits=0`. Isso distingue uma consulta sem impacto de uma exceção, um contador ausente ou um impacto rejeitado pela geometria. A segunda rodada não mudou o resultado. O [agendamento](https://github.com/rafaaelalves/FS25_RealismExtensions/blob/12670ab60d9523e753bab5b272a45e80afc65236/scripts/terrain/TerrainFineDensityWitness.lua#L278-L333) termina nessa rodada. Mesmo com o jogo aberto por mais tempo, não houve novas medições pareadas. Não houve tentativa de escrita FINE nem execução de comando de terreno no registro.
+
+## Comparação com as passagens anteriores
+
+As sessões da [#2162](2026-12-22-identificacao-re.md) e da [#2163](2026-12-22-fine-inversao-2163.md) registraram respectivamente 30 e 15 alterações naturais em 22/12. Treze posições aparecem nas duas sessões, totalizando 32 coordenadas distintas. Nenhuma coincide com os dez pontos pareados da #2164. O ensaio artificial da #2163 compartilha uma coordenada com a #2164 e deve ser analisado separadamente. Os registros antigos guardaram apenas alturas indisponíveis. Não há contagens que permitam atribuir o mesmo motivo àquelas leituras.
+
+A linha 425 informa que o jogo abriu a carreira de um ZIP e salvaria em uma pasta. Antes de testar persistência, verificar em cópia descartável que a pasta gravada é a fonte da recarga e que o par corresponde à nova gravação. O aviso sozinho não explica as perdas. Os erros do CBI6800CT ocorreram na inicialização e o erro do ManualAttach na saída, fora das duas rodadas.
+
+## Decisão de desenvolvimento
+
+- Encerrar a espera em veículo parado. Não usar altura MAIN, contato da roda ou código 32 como substituto de uma medida de deslocamento.
+- Na próxima investigação, diferenciar células efetivamente alteradas pelo tráfego das vizinhas estáveis no mesmo recorte. A [observação de passagem](https://github.com/rafaaelalves/FS25_RealismExtensions/blob/12670ab60d9523e753bab5b272a45e80afc65236/scripts/terrain/TerrainFineDensityObservation.lua#L51-L88) já mede antes, depois da saída das rodas e após estabilização. Hoje ela descarta o motivo da falha. Preservar a contagem e o motivo das consultas existentes, separando os grupos sem adicionar uma nova escrita. Verificar em Lua antes de solicitar outra sessão.
+- Se os pontos alterados também derem zero impactos com o controle MAIN válido, encerrar o uso desse raio como critério de profundidade nessa configuração. Priorizar a validação do contato da roda e da aparência em faixas comparáveis, sem converter a diferença de contato em profundidade. Se houver impactos válidos, exigir correspondência com a mudança de código e estabilidade antes de estudar a recarga.
+- Manter a restauração automática bloqueada. A [verificação do cultivo em Lua](2026-12-22-cultivo-diagonal.md) cobre a preservação de observações fora da área trabalhada. O aceite físico da [#63](https://github.com/rafaaelalves/FS25_RealismExtensions/issues/63) segue aberto.
 
 ## Verificação técnica
 

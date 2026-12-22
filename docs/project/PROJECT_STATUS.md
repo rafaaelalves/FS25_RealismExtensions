@@ -8,20 +8,18 @@
 
 ### Última sessão e ação pendente
 
-Na segunda sessão de 22/12 a **#2163 completou 32 → 0 → 32 no FS25**. O RE verificou os códigos e as alturas principais das 25 células do recorte. O ensaio bruto está encerrado. A consulta da malha fina devolveu três alturas indisponíveis. Falta determinar o motivo e verificar a resposta física do sulco.
+A [#2164](../tests/2026-12-22-fine-raios.md) completou as duas rodadas no FS25. A malha principal teve 20 impactos válidos. O raio de deslocamento fino teve zero em 20 consultas. Os dez pontos estavam com código 32 nas duas leituras. A [#2163](../tests/2026-12-22-fine-inversao-2163.md) já havia confirmado a escrita e a inversão de uma célula.
 
-A [#2164](../tests/2026-12-22-fine-raios.md) compara automaticamente os dois raios na carga e cinco segundos depois, sem repetir a escrita. Falta conferir o log dessa versão.
-
-[Análise da sessão das 12h36](../tests/2026-12-22-fine-inversao-2163.md)
+**Sem teste pendente para o jogador.** A próxima investigação deve comparar células alteradas pelo tráfego com vizinhas estáveis. Manter a restauração física automática bloqueada. Antes de medir persistência, confirmar a origem da recarga, pois o jogo informou que abriu um ZIP e salvaria em uma pasta.
 
 ### Qual código consultar
 
 | Projeto | Referência | Como usar |
 |---|---|---|
 | RE principal | [6ada949](https://github.com/rafaaelalves/FS25_RealismExtensions/tree/6ada949ebf85ee1c04115a92e780ec189a509b55) · mod 0.0.1.0 | TDP ligada, terreno desligado. Cenários individuais da TDP aceitos. Sem validação de rede. |
-| RE em teste | [#2164 · 12670ab](https://github.com/rafaaelalves/FS25_RealismExtensions/tree/12670ab60d9523e753bab5b272a45e80afc65236) | Ramo `diag/fine-ray-readonly-2026-12-22`. Diagnóstico automático em cópia, sem comandos. |
+| RE experimental | [#2164 · 12670ab](https://github.com/rafaaelalves/FS25_RealismExtensions/tree/12670ab60d9523e753bab5b272a45e80afc65236) | Ramo `diag/fine-ray-readonly-2026-12-22`. Diagnóstico em cópia concluído, sem comandos. |
 | RE anterior | [#2163 · 39ada10](https://github.com/rafaaelalves/FS25_RealismExtensions/tree/39ada10e5199fcd353c0babf94201064455ef62b) · mesmo número de versão no XML | Ramo `fix/fine-raw-readback-2026-12-19`, derivado de `097f567`. Ensaio reversível concluído em cópia descartável. |
-| RC | [PR #66](https://github.com/rafaaelalves/FS25_RealismCompatibility/pull/66) · 0.2.0.18 · [execução 51062703890](https://github.com/rafaaelalves/FS25_RealismCompatibility/actions/runs/51062703890) | Em 22/12, o RC carregado foi `8710949` com Mud 1.4.6.0. As duas sessões de 22/12 usaram a mesma combinação. |
+| RC | [PR #66](https://github.com/rafaaelalves/FS25_RealismCompatibility/pull/66) · 0.2.0.18 · [execução 51062703890](https://github.com/rafaaelalves/FS25_RealismCompatibility/actions/runs/51062703890) | Em 22/12, o RC carregado foi `8710949` com Mud 1.4.6.0. As três sessões de 22/12 usaram a mesma combinação. |
 | ModFixes | `main@62c3bc0` só com apresentação · [candidata #1](https://github.com/rafaaelalves/FS25_ModFixes/pull/1) 0.2.0.0, [7058aa4](https://github.com/rafaaelalves/FS25_ModFixes/blob/7058aa4897808a9d15febb344420fe64aeaf43c8/docs/validation/2026-12-12-integrated-live.md) | Correções independentes. Conservar durante a comparação se já estava ativo. O log de versão sozinho não identifica o arquivo. Os erros de contato durante reconfiguração do Fiat ainda não têm autor confirmado. |
 
 **Sessões #2160 e #2162 conferidas em 18/12, pela data dos registros.** RC 0.2.0.16, MR 0.26.10.08, Mud 1.4.5.0, Wheel Replacement 1.0.3.3, Reifen 1.2.2.70, RMS beta.5 e ModFixes 0.2.0.0. Usar o log de inicialização de cada sessão para conferir o que realmente carregou. Não trocar pneus usados entre veículos. O [estudo RC de RMS beta.5](https://github.com/rafaaelalves/FS25_RealismCompatibility/blob/eb0c95b6ce5162d4bfdad9df332061d835b08023/docs/audits/2026-12-15-rms-beta5-source-stack-audit.md) preserva MR como responsável pela demanda mecânica. Medir a TDP sob carga antes de certificar essa combinação.
@@ -40,12 +38,15 @@ A [#2164](../tests/2026-12-22-fine-raios.md) compara automaticamente os dois rai
 | [#2162 · 22/12 às 12h18](../tests/2026-12-22-identificacao-re.md) | Mesma interrupção com RC e Mud atualizados. Três observações posteriores, 30 células alteradas fora do alvo. | Sem inversão nessa sessão. |
 | [#2163 · simulação](../tests/2026-12-19-fine-sem-retorno.md) | Ciclo reversível com três campos vazios e seis verificações temporizadas. | Simulação confirmada no jogo na sessão abaixo. |
 | [#2163 · 22/12 às 12h36](../tests/2026-12-22-fine-inversao-2163.md) | Duas escritas inversas na mesma célula e 25 células verificadas. | Três leituras físicas indisponíveis. Persistência após salvar, aparência e contato ainda em aberto. |
+| [#2164 · 22/12 às 12h51](../tests/2026-12-22-fine-raios.md) | MAIN válido e FINE sem impacto em dez pontos na carga e após 5,006 s. | A profundidade não foi medida. As posições alteradas nas passagens anteriores não coincidem com a amostra. |
 
 As sessões até #2154 foram reconstruídas a partir das análises versionadas. Os relatórios de campo posteriores foram conferidos nos arquivos recebidos. Não somar leituras das mesmas amostras em carregamentos diferentes.
 
 ### Testes automatizados
 
 Em 17/12 passaram os 18 testes da base principal do RE, 101 do ramo experimental inicial, 46 execuções da candidata do RC e uma do ModFixes. O [teste de integração da #2160](https://github.com/rafaaelalves/FS25_RealismExtensions/blob/4ca2114a43947db33d06327c745b3a0e25af328f/tests/terrain_fine_reload_roundtrip_harness.lua) elevou a suíte experimental a 102 e detectou regressões introduzidas de propósito na seleção, na inversão e nas releituras. Em 18/12 a suíte da #2161 passou em 103/103, incluindo o contrato de escrita. Em 19/12 a #2163 passou nos 103 testes, com cobertura ampliada em três deles. A #2164 passou nos 103 testes após ampliar a cobertura da leitura física e da recarga. Os dois testes ampliados também passaram com os scripts extraídos do ZIP oficial. Todos esses testes simulam o motor do jogo.
+
+O [teste adicional de cultivo diagonal](../tests/2026-12-22-cultivo-diagonal.md) passou nos scripts da #2164 e identificou sete falhas introduzidas em cópias temporárias. Duas recargas preservaram 42 observações fora da faixa e mantiveram excluídas as 22 tocadas pelo implemento simulado. É uma verificação independente da suíte do GitHub.
 
 ### Trabalho que fica separado
 
