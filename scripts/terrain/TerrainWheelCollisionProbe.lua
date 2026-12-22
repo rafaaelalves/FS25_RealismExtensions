@@ -362,6 +362,15 @@ function Probe.sampleDisplacementRay(terrain,x,z,main)
         or not finite(main) or type(raycastClosest)~="function" then return nil,"DISPLACEMENT_RAY_UNAVAILABLE" end
     return rayAt(terrain,x,z,main,CollisionFlag.TERRAIN_DISPLACEMENT)
 end
+-- Lua 5.4 tests and the game runtime expose different bitwise helpers.
+-- A shared collision bit would let a MAIN hit pass as a FINE hit.
+local function masksOverlap(a,b)
+    while a>0 and b>0 do
+        if a%2==1 and b%2==1 then return true end
+        a,b=math.floor(a/2),math.floor(b/2)
+    end
+    return false
+end
 -- Additional read-only probes on the same world coordinate. Their results
 -- are text only and must never replace a missing displacement observation.
 function Probe.diagnoseRayPair(terrain,x,z,main)
@@ -377,6 +386,7 @@ function Probe.diagnoseRayPair(terrain,x,z,main)
         elseif name=="fine" and (not finite(ground) or ground<=0 or ground%1~=0) then
             reason="MAIN_MASK_UNVERIFIED"
         elseif name=="fine" and mask==ground then reason="MASK_EQUALS_MAIN"
+        elseif name=="fine" and masksOverlap(mask,ground) then reason="MASK_OVERLAPS_MAIN"
         elseif type(raycastClosest)~="function" then reason="API_MISSING"
         else
             hit,reason=rayAt(terrain,x,z,main,mask,trace)

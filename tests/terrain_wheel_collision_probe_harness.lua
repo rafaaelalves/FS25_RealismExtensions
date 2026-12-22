@@ -337,6 +337,7 @@ print("terrain_wheel_collision_probe_harness: OK")
 -- agree or only the control hits. Nothing here authorizes a write.
 do
     local queryMode, calls = "OK", {}
+    local delayed
     local function query(x,y,z,dx,dy,dz,len,cb,obj,mask)
         assert(x==262.3125 and z==377.3125 and dy==-1 and len==6)
         calls[#calls+1]=mask
@@ -349,6 +350,8 @@ do
         local function hit()
             obj[cb](obj,node,x,hy,z,y-hy,0,fine and queryMode=="BAD" and -1 or 1,0,0,7,true)
         end
+        if fine and queryMode=="DEFER" then delayed=hit;return 1 end
+        if fine and delayed then delayed();delayed=nil end
         hit()
         if fine and queryMode=="DOUBLE" then hit() end
         if fine and queryMode=="VOID" then return nil end
@@ -363,6 +366,8 @@ do
     assert(report():find("fineRay=MASK_MISSING",1,true) and #calls==1)
     CollisionFlag.TERRAIN_DISPLACEMENT=16
     assert(report():find("fineRay=MASK_EQUALS_MAIN",1,true) and #calls==1)
+    CollisionFlag.TERRAIN_DISPLACEMENT=48
+    assert(report():find("fineRay=MASK_OVERLAPS_MAIN",1,true) and #calls==1)
     CollisionFlag.TERRAIN_DISPLACEMENT=-1
     assert(report():find("fineRay=MASK_INVALID",1,true) and #calls==1)
     CollisionFlag.TERRAIN_DISPLACEMENT=32
@@ -378,8 +383,11 @@ do
         assert(#calls==2 and calls[1]==16 and calls[2]==32)
         assert(not P.sampleDisplacementRay(999,262.3125,377.3125,151.37))
     end
+    queryMode="DEFER"
+    assert(report():find("fineRay=RAY_NOT_SINGLE_HIT",1,true) and delayed)
     queryMode="OK"
     local line=report()
+    assert(not delayed)
     assert(line:find("fineRay=OK",1,true) and line:find("fineY=151.3500000",1,true))
     assert(line:find("fineMask=32",1,true) and line:find("fineCount=1 fineHits=1",1,true))
     assert(#calls==2)
