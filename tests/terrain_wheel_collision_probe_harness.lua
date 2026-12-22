@@ -332,3 +332,58 @@ assert(P.armFineAuto(98,100))
 mission.time=84001;P.updateFine()
 assert(P.armFineAuto(98,100));P.resetFine()
 print("terrain_wheel_collision_probe_harness: OK")
+
+-- The read-only diagnostic keeps MAIN and FINE separate even when they
+-- agree or only the control hits. Nothing here authorizes a write.
+do
+    local queryMode, calls = "OK", {}
+    local function query(x,y,z,dx,dy,dz,len,cb,obj,mask)
+        assert(x==262.3125 and z==377.3125 and dy==-1 and len==6)
+        calls[#calls+1]=mask
+        local fine=mask==32
+        if fine and queryMode=="MISS" then return 0 end
+        if fine and queryMode=="ERROR" then error("mock") end
+        if fine and queryMode=="EMPTY" then return nil end
+        local hy=fine and 151.35 or 151.37
+        local node=fine and queryMode=="OTHER" and 1000 or 999
+        local function hit()
+            obj[cb](obj,node,x,hy,z,y-hy,0,fine and queryMode=="BAD" and -1 or 1,0,0,7,true)
+        end
+        hit()
+        if fine and queryMode=="DOUBLE" then hit() end
+        if fine and queryMode=="VOID" then return nil end
+        return 1
+    end
+    local function report()
+        calls={}
+        return P.diagnoseRayPair(999,262.3125,377.3125,151.37)
+    end
+    raycastClosest=query
+    CollisionFlag={TERRAIN=16}
+    assert(report():find("fineRay=MASK_MISSING",1,true) and #calls==1)
+    CollisionFlag.TERRAIN_DISPLACEMENT=16
+    assert(report():find("fineRay=MASK_EQUALS_MAIN",1,true) and #calls==1)
+    CollisionFlag.TERRAIN_DISPLACEMENT=-1
+    assert(report():find("fineRay=MASK_INVALID",1,true) and #calls==1)
+    CollisionFlag.TERRAIN_DISPLACEMENT=32
+    raycastClosest=nil
+    assert(report():find("fineRay=API_MISSING",1,true) and #calls==0)
+    raycastClosest=query
+    for mode,reason in pairs({MISS="NO_HIT",ERROR="RAY_QUERY_FAILED",OTHER="RAY_NOT_TERRAIN_ROOT",
+        BAD="RAY_GEOMETRY_INVALID",DOUBLE="RAY_NOT_SINGLE_HIT",EMPTY="NO_RETURN",VOID="NO_COUNT_WITH_HIT"}) do
+        queryMode=mode
+        local line=report()
+        assert(line:find("mainRay=OK",1,true) and line:find("mainY=151.3700000",1,true))
+        assert(line:find("fineRay="..reason,1,true) and line:find("fineY=NA",1,true),line)
+        assert(#calls==2 and calls[1]==16 and calls[2]==32)
+        assert(not P.sampleDisplacementRay(999,262.3125,377.3125,151.37))
+    end
+    queryMode="OK"
+    local line=report()
+    assert(line:find("fineRay=OK",1,true) and line:find("fineY=151.3500000",1,true))
+    assert(line:find("fineMask=32",1,true) and line:find("fineCount=1 fineHits=1",1,true))
+    assert(#calls==2)
+    CollisionFlag.TERRAIN=nil
+    assert(report():find("fineRay=MAIN_MASK_UNVERIFIED",1,true) and #calls==0)
+end
+print("FINE ray diagnostics: exclusive masks, callback evidence and strict geometry OK")

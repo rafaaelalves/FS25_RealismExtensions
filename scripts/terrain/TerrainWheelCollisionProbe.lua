@@ -5,7 +5,7 @@
 RealismExtensionsTerrainWheelCollisionProbe =
     RealismExtensionsTerrainWheelCollisionProbe or {}
 local Probe=RealismExtensionsTerrainWheelCollisionProbe
-Probe.VERSION=6
+Probe.VERSION=7
 
 local function finite(x)
     return type(x)=="number" and x==x
@@ -328,7 +328,7 @@ end
 -- callback(nodeId,x,y,z,distance,nx,ny,nz,subShapeIndex,shapeId,isLast).
 -- The returned collider need not expose the wheel's fine displacement;
 -- report only what the physics ray sees, never grant writer authority.
-local function rayAt(terrain,x,z,main,mask)
+local function rayAt(terrain,x,z,main,mask,trace)
     local y=math.floor(main)+3
     local target={hits=0}
     function target:onHit(node,hx,hy,hz,dist,nx,ny,nz,sub,shape)
@@ -341,6 +341,7 @@ local function rayAt(terrain,x,z,main,mask)
     end
     local ok,count=pcall(raycastClosest,x,y,z,0,-1,0,6,
         "onHit",target,mask or CollisionFlag.TERRAIN)
+    if trace then trace.count=ok and count or nil;trace.hits=target.hits end
     if not ok then return nil,"RAY_QUERY_FAILED" end
     if count~=1 or target.hits~=1 then return nil,"RAY_NOT_SINGLE_HIT" end
     local hit=target.hit
@@ -360,6 +361,37 @@ function Probe.sampleDisplacementRay(terrain,x,z,main)
         or CollisionFlag.TERRAIN_DISPLACEMENT<=0 or CollisionFlag.TERRAIN_DISPLACEMENT==CollisionFlag.TERRAIN
         or not finite(main) or type(raycastClosest)~="function" then return nil,"DISPLACEMENT_RAY_UNAVAILABLE" end
     return rayAt(terrain,x,z,main,CollisionFlag.TERRAIN_DISPLACEMENT)
+end
+-- Additional read-only probes on the same world coordinate. Their results
+-- are text only and must never replace a missing displacement observation.
+function Probe.diagnoseRayPair(terrain,x,z,main)
+    local flags=CollisionFlag
+    local ground=flags and flags.TERRAIN
+    local fine=flags and flags.TERRAIN_DISPLACEMENT
+    local function value(n)return finite(n) and tostring(n) or "NA" end
+    local function report(name,mask)
+        local trace={}
+        local hit,reason
+        if mask==nil then reason="MASK_MISSING"
+        elseif not finite(mask) or mask<=0 or mask%1~=0 then reason="MASK_INVALID"
+        elseif name=="fine" and (not finite(ground) or ground<=0 or ground%1~=0) then
+            reason="MAIN_MASK_UNVERIFIED"
+        elseif name=="fine" and mask==ground then reason="MASK_EQUALS_MAIN"
+        elseif type(raycastClosest)~="function" then reason="API_MISSING"
+        else
+            hit,reason=rayAt(terrain,x,z,main,mask,trace)
+            if reason=="RAY_NOT_SINGLE_HIT" then
+                if trace.count==nil then
+                    reason=trace.hits==0 and "NO_RETURN" or "NO_COUNT_WITH_HIT"
+                elseif trace.count==0 and trace.hits==0 then reason="NO_HIT" end
+            end
+        end
+        return name.."Mask="..value(mask).." "..name.."Ray="..(reason or "OK")
+            .." "..name.."Y="..(hit and string.format("%.7f",hit.y) or "NA")
+            .." "..name.."Count="..value(trace.count).." "..name.."Hits="..value(trace.hits)
+    end
+    local control=report("main",ground)
+    return control.." "..report("fine",fine)
 end
 function Probe.scanMainRay(mission,x,z,unit)
     if g_server==nil or mission~=g_currentMission
