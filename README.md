@@ -1,14 +1,14 @@
-# FS25 Realism Extensions · ensaio de terreno
+# FS25 Realism Extensions · diagnóstico de leitura do terreno
 
-**Use apenas uma cópia descartável em modo individual.** Esta versão experimental pode alterar o terreno. Guarde um backup completo fora da pasta do jogo. O comando de teste não cria uma cópia e pode parar antes de desfazer a alteração.
+**Use apenas uma cópia descartável em modo individual.** Guarde o backup completo fora da pasta do jogo. O diagnóstico é automático. Não execute comandos de terreno nem salve a cópia.
 
 [Qual ZIP usar, como testar e o que enviar](https://github.com/rafaaelalves/FS25_RealismExtensions/blob/docs/re-singleplayer-release-2026-12-17/docs/project/CURRENT_HANDOFF.md) · [Estado do projeto](https://github.com/rafaaelalves/FS25_RealismExtensions/blob/docs/re-singleplayer-release-2026-12-17/docs/project/PROJECT_STATUS.md)
 
 ## O que este ramo testa
 
-Na #2162 o FS25 alterou o valor de uma célula da malha fina de 32 para 0. O jogo deixou vazios os três campos de retorno da escrita. O RE interrompeu o ensaio antes de devolver a célula ao valor inicial.
+Na #2163 o FS25 confirmou a sequência 32 → 0 → 32. As três medições físicas da malha fina ficaram indisponíveis. Esse ensaio de escrita está encerrado.
 
-Aqui o ensaio reversível permite os três campos vazios se duas leituras independentes confirmarem a célula e o valor. Verifica o recorte de 5 × 5 logo depois da operação e mais três vezes em cada sentido. Uma divergência interrompe a tentativa. O registro das alturas disponíveis ajuda a investigar o efeito físico. Ainda falta demonstrar a persistência do sulco e o contato da roda.
+O [diagnóstico de leitura](docs/superpowers/specs/2026-12-22-fine-ray.md) usa os recortes que a carreira já contém. Compara a altura principal e os dois raios nos mesmos pontos, ao carregar e após cinco segundos de simulação. Registra os motivos de falha sem alterar o terreno ou o formato da carreira. A persistência visual dos sulcos e o contato com a roda permanecem em investigação.
 
 ## Desenvolvimento
 
