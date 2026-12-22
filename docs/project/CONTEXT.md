@@ -1,6 +1,6 @@
 # Retomada do desenvolvimento
 
-**Para testar o mod, use o [roteiro do jogador](CURRENT_HANDOFF.md).** Para retomar o desenvolvimento, comece pelo [estado do projeto](PROJECT_STATUS.md) e pela [última análise de campo](../tests/2026-12-19-fine-sem-retorno.md).
+**Para testar o mod, use o [roteiro do jogador](CURRENT_HANDOFF.md).** Para retomar o desenvolvimento, comece pelo [estado do projeto](PROJECT_STATUS.md) e pela [última análise de campo](../tests/2026-12-22-identificacao-re.md).
 
 A primeira versão pública reunirá a tomada de potência (TDP) e os sulcos recuperáveis no modo individual. A TDP deve ficar disponível desde o início. Cada carreira precisa de uma escolha explícita para o terreno, com aviso de backup. O [escopo](../superpowers/specs/2026-12-17-re-singleplayer-design.md) registra as decisões e o [plano](../superpowers/plans/2026-12-17-re-singleplayer.md) indica as tarefas concluídas e as pendentes.
 
