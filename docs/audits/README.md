@@ -39,3 +39,11 @@ Never infer an absorption decision from feature similarity alone.
 ## Candidate mod triage — 2026-12-19
 
 - [Manual Coupling 1.2.0.0](manual-coupling/2026-12-19-manual-coupling-1200.md) — SP persistence and AI improvements; remaining native-connection, brakes and MP gates; alternative C only.
+
+## Candidate mod triage — 2026-12-22
+
+- [Manual Coupling 1.2.1.0](manual-coupling/2026-12-22-manual-coupling-1210.md) — partial-hose MP and persistence improved; no-port false success and socket convergence/authority remain; alternative C only, not a companion to A/B.
+- [Alive Terrain 1.4.0.0](alive-terrain/2026-12-22-alive-terrain-1400.md) — high-value RE terrain study, actual height readback and restore protection improved; MAIN vs FINE distinction, native reload persistence not proven, no extra owner in stack.
+- [Real Strain 1.1.0.0 (Gerçek Hayat)](real-strain/2026-12-22-real-strain-1100.md) — reject active stack, selectively learn moisture smoothing, differentiated wheels and caching; confirmed unload radius recovery bug.
+- [Reproducible source fixtures](2026-12-22-candidate-source-fixtures.lua) — all nine checks passed with Lua 5.3 stubs. Extract supplied exact archives into mc-new, alive-new, gercek-new, then run this fixture from their parent directory. No vendor sources/assets included, no game/MP/performance certification.
+- RC 0.2.0.17 candidate unchanged; no newly accepted coexistence contract, no new RC/RE runtime, build or version bump. RE terrain follow-up priorities and test design in Alive Terrain audit.
