@@ -271,14 +271,70 @@ function W.save(info,pair)
     if not read or fingerprint(read)~=fingerprint(data) then return false,reason or "READBACK" end
     s.patches=data.patches;s.seen={}
     for _,p in ipairs(s.patches) do s.seen[pointKey(p.ix,p.iz)]=true end
-    s.loaded={};s.loadedPair=nil -- a later save is not the loaded witness
+    s.loaded={};s.loadedPair=nil;s.rayStart=nil -- a later save is not the loaded witness
     log("SAVED pair="..pair.." patches="..#data.patches)
     return true,#data.patches
+end
+-- Extra probes are log-only. Never update the recorded cells, the stored
+-- reload comparison or the replay candidates from these measurements.
+local diagnosticCells={1,5,13,21,25}
+local function sampleRays(s,phase,elapsed)
+    local probe=RealismExtensionsTerrainWheelCollisionProbe
+    local reader=s.reader
+    for _,entry in ipairs(s.loaded) do
+        for _,index in ipairs(diagnosticCells) do
+            local cell=entry.patch.cells[index]
+            local raw,x,z=reader:read(cell.ix,cell.iz)
+            local prefix=string.format("RAY_PAIR phase=%s elapsedMs=%.0f cell=%d:%d ",
+                phase,elapsed,cell.ix,cell.iz)
+            if not finite(raw) or not finite(x) or not finite(z) then
+                log(prefix.."reason=CELL_UNAVAILABLE")
+            else
+                local ok,main=pcall(getTerrainHeightAtWorldPos,reader.terrain,x,0,z)
+                if not ok or not finite(main) then
+                    log(prefix.."reason=MAIN_HEIGHT_UNAVAILABLE")
+                else
+                    local report=probe.diagnoseRayPair(reader.terrain,x,z,main)
+                    log(prefix..string.format("raw=%d mainM=%.7f ",raw,main)..report)
+                end
+            end
+        end
+    end
+end
+local function beginRayDiagnostics(s)
+    local probe=RealismExtensionsTerrainWheelCollisionProbe
+    if s.raysStarted or #s.loaded==0 or not probe or not probe.diagnoseRayPair then return end
+    s.raysStarted=true
+    local now=s.reader.mission.time
+    if not pcall(sampleRays,s,"LOAD",0) then
+        log("RAY_STOP reason=DIAGNOSTIC_EXCEPTION")
+    elseif finite(now) then
+        s.rayStart=now
+    else log("RAY_STOP reason=CLOCK_UNAVAILABLE") end
+end
+function W.updateRayDiagnostics()
+    local s=W.active
+    if not s or not s.rayStart then return end
+    local now=s.reader.mission.time
+    if not current(s) or not finite(now) or now<s.rayStart then
+        s.rayStart=nil
+        log("RAY_STOP reason=CONTEXT_CHANGED")
+        return
+    end
+    local elapsed=now-s.rayStart
+    if elapsed<5000 then return end
+    s.rayStart=nil
+    local state,pair=RealismExtensionsTerrainPersistence.inspectSavePair(s.info)
+    if state~="MATCHED" or pair~=s.loadedPair then
+        log("RAY_STOP reason=PAIR_CHANGED")
+        return
+    end
+    sampleRays(s,"DELAYED",elapsed)
 end
 function W.load(info)
     local s=W.active
     if not current(s) or info~=s.info then return false,"CONTEXT" end
-    s.loaded={};s.loadedPair=nil
+    s.loaded={};s.loadedPair=nil;s.rayStart=nil
     local P=RealismExtensionsTerrainPersistence
     local status,pair=P.inspectSavePair(info)
     if status~="MATCHED" then return false,"MAIN_PAIR_UNVERIFIED" end
@@ -296,6 +352,7 @@ function W.load(info)
                 p.ix,p.iz,r.retained,r.lost,r.conflict,r.mainChanged,r.flagChanged,r.rayRetained,r.rayLost,#r.candidates,#r.rawCandidates))
         else log("RELOAD_UNAVAILABLE "..pointKey(p.ix,p.iz)) end
     end
+    beginRayDiagnostics(s)
     return true,#s.loaded
 end
 -- Read-only fresh replay plan. All native edits remain unarmed until

@@ -239,6 +239,13 @@ function RealismExtensionsCore:loadMap()
 end
 
 function RealismExtensionsCore:update(dt)
+    local fineWitness=RealismExtensionsTerrainFineDensityWitness
+    if fineWitness and fineWitness.active and fineWitness.active.rayStart then
+        if not pcall(fineWitness.updateRayDiagnostics) then
+            fineWitness.active.rayStart=nil
+            print("RE FineWitness | RAY_STOP reason=DIAGNOSTIC_EXCEPTION NO_NATIVE_WRITE")
+        end
+    end
     local replay=RealismExtensionsTerrainFineDensityReplay
     if replay and replay.active() then
         local ok=pcall(replay.update)

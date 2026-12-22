@@ -214,3 +214,79 @@ assert(Replay.status()=="PASS_RAW_ROUNDTRIP_PHYSICAL_UNVERIFIED")
 assert(not RealismExtensionsTerrainRuntime.nativeDamageQuarantined)
 assert(not Replay.arm("COPY",true))
 print("FINE paired reload: no receipt, six stable scans and one exact inverse: OK")
+
+-- No console command. Re-read the saved corners and centers only. A late
+-- diagnostic hit must not become evidence for the stored replay plan.
+do
+    Replay.reset()
+    writes={}
+    local Ray=dofile("scripts/terrain/TerrainWheelCollisionProbe.lua")
+    FSCareerMissionInfo={}
+    addModEventListener=function()end
+    Utils={appendedFunction=function()end}
+    dofile("scripts/Core.lua")
+    Trial.commandsInstalled=true
+    RealismExtensionsTerrainRuntime=nil
+    local function frame(ms)
+        mission.time=ms
+        RealismExtensionsCore:update(16)
+    end
+    local trace,emit={},print
+    print=function(s)
+        if s:find("RAY_PAIR ",1,true) then trace[#trace+1]=s end
+    end
+    local late=false
+    local calls=0
+    CollisionFlag={TERRAIN=16,TERRAIN_DISPLACEMENT=32}
+    raycastClosest=function(x,y,z,dx,dy,dz,len,cb,obj,mask)
+        calls=calls+1
+        if mask==32 and not late then return 0 end
+        local hy=getTerrainHeightAtWorldPos(7,x,0,z)-(mask==32 and .02 or 0)
+        obj[cb](obj,7,x,hy,z,y-hy,0,1,0,0,7,true)
+        return 1
+    end
+    startWitness()
+    assert(Witness.load(info))
+    assert(#trace==10 and calls==50+20, "expected five paired points per saved patch")
+    assert(table.concat(trace,"\n"):find("cell=10290:11210",1,true))
+    frame(7199)
+    assert(#trace==10 and calls==70)
+    late=true
+    frame(7200)
+    frame(18000)
+    assert(#trace==20 and calls==90)
+    for i=1,10 do
+        local a,b=trace[i],trace[i+10]
+        assert(a:find("phase=LOAD",1,true) and a:find("fineRay=NO_HIT",1,true))
+        assert(b:find("phase=DELAYED",1,true) and b:find("fineRay=OK",1,true))
+        assert(a:match("cell=(%d+:%d+)")==b:match("cell=(%d+:%d+)"))
+        assert(a:find("mainRay=OK",1,true) and b:find("mainRay=OK",1,true))
+    end
+    assert(Witness.active.loaded[2].actual[13].ray==nil and #Witness.replayPlan()==0)
+    assert(not Replay.active() and #writes==0)
+    startWitness()
+    assert(Witness.load(info))
+    local before=calls
+    pair="different"
+    frame(23000)
+    pair="matching-main-pair"
+    frame(30000)
+    assert(calls==before and #trace==30)
+    startWitness()
+    assert(Witness.load(info))
+    before=calls
+    mission.missionDynamicInfo={isMultiplayer=true}
+    frame(35000)
+    mission.missionDynamicInfo=nil
+    frame(40000)
+    assert(calls==before and #trace==40)
+    Ray.diagnoseRayPair=function()error("diagnostic unavailable")end
+    startWitness()
+    local success,n=Witness.load(info)
+    assert(success and n==2 and #writes==0)
+    Witness.reset()
+    frame(46000)
+    assert(#writes==0)
+    print=emit
+end
+print("FINE automatic ray comparison: bounded, delayed, isolated and read-only OK")
