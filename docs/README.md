@@ -1,8 +1,8 @@
 # Documentação do Realism Extensions
 
-**Vou testar no FS25** → [Instruções para o jogador e arquivo a enviar](project/CURRENT_HANDOFF.md).
+**Para quem joga** → [Resultado e orientações atuais](project/CURRENT_HANDOFF.md).
 
-**Quero entender o resultado** → [Sessão de 22/12 e identificação dos ZIPs](tests/2026-12-22-identificacao-re.md) e [estado do projeto](project/PROJECT_STATUS.md).
+**Quero entender o resultado** → [Inversão confirmada na #2163](tests/2026-12-22-fine-inversao-2163.md) e [estado do projeto](project/PROJECT_STATUS.md).
 
 **Vou continuar o desenvolvimento** → [Retomada e glossário](project/CONTEXT.md), [escopo da primeira versão](superpowers/specs/2026-12-17-re-singleplayer-design.md), [etapas do lançamento](project/ROADMAP.md) e [plano de execução](superpowers/plans/2026-12-17-re-singleplayer.md).
 

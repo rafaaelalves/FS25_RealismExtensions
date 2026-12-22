@@ -13,6 +13,6 @@
 | 5 | Candidata reproduzível | Repetir os cenários essenciais no ZIP identificado, revisar compatibilidade e instruções de reversão. |
 | Depois | TDP V1.7/V2, duplos, esteiras, oficina, efeitos e multiplayer | Avaliar em trabalhos separados. Nenhuma dessas pesquisas amplia automaticamente o escopo desta entrega. |
 
-A [última sessão](../tests/2026-12-22-identificacao-re.md) ainda carregou a #2162. O roteiro agora diferencia os arquivos antes de entrar na carreira. A etapa 2 permanece aberta. A #2163 verifica se o jogo permite desfazer a alteração sem afetar a vizinhança. Mesmo com sucesso ainda será preciso verificar a aparência, a colisão e a recarga. O [roteiro para quem joga](CURRENT_HANDOFF.md) é a única instrução operacional.
+A [#2163](../tests/2026-12-22-fine-inversao-2163.md) confirmou a inversão em uma célula. A etapa 2 continua aberta. Precisamos identificar a causa das leituras físicas indisponíveis e depois verificar aparência, contato e recarga. O [roteiro para quem joga](CURRENT_HANDOFF.md) indica quando existe um teste pendente.
 
 [Prioridades antigas e pesquisas por módulo, em inglês](../archive/2026-12-17/ROADMAP.md)

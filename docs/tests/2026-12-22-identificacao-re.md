@@ -1,8 +1,8 @@
 # Sessão de 22/12 · o jogo carregou o RE #2162
 
-**O ensaio da #2163 continua pendente.** A sessão de 22/12 reproduziu a parada da #2162 com o RC e o Mud atualizados. A causa de o jogo ainda carregar o arquivo anterior não aparece nos registros. A próxima comparação usa a combinação de 22/12 e troca apenas o RE.
+**Histórico das 12h18.** A [sessão das 12h36](2026-12-22-fine-inversao-2163.md) concluiu o ensaio da #2163. A primeira sessão de 22/12 reproduziu a parada da #2162 com o RC e o Mud atualizados. A causa de o jogo ainda carregar o arquivo anterior não aparece nos registros. A segunda sessão usou a combinação de 22/12 e trocou apenas o RE.
 
-[Roteiro para conferir o arquivo e testar](../project/CURRENT_HANDOFF.md) · [Correção da #2163](2026-12-19-fine-sem-retorno.md)
+[Orientações atuais](../project/CURRENT_HANDOFF.md) · [Correção da #2163](2026-12-19-fine-sem-retorno.md)
 
 ## Como distinguir os arquivos
 
@@ -11,7 +11,7 @@ Os dois ZIPs internos têm o mesmo nome e exibem a versão 0.0.1.0. A coluna de 
 | RE | Tamanho | Início do commit em `scripts/BuildInfo.lua` | Execução |
 |---|---:|---|---|
 | #2162 · observado em 18 e 22/12 | 439.035 bytes | `387fb9e` | [50313375985](https://github.com/rafaaelalves/FS25_RealismExtensions/actions/runs/50313375985) |
-| #2163 · ensaio pendente | 439.534 bytes | `39ada10` | [50434855257](https://github.com/rafaaelalves/FS25_RealismExtensions/actions/runs/50434855257) |
+| #2163 · confirmada às 12h36 | 439.534 bytes | `39ada10` | [50434855257](https://github.com/rafaaelalves/FS25_RealismExtensions/actions/runs/50434855257) |
 
 O tamanho serve para diferenciar rapidamente esses dois pacotes. Para confirmar o conteúdo, a soma SHA-256 do ZIP interno da #2163 é `4d3a23f5b30a59ff8b52581693a4a9583f448e6b16bfc2cb68a3dc6954804d33`. Para saber qual deles o jogo efetivamente carregou, vale a linha `[RealismExtensions] BuildIdentity`.
 
@@ -31,4 +31,4 @@ As passagens posteriores mostram alterações da malha fina com contato observad
 
 Os ZIPs internos foram conferidos contra as somas oficiais. Os scripts extraídos dos dois pacotes foram executados no mesmo cenário simulado de recarga com escrita sem retorno. A #2162 reproduziu a interrupção. A #2163 completou 32 → 0 → 32 com três verificações temporizadas de 25 células em cada direção. Essa comparação não valida o efeito físico no jogo.
 
-Na próxima análise, verificar a execução 50434855257 antes de avaliar a inversão. Se o arquivo conferido e a identidade carregada divergirem, investigar a pasta ativa e o processo de instalação antes de solicitar outra escrita. Com o arquivo confirmado, aplicar os [critérios de leitura da #2163](2026-12-19-fine-sem-retorno.md#como-decidir-com-o-próximo-log).
+Na sessão seguinte, a identidade carregada foi confirmada e os [critérios de leitura da #2163](2026-12-19-fine-sem-retorno.md#como-decidir-com-o-próximo-log) foram aplicados.

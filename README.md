@@ -2,7 +2,7 @@
 
 O Realism Extensions (RE) adiciona controle da tomada de potência (TDP) e investiga como manter e recuperar sulcos no Farming Simulator 25.
 
-**Para quem está testando** — [Qual ZIP usar, como fazer o teste e o que enviar](docs/project/CURRENT_HANDOFF.md). Esse é o único roteiro em vigor. Se já tiver feito o teste com o arquivo indicado, basta enviar o log daquela sessão.
+**Para quem está testando** — [Resultado atual e orientações para o jogador](docs/project/CURRENT_HANDOFF.md). Consulte essa página antes de usar uma compilação experimental. Os comandos dos relatórios anteriores pertencem às respectivas sessões.
 
 ## O que funciona hoje
 
