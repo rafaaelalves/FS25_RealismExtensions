@@ -1,8 +1,8 @@
 # Documentação do Realism Extensions
 
-**Para quem joga** → [Resultado e orientações atuais](project/CURRENT_HANDOFF.md).
+**Para quem joga** → [Como testar a #2164 sem comando](project/CURRENT_HANDOFF.md).
 
-**Quero entender o resultado** → [Inversão confirmada na #2163](tests/2026-12-22-fine-inversao-2163.md) e [estado do projeto](project/PROJECT_STATUS.md).
+**Quero entender o resultado** → [Inversão confirmada na #2163](tests/2026-12-22-fine-inversao-2163.md), [diagnóstico da #2164](tests/2026-12-22-fine-raios.md) e [estado do projeto](project/PROJECT_STATUS.md).
 
 **Vou continuar o desenvolvimento** → [Retomada e glossário](project/CONTEXT.md), [escopo da primeira versão](superpowers/specs/2026-12-17-re-singleplayer-design.md), [etapas do lançamento](project/ROADMAP.md) e [plano de execução](superpowers/plans/2026-12-17-re-singleplayer.md).
 

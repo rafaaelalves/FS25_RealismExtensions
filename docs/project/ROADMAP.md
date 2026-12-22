@@ -13,6 +13,6 @@
 | 5 | Candidata reproduzível | Repetir os cenários essenciais no ZIP identificado, revisar compatibilidade e instruções de reversão. |
 | Depois | TDP V1.7/V2, duplos, esteiras, oficina, efeitos e multiplayer | Avaliar em trabalhos separados. Nenhuma dessas pesquisas amplia automaticamente o escopo desta entrega. |
 
-A [#2163](../tests/2026-12-22-fine-inversao-2163.md) confirmou a inversão em uma célula. A etapa 2 continua aberta. Precisamos identificar a causa das leituras físicas indisponíveis e depois verificar aparência, contato e recarga. O [roteiro para quem joga](CURRENT_HANDOFF.md) indica quando existe um teste pendente.
+A [#2163](../tests/2026-12-22-fine-inversao-2163.md) confirmou a inversão em uma célula. A etapa 2 continua aberta. A [#2164](../tests/2026-12-22-fine-raios.md) investiga por que as leituras físicas ficaram indisponíveis. Depois precisamos verificar aparência, contato e recarga. O [roteiro para quem joga](CURRENT_HANDOFF.md) indica quando existe um teste pendente.
 
 [Prioridades antigas e pesquisas por módulo, em inglês](../archive/2026-12-17/ROADMAP.md)

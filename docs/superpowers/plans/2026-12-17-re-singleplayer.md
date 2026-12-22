@@ -47,7 +47,8 @@
 - [x] Comparar a [sessão de 22/12](../../tests/2026-12-22-identificacao-re.md) com a de 18/12 e reproduzir o comportamento dos dois ZIPs em Lua. A mesma #2162 foi carregada nas duas sessões.
 - [x] Confirmar a [execução 50434855257](../../tests/2026-12-22-fine-inversao-2163.md) no FS25. Em 22/12 às 12h36 o RE completou 32 → 0 → 32 com o recorte preservado. Encerrar o ensaio bruto.
 - [x] Verificar as três leituras do alvo. A altura MAIN de referência foi 151,3694 m. Todas as leituras de deslocamento ficaram indisponíveis. O leitor descartou o motivo devolvido pelo sensor.
-- [ ] Distinguir os motivos da ausência de leitura e comparar o sensor com a altura principal no mesmo ponto. Cobrir máscara ausente, idêntica a MAIN, retorno nulo e atraso em `tests/terrain_wheel_collision_probe_harness.lua`. Uma medida de MAIN não substitui a malha fina.
+- [x] Implementar a comparação automática da [#2164](../../tests/2026-12-22-fine-raios.md) em cinco pontos por recorte, em duas fases. Os testes incluem máscara ausente, idêntica ou sobreposta a MAIN, retorno nulo, resposta tardia e proteção contra nova escrita pelo diagnóstico.
+- [ ] Conferir a execução `51099752521` e comparar os motivos por ponto entre as fases. Distinguir falha de máscara, indisponibilidade de consulta, rejeição de impacto e ausência de medição. Uma medida de MAIN não substitui a malha fina.
 - [ ] Antes de medir persistência, confirmar que o caminho reaberto é o que recebeu a gravação. Nas sessões de 22/12 o FS25 avisou que lia um ZIP e salvaria em uma pasta.
 - [ ] Em outra cópia, exigir que a própria passagem tenha gerado evidência física salva e que a recarga indique perda correspondente. Só então testar a recuperação física isolada. Comparar aparência e contato em faixa de controle com o mesmo equipamento, carga, pressão, umidade e percurso. Guardar a observação anterior à primeira nova passagem. Não usar a nova marca da roda como prova de restauração.
 - [ ] Se só os códigos mudarem, investigar atualização da malha e colisão. Se houver deslocamento sem contato ou sem aparência persistente, isolar a diferença. Sem prova, manter bloqueada a restauração automática. Registrar a decisão antes de projetar ampliação.
@@ -80,7 +81,7 @@
 
 ## Verificação reproduzível
 
-A partir da raiz do checkout correspondente, com Lua 5.4 e Bash. Em 19/12 a revisão experimental `39ada10` contém 103 testes e a base `6ada949` contém 18.
+A partir da raiz do checkout correspondente, com Lua 5.4 e Bash. Em 22/12 a revisão experimental `12670ab` contém 103 testes e a base `6ada949` contém 18.
 
 ```bash
 set -euo pipefail

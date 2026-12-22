@@ -1,9 +1,10 @@
-# Teste de terreno · resultado da #2163
+# RE #2164 · abrir a cópia e enviar o log
 
-**Teste concluído. Não é preciso repetir o comando nem enviar outro log.** O FS25 confirmou a sequência 32 → 0 → 32. O RE conferiu as 25 células do recorte. As leituras de altura da malha fina ficaram indisponíveis e o efeito sobre a roda continua em investigação.
+**O teste de escrita da #2163 terminou.** Agora o RE verifica sozinho por que o sensor da malha fina ficou sem leitura. Não use o console, não dirija e não salve.
 
-Descarte a cópia de teste e preserve o backup original. A #2163 é experimental. Ainda não use o terreno em uma carreira que deseja conservar.
+1. Com o jogo fechado, guarde a versão anterior do RE fora de `mods`. Coloque o novo `FS25_RealismExtensions.zip` fechado nessa pasta, mantendo os demais mods. O ZIP do mod tem **440.873 bytes** em Propriedades → Tamanho. Se baixar o [pacote do GitHub](https://github.com/rafaaelalves/FS25_RealismExtensions/actions/runs/51099752521/artifacts/17563802442), extraia apenas o ZIP interno.
+2. Use uma **nova cópia descartável do mesmo backup completo** com as amostras anteriores. Preserve o original. Sem esse backup, pare aqui e avise. Não precisa criar sulcos novos.
+3. Desative o salvamento automático, abra a cópia no modo individual e aguarde **15 segundos com o jogo rodando**, após entrar na fazenda. Fique parado e sem pausar.
+4. **Saia sem salvar** e descarte a cópia. Antes de abrir o FS25 novamente, envie em privado apenas `Documentos/My Games/FarmingSimulator2025/log.txt`, mesmo que apareça um erro. Se já tiver o log dessa versão, basta enviá-lo.
 
-O FS25 avisou que abriu a carreira de um ZIP e salvaria em uma pasta. Antes de um futuro teste de persistência precisaremos confirmar qual cópia o jogo reabre.
-
-[Resultado completo](../tests/2026-12-22-fine-inversao-2163.md) · [Estado do projeto](PROJECT_STATUS.md) · [Plano de desenvolvimento](../superpowers/plans/2026-12-17-re-singleplayer.md)
+[Resultado da #2163](../tests/2026-12-22-fine-inversao-2163.md) · [Como analisar a #2164](../tests/2026-12-22-fine-raios.md) · [Estado do projeto](PROJECT_STATUS.md)
