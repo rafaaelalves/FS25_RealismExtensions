@@ -1235,7 +1235,7 @@ local function profileCycle(profileId)
             now=start+i*300;g_currentMission.time=now;op.nowMs=now;travel=travel+0.5
             assert(A.observeWork(op,id));A.update(rt,true);assert(calls()==before)
         end
-        assert(A.closeWork(vehicle,"CULTIVATOR",{passId=id,reason="INACTIVE",
+        assert(A.closeWork(vehicle,"CULTIVATOR",{passId=id,toolProfileId=profileId,reason="INACTIVE",
             startedMs=start,lastActiveMs=now,distanceM=1.2})>0)
         active=0
     end
@@ -2105,6 +2105,18 @@ print("strong continuous COPY: broader funded depth, paired reload, standard-pro
     Profiles.resolve=function()return {id="POWER_HARROW",surfaceRegrade01=.55,surfaceFinish01=1} end
     assert(work("POWER_HARROW",1).creditM==measured*.55)
     Profiles.resolve=resolve
+    settle(9)
+    reload()
+    -- An incomplete closing report cannot claim the finishing allowance.
+    local close=A.closeWork
+    A.closeWork=function(vehicle,kind,summary)
+        local copy={}
+        for name,value in pairs(summary) do if name~="toolProfileId" then copy[name]=value end end
+        return close(vehicle,kind,copy)
+    end
+    local incomplete=assert(work("POWER_HARROW",1))
+    A.closeWork=close
+    assert(incomplete.creditM==measured*.55,"missing closing tool identity")
     settle(9)
     reload()
     local harrow=Profiles.get("POWER_HARROW")

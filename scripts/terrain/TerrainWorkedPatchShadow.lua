@@ -464,7 +464,7 @@ function W.closePass(vehicle,kind,summary)
     end
     local finish=career and isPowerHarrow(pass.harrow)
         and pass.harrow.surfaceRegrade01==pass.factor
-        and (summary.toolProfileId==nil or summary.toolProfileId=="POWER_HARROW")
+        and summary.toolProfileId=="POWER_HARROW"
     local count=0
     for k,row in pairs(pass.rows) do
         local existing=W.credits[k]

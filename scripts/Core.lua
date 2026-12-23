@@ -224,7 +224,7 @@ function RealismExtensionsCore:loadMap()
 
     RealismExtensionsDiagnostics.info(
         "v" .. tostring(RealismExtensionsConfig.version)
-        .. " loaded; TerrainDeformation="
+        .. " profile=TERRAIN_TEST_COPY_ONLY loaded; TerrainDeformation="
         .. tostring(tdEnabled and "ENABLED" or "disabled")
     )
 

@@ -1,3 +1,13 @@
+# RE TESTE • 0.0.1.2
+
+Apenas para uma cópia descartável em modo individual. Mesmo em observação, esta edição pode gravar arquivos auxiliares. Nunca carregar a carreira principal com ela. A sessão começa sem autorização para escrever a altura. [Correção do último nível de acabamento e limites](docs/testing/2026-12-23-acabamento-power-harrow.md). A persistência visual da malha fina e o comportamento no FS25 continuam em aberto.
+
+Feche o jogo antes de trocar o arquivo FS25_RealismExtensions.zip. Mantenha uma única edição na pasta mods e confira o título na seleção. A remoção de um mod não desfaz alterações antigas de altura. Antes de mudar uma carreira existente, guarde uma cópia integral da pasta.
+
+---
+
+## Documentação anterior a 23/12/2026
+
 # FS25 Realism Extensions · diagnóstico de leitura do terreno
 
 **Use apenas uma cópia descartável em modo individual.** Guarde o backup completo fora da pasta do jogo. O diagnóstico é automático. Não execute comandos de terreno nem salve a cópia.
