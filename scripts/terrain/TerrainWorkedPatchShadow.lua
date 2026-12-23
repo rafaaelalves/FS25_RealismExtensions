@@ -251,6 +251,11 @@ local function observeTravel(row,op)
             math.sqrt((x-row.firstX)^2+(z-row.firstZ)^2))
     elseif op.nowMs<row.travelMs then row.invalid=true end
 end
+local function isPowerHarrow(profile)
+    local profiles=RealismExtensionsTillageRecoveryProfiles
+    return profile and profile.id=="POWER_HARROW" and profile.surfaceFinish01==1
+        and profiles and profiles.PROFILES and profiles.PROFILES.POWER_HARROW==profile
+end
 function W.observe(operation,passId,journal)
     local st=W.stats
     if type(operation)~="table" or operation.physicallyWorking~=true
@@ -309,6 +314,9 @@ function W.observe(operation,passId,journal)
     if not pass or pass.id~=passId then
         pass={id=passId,journal=journal,unit=u,profileId=profile.id,
             factor=profile.surfaceRegrade01,rows={},count=0}
+        if career and operation.operationKind=="CULTIVATOR" and isPowerHarrow(profile) then
+            pass.harrow=profile
+        end
         bucket[kind]=pass
     end
     if pass.journal~=journal or pass.unit~=u or pass.profileId~=profile.id
@@ -317,6 +325,9 @@ function W.observe(operation,passId,journal)
         st.rejected=st.rejected+1
         return nil,"WORK_PASS_REFERENCE_CHANGED"
     end
+    -- A mixed or changed profile keeps only the usual regrading estimate.
+    if pass.harrow and (pass.harrow~=profile or operation.operationKind~="CULTIVATOR"
+        or not isPowerHarrow(profile)) then pass.harrow=nil end
     st.events=st.events+1
     if operation.changedArea==0 then st.repeatEvents=st.repeatEvents+1 end
     local n=W.SAMPLES
@@ -416,6 +427,19 @@ function W.observe(operation,passId,journal)
     end end
     return updates,nil
 end
+-- Finish only one previously measured UP step. This changes effort at
+-- pass close, never the planner's proof, write permission or settlement.
+local function canFinish(j,k,row)
+    local c=continuations[k]
+    local f=j.recoveryFences[k]
+    return row.coverage01==1 and career.keys[k] and j.paidPairVerified==true
+        and W.partialReference(j,k,career.b)
+        and RealismExtensionsTerrainGeometryJournal.validPaidPartial(f)
+        and f.paidQuantumM==career.b.quantumM and f.paidRemainingM==row.depthM
+        and f.paidLastRaiseM==row.depthM and c.lastRaiseM==row.depthM
+        and c.depthM==row.depthM and row.depthM<=f.paidQuantumM
+        and j:getHeight(c.x,c.z)==c.afterY
+end
 -- Close exactly once, via the pass tracker's existing lifecycle.
 -- Credits are bounded session-local estimated effort, not actual paid
 -- recovery. Use a linear sum against the UNCHANGED measured depression
@@ -438,6 +462,9 @@ function W.closePass(vehicle,kind,summary)
         W.stats.creditRejected=W.stats.creditRejected+1
         return 0
     end
+    local finish=career and isPowerHarrow(pass.harrow)
+        and pass.harrow.surfaceRegrade01==pass.factor
+        and (summary.toolProfileId==nil or summary.toolProfileId=="POWER_HARROW")
     local count=0
     for k,row in pairs(pass.rows) do
         local existing=W.credits[k]
@@ -459,7 +486,8 @@ function W.closePass(vehicle,kind,summary)
                     depthM=row.depthM,creditM=0,passes=0}
                 W.credits[k]=c;W.creditCount=W.creditCount+1
             end
-            local added=math.min(c.depthM-c.creditM,row.gainM)
+            local gain=finish and canFinish(j,k,row) and row.depthM or row.gainM
+            local added=math.min(c.depthM-c.creditM,gain)
             c.creditM=math.min(c.depthM,c.creditM+math.max(0,added))
             c.passes=c.passes+1
             c.lastEndMs=summary.lastActiveMs

@@ -1996,3 +1996,140 @@ print("paid continuation after paired reload: partial fence retired only on sett
     A.reset();RealismExtensionsTerrainRuntime=nil;g_server=nil
 end)()
 print("strong continuous COPY: broader funded depth, paired reload, standard-profile exact recovery: OK")
+
+-- Drive the actual tillage callback, work context, pass tracker and career
+-- observer. Only the engine and the on-disk save pair are simulated.
+;(function()
+    local rt,o,sync,calls=runtimeFixture()
+    dofile("scripts/terrain/TerrainWorkContext.lua")
+    local tracker=dofile("scripts/terrain/TerrainPassTracker.lua")
+    dofile("scripts/terrain/TerrainRecovery.lua")
+    local recovery=RealismExtensionsTerrainRecovery
+    local cfg=RealismExtensionsConfig.modules
+    cfg.TerrainControlledWriteTrial=true;cfg.TerrainRecovery=true;cfg.TerrainCausalRecovery=true
+    local oldPlayer,oldManager,oldTranslation=g_localPlayer,g_farmlandManager,getWorldTranslation
+    g_localPlayer={getCurrentVehicle=function()return {rootNode=1} end}
+    g_currentMission.getFarmId=function()return 1 end
+    g_farmlandManager={getFarmlandIdAtWorldPosition=function()return 7 end,getFarmlandOwner=function()return 1 end}
+    local now,travel,width=0,0,1
+    local c,p,v,k
+    getWorldTranslation=function(node)
+        if node==2 then return travel,0,0 end
+        if node==3 then return v.x-.5,0,v.z-.5 end
+        if node==4 then return v.x-.5+width,0,v.z-.5 end
+        if node==5 then return v.x-.5,0,v.z+.5 end
+        return 0,0,0
+    end
+    local j=rt.geometryJournal
+    j.paidPairVerified=true
+    local function tick()
+        now=now+16;g_currentMission.time=now;A.update(rt,true);sync()
+        assert(not c.closed,c.reason)
+    end
+    local function ready()
+        local deadline=now+60000
+        while (c.count~=1 or c.lease) and now<deadline do tick() end
+        assert(c.count==1 and not c.lease,A.copyStatus())
+        for _,entry in pairs(c.entries) do p=entry.pilot end
+        v=k and p.grid[k] or p.selected[1]
+        assert(v and p.state=="WAIT_WORK")
+        k=v.key
+    end
+    rt.absoluteShadow=assert(RealismExtensionsTerrainAbsoluteHeightPlanner.new({unitM=1}))
+    assert(A.authorizePlaytest(q,"COPY",true));assert(A.tryConfiguredCopy(rt,true))
+    c=assert(P.currentCoordinator())
+    local e={available=true,supportWidthM=.9,footprintLengthM=.3,dirX=1,dirZ=0,pathContinuity=true,sweptContacts=true}
+    for i=-3,13 do assert(rt.absoluteShadow:observe("finish:"..i,i*.2,0,.044,0,nil,e)) end
+    ready()
+    assert(v.cap==10 and J.validPaidDown(j.observations[k]))
+    local original,before=v.original,calls()
+    local controls={}
+    for _,a in ipairs(p.selected) do if a~=v then controls[a.key]=a.y end end
+    local function reload()
+        local y=v.y
+        assert(A.beforeSave() and not j.quarantined);A.cancelPlaytest()
+        local old=j
+        j=J.new(999,{unitM=1,sample=function(x,z)return old:getHeight(x,z)end})
+        assert(j:importSnapshot(assert(old:exportSnapshot())));j.paidPairVerified=true
+        rt.geometryJournal=j;rt.absoluteShadow=assert(RealismExtensionsTerrainAbsoluteHeightPlanner.new({unitM=1}))
+        assert(A.authorizePlaytest(q,"COPY"));assert(A.tryConfiguredCopy(rt,true))
+        c=assert(P.currentCoordinator())
+        ready()
+        assert(p.resumed and v.y==y and v.original==original and not p.work.previewCredit(j,k,q))
+    end
+    local vehicle={rootNode=2,getLastSpeed=function()return 6 end}
+    local area={start=3,width=4,height=5}
+    local function work(profileId,span,atClose)
+        local n=calls()
+        width=span
+        local plow=profileId=="PLOW"
+        local callback=plow and recovery.processPlowArea or recovery.processCultivatorArea
+        local spec={isWorking=true,isPowerHarrow=profileId=="POWER_HARROW",useDeepMode=false}
+        if plow then vehicle.spec_plow=spec else vehicle.spec_cultivator=spec end
+        for i=1,3 do
+            now=now+300;g_currentMission.time=now;travel=travel+.5
+            callback(vehicle,function()return 0,1 end,area,300)
+            A.update(rt,true)
+            assert(not c.closed and calls()==n and not p.work.previewCredit(j,k,q))
+        end
+        spec.isWorking=false
+        if atClose then atClose() end
+        callback(vehicle,function()return 0,0 end,area,16)
+        assert(tracker.lastSummary.toolProfileId==profileId and tracker.lastSummary.reason=="INACTIVE")
+        assert(calls()==n)
+        return p.work.previewCredit(j,k,q)
+    end
+    local function settle(steps)
+        local deadline=now+30000
+        while now<deadline do tick() end
+        assert(calls()==before+steps and not c.lease and not j.quarantined,A.copyStatus())
+        assert(original-v.y==(10-steps)*measured)
+        for id,y in pairs(controls) do assert(p.grid[id].y==y and J.validPaidDown(j.observations[id])) end
+    end
+    reload()
+    work("PLOW",1);settle(8)
+    reload()
+    local two=assert(work("POWER_HARROW",1))
+    assert(two.creditM==2*measured*.55)
+    settle(9)
+    reload()
+    assert(J.validPaidPartial(j.recoveryFences[k]))
+    local edge=assert(work("POWER_HARROW",.875))
+    assert(edge.creditM==measured*.55*.875)
+    settle(9)
+    reload()
+    assert(work("SHALLOW_DISC",1).creditM==measured*.65)
+    settle(9)
+    reload()
+    local resolve=Profiles.resolve
+    Profiles.resolve=function()return {id="POWER_HARROW",surfaceRegrade01=.55,surfaceFinish01=1} end
+    assert(work("POWER_HARROW",1).creditM==measured*.55)
+    Profiles.resolve=resolve
+    settle(9)
+    reload()
+    local harrow=Profiles.get("POWER_HARROW")
+    local changed=work("POWER_HARROW",1,function()harrow.surfaceFinish01=.99 end)
+    harrow.surfaceFinish01=1
+    assert(changed.creditM==measured*.55)
+    settle(9)
+    reload()
+    local fence=j.recoveryFences[k]
+    local unsealed=work("POWER_HARROW",1,function()fence.paidLastRaiseM=nil end)
+    fence.paidLastRaiseM=measured
+    assert(unsealed.creditM==measured*.55)
+    settle(9)
+    reload()
+    local owner=j.observations[k]
+    assert(not work("POWER_HARROW",1,function()owner.owned=false end))
+    owner.owned=true
+    settle(9)
+    reload()
+    local finish=assert(work("POWER_HARROW",1))
+    assert(finish.creditM==measured and finish.passes==1,"full harrow pass stranded a measured terminal step")
+    settle(10)
+    assert(J.validPaidCompleted(j.recoveryFences[k]) and not j.observations[k])
+    assert(A.beforeSave() and not j.quarantined);A.cancelPlaytest()
+    getWorldTranslation=oldTranslation;g_localPlayer=oldPlayer;g_farmlandManager=oldManager
+    A.reset();RealismExtensionsTerrainRuntime=nil;g_server=nil
+end)()
+print("POWER_HARROW: full fresh terminal pass following paid partial reload: OK")
