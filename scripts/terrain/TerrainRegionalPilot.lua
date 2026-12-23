@@ -964,6 +964,9 @@ local function newPilot(o,careerRuntime)
             return self:abort("MULTI_RECOVERY_TARGET_UNVERIFIED")
         end
         local before=p.y
+        if step.plowRaiseM and step.plowRaiseM~=p.measured then
+            return self:abort("MULTI_PLOW_STEP_CHANGED")
+        end
         local after=step.measuredTerminal and p.original or before+p.measured
         local function guard()return context() and recoveryLedger() end
         local makeSequence=authoritative and function(opts)return S.newCareer(opts,careerRuntime,live) end or S.new
@@ -1301,7 +1304,8 @@ local function funded(p)
         local credit=p.work.previewCredit(p.j,v.key,p.q)
         local terminal=credit and credit.terminalMeasuredCandidate
             and p.work.measuredTerminal(p.j,v.key,p.q,p.b)
-        if credit and (credit.nominalWholeSteps>0 or terminal) then return true end
+        if credit and (credit.nominalWholeSteps>0 or terminal
+            or (p.work.plowContinuation and p.work.plowContinuation(p.j,v.key,p.q,p.b))) then return true end
     end
     return false
 end

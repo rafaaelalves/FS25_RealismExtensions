@@ -1999,7 +1999,7 @@ print("strong continuous COPY: broader funded depth, paired reload, standard-pro
 
 -- Drive the actual tillage callback, work context, pass tracker and career
 -- observer. Only the engine and the on-disk save pair are simulated.
-;(function()
+local function finishCycle(fullPlow,continuous)
     local rt,o,sync,calls=runtimeFixture()
     dofile("scripts/terrain/TerrainWorkContext.lua")
     local tracker=dofile("scripts/terrain/TerrainPassTracker.lua")
@@ -2070,7 +2070,13 @@ print("strong continuous COPY: broader funded depth, paired reload, standard-pro
             now=now+300;g_currentMission.time=now;travel=travel+.5
             callback(vehicle,function()return 0,1 end,area,300)
             A.update(rt,true)
-            assert(not c.closed and calls()==n and not p.work.previewCredit(j,k,q))
+            local prior=p.work.previewCredit(j,k,q)
+            assert(not c.closed and calls()==n)
+            if continuous and not plow then
+                assert(prior and prior.creditM==0 and prior.passes==1)
+            else
+                assert(not prior)
+            end
         end
         spec.isWorking=false
         if atClose then atClose() end
@@ -2086,62 +2092,103 @@ print("strong continuous COPY: broader funded depth, paired reload, standard-pro
         assert(original-v.y==(10-steps)*measured)
         for id,y in pairs(controls) do assert(p.grid[id].y==y and J.validPaidDown(j.observations[id])) end
     end
-    reload()
-    work("PLOW",1);settle(8)
-    reload()
-    local two=assert(work("POWER_HARROW",1))
-    assert(two.creditM==2*measured*.55)
-    settle(9)
-    reload()
-    assert(J.validPaidPartial(j.recoveryFences[k]))
-    local edge=assert(work("POWER_HARROW",.875))
-    assert(edge.creditM==measured*.55*.875)
-    settle(9)
-    reload()
-    assert(work("SHALLOW_DISC",1).creditM==measured*.65)
-    settle(9)
-    reload()
-    local resolve=Profiles.resolve
-    Profiles.resolve=function()return {id="POWER_HARROW",surfaceRegrade01=.55,surfaceFinish01=1} end
-    assert(work("POWER_HARROW",1).creditM==measured*.55)
-    Profiles.resolve=resolve
-    settle(9)
-    reload()
-    -- An incomplete closing report cannot claim the finishing allowance.
-    local close=A.closeWork
-    A.closeWork=function(vehicle,kind,summary)
-        local copy={}
-        for name,value in pairs(summary) do if name~="toolProfileId" then copy[name]=value end end
-        return close(vehicle,kind,copy)
+    if not continuous then reload() end
+    local closePlow=A.closeWork
+    if not fullPlow then
+        -- Keep the two-level regression for a pass without a verified closing profile.
+        A.closeWork=function(vehicle,kind,summary)
+            local copy={}
+            for name,value in pairs(summary) do if name~="toolProfileId" then copy[name]=value end end
+            return closePlow(vehicle,kind,copy)
+        end
     end
-    local incomplete=assert(work("POWER_HARROW",1))
-    A.closeWork=close
-    assert(incomplete.creditM==measured*.55,"missing closing tool identity")
-    settle(9)
-    reload()
-    local harrow=Profiles.get("POWER_HARROW")
-    local changed=work("POWER_HARROW",1,function()harrow.surfaceFinish01=.99 end)
-    harrow.surfaceFinish01=1
-    assert(changed.creditM==measured*.55)
-    settle(9)
-    reload()
-    local fence=j.recoveryFences[k]
-    local unsealed=work("POWER_HARROW",1,function()fence.paidLastRaiseM=nil end)
-    fence.paidLastRaiseM=measured
-    assert(unsealed.creditM==measured*.55)
-    settle(9)
-    reload()
-    local owner=j.observations[k]
-    assert(not work("POWER_HARROW",1,function()owner.owned=false end))
-    owner.owned=true
-    settle(9)
-    reload()
+    local plow=assert(work("PLOW",1))
+    A.closeWork=closePlow
+    assert(plow.creditM==9*measured and measured<q)
+    if fullPlow then
+        local check=p.work.plowContinuation
+        local checked=false
+        p.work.plowContinuation=function(journal,key,quantum,budget)
+            local step=check(journal,key,quantum,budget)
+            if step and not checked then
+                local f=j.recoveryFences[k]
+                local credit=p.work.credits[k]
+                assert(step==measured and credit.creditM==step)
+                credit.creditM=step-1e-10
+                assert(not check(journal,key,quantum,budget))
+                credit.creditM=step
+                f.paidLastRaiseM=step-1e-10
+                assert(not check(journal,key,quantum,budget))
+                f.paidLastRaiseM=step
+                checked=true
+            end
+            return step
+        end
+        settle(9)
+        p.work.plowContinuation=check
+        assert(checked and p.work.previewCredit(j,k,q).creditM==0)
+    else
+        settle(8)
+        reload()
+        local two=assert(work("POWER_HARROW",1))
+        assert(two.creditM==2*measured*.55)
+        settle(9)
+    end
+    if not continuous then reload() end
+    assert(J.validPaidPartial(j.recoveryFences[k]))
+    if not fullPlow then
+        local edge=assert(work("POWER_HARROW",.875))
+        assert(edge.creditM==measured*.55*.875)
+        settle(9)
+        reload()
+        assert(work("SHALLOW_DISC",1).creditM==measured*.65)
+        settle(9)
+        reload()
+        local resolve=Profiles.resolve
+        Profiles.resolve=function()return {id="POWER_HARROW",surfaceRegrade01=.55,surfaceFinish01=1} end
+        assert(work("POWER_HARROW",1).creditM==measured*.55)
+        Profiles.resolve=resolve
+        settle(9)
+        reload()
+        -- An incomplete closing report cannot claim the finishing allowance.
+        local close=A.closeWork
+        A.closeWork=function(vehicle,kind,summary)
+            local copy={}
+            for name,value in pairs(summary) do if name~="toolProfileId" then copy[name]=value end end
+            return close(vehicle,kind,copy)
+        end
+        local incomplete=assert(work("POWER_HARROW",1))
+        A.closeWork=close
+        assert(incomplete.creditM==measured*.55,"missing closing tool identity")
+        settle(9)
+        reload()
+        local harrow=Profiles.get("POWER_HARROW")
+        local changed=work("POWER_HARROW",1,function()harrow.surfaceFinish01=.99 end)
+        harrow.surfaceFinish01=1
+        assert(changed.creditM==measured*.55)
+        settle(9)
+        reload()
+        local fence=j.recoveryFences[k]
+        local unsealed=work("POWER_HARROW",1,function()fence.paidLastRaiseM=nil end)
+        fence.paidLastRaiseM=measured
+        assert(unsealed.creditM==measured*.55)
+        settle(9)
+        reload()
+        local owner=j.observations[k]
+        assert(not work("POWER_HARROW",1,function()owner.owned=false end))
+        owner.owned=true
+        settle(9)
+        reload()
+    end
     local finish=assert(work("POWER_HARROW",1))
-    assert(finish.creditM==measured and finish.passes==1,"full harrow pass stranded a measured terminal step")
+    assert(finish.creditM==measured and finish.passes==(continuous and 2 or 1),"full harrow pass stranded a measured terminal step")
     settle(10)
     assert(J.validPaidCompleted(j.recoveryFences[k]) and not j.observations[k])
     assert(A.beforeSave() and not j.quarantined);A.cancelPlaytest()
     getWorldTranslation=oldTranslation;g_localPlayer=oldPlayer;g_farmlandManager=oldManager
     A.reset();RealismExtensionsTerrainRuntime=nil;g_server=nil
-end)()
+end
+finishCycle(true,true)
+finishCycle(true,false)
+finishCycle(false,false)
 print("POWER_HARROW: full fresh terminal pass following paid partial reload: OK")

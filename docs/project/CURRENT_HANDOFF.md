@@ -1,3 +1,11 @@
+# RE TESTE 0.0.1.3 • 23/12/2026
+
+[Versões e cuidados com a carreira](../../README.md) · [Resultados e próxima etapa de desenvolvimento](../testing/2026-12-23-arado.md)
+
+O arado e a grade rotativa recuperaram até dez níveis em duas passadas no ensaio simulado. As instruções antigas de escrita e diagnóstico já foram encerradas. Use apenas a cópia descartável para o terreno.
+
+## Histórico técnico anterior
+
 # Current development handoff — experimental terrain
 
 **Resume entry point:** [TERRAIN_RESUME.md](TERRAIN_RESUME.md). The sections below are dated evidence/history, not independently current task instructions.

@@ -110,6 +110,13 @@ function P.plan(j,ix,iz,radius,q,gradient,maxSteps,observer,preDamage,allowMeasu
                             measuredRequested=measuredRequested+1
                         end
                     end
+                    if allowMeasuredTerminal==true and maxSteps==1 and p.capSteps==0
+                        and partial and (preDamage or restored) and W.plowContinuation then
+                        local d=W.plowContinuation(j,k,q)
+                        if d and d==p.creditM and 2*d==p.depthM then
+                            p.plowRaiseM=d;p.capSteps=1
+                        end
+                    end
                     requested=requested+p.capSteps
                     creditVertices=creditVertices+1
                 elseif why~="NO_COMPLETED_PASS_CREDIT" and why~="CREDIT_JOURNAL_CHANGED" then
@@ -128,8 +135,8 @@ function P.plan(j,ix,iz,radius,q,gradient,maxSteps,observer,preDamage,allowMeasu
     end
     local function eligible(p)
         if p.steps>=p.capSteps then return false end
-        local nextY=p.measuredTerminal and p.originalY or p.beforeY+(p.steps+1)*q
-        local cost=p.measuredTerminal and p.depthM or (p.steps+1)*q
+        local nextY=p.measuredTerminal and p.originalY or p.beforeY+(p.steps+1)*(p.plowRaiseM or q)
+        local cost=p.measuredTerminal and p.depthM or (p.steps+1)*(p.plowRaiseM or q)
         if nextY>p.originalY or cost>p.creditM then return false,"CREDIT_OR_ORIGINAL_LIMIT" end
         for dx=-1,1 do for dz=-1,1 do
             if dx~=0 or dz~=0 then
@@ -178,12 +185,13 @@ function P.plan(j,ix,iz,radius,q,gradient,maxSteps,observer,preDamage,allowMeasu
         if not best then break end
         local before=best.y
         best.steps=best.steps+1
-        best.y=best.measuredTerminal and best.originalY or best.beforeY+best.steps*q
+        best.y=best.measuredTerminal and best.originalY or best.beforeY+best.steps*(best.plowRaiseM or q)
         steps[#steps+1]={key=best.key,x=best.x,z=best.z,
             beforeY=before,nominalAfterY=best.y,
             nominalRaiseM=q,originalY=best.originalY,
             measuredTerminal=best.measuredTerminal==true,
-            requiredCreditM=best.measuredTerminal and best.depthM or q}
+            plowRaiseM=best.plowRaiseM,
+            requiredCreditM=best.measuredTerminal and best.depthM or best.plowRaiseM or q}
     end
     -- Re-read original physical state, not the simulated state. No plan
     -- from a moving reference or from a replaced observation is returned.
@@ -208,6 +216,9 @@ function P.plan(j,ix,iz,radius,q,gradient,maxSteps,observer,preDamage,allowMeasu
             local c=W.previewCredit(j,p.key,q)
             if not c or c.creditM~=p.creditM or c.passes~=p.creditPasses then
                 return nil,"WORK_RECOVERY_CREDIT_CHANGED:"..p.key
+            end
+            if p.plowRaiseM and W.plowContinuation(j,p.key,q)~=p.plowRaiseM then
+                return nil,"WORK_RECOVERY_PLOW_CHANGED:"..p.key
             end
             if p.measuredTerminal then
                 local t=W.measuredTerminal(j,p.key,q)

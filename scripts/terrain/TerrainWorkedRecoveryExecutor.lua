@@ -230,7 +230,14 @@ function E:run()
             if not guard(true) then return stop(out.calls>0 and "FAILED" or "REFUSED","WORK_EXECUTOR_HALO_CHANGED") end
             local expectedY=v.y+q
             local required=q
-            if s.measuredTerminal then
+            if s.plowRaiseM then
+                if not self.career or not self.allowMeasuredTerminal or self.limit~=1
+                    or W.plowContinuation(j,s.key,q,b)~=s.plowRaiseM then
+                    return stop("REFUSED","WORK_EXECUTOR_PLOW_REFERENCE_CHANGED")
+                end
+                required=s.plowRaiseM
+                expectedY=v.y+required
+            elseif s.measuredTerminal then
                 if not self.preDamage and not W.persistedPartialReference(j,s.key,b)
                     and not (self.career and W.paidDownTerminal and W.paidDownTerminal(j,s.key,q,b)) then
                     return stop(out.calls>0 and "FAILED" or "REFUSED","WORK_EXECUTOR_PERSISTED_TERMINAL_CHANGED")
@@ -269,6 +276,7 @@ function E:run()
                 or math.abs(receipt.afterY-s.nominalAfterY)>EPS
                 or receipt.actualRaiseM~=receipt.afterY-receipt.beforeY
                 or receipt.actualRaiseM<=0 or receipt.actualRaiseM>credit.remainingM
+                or (s.plowRaiseM and (receipt.actualRaiseM~=required or receipt.completed))
                 or (s.measuredTerminal and (receipt.afterY~=s.originalY
                     or receipt.actualRaiseM~=required or not receipt.completed))
                 or not shape(v,receipt.afterY) then

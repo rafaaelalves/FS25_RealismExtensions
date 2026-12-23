@@ -251,6 +251,11 @@ local function observeTravel(row,op)
             math.sqrt((x-row.firstX)^2+(z-row.firstZ)^2))
     elseif op.nowMs<row.travelMs then row.invalid=true end
 end
+local function isPlow(profile)
+    local profiles=RealismExtensionsTillageRecoveryProfiles
+    return profile and profile.id=="PLOW" and profile.surfaceRegrade01==0.90
+        and profiles and profiles.PROFILES and profiles.PROFILES.PLOW==profile
+end
 local function isPowerHarrow(profile)
     local profiles=RealismExtensionsTillageRecoveryProfiles
     return profile and profile.id=="POWER_HARROW" and profile.surfaceFinish01==1
@@ -316,6 +321,8 @@ function W.observe(operation,passId,journal)
             factor=profile.surfaceRegrade01,rows={},count=0}
         if career and operation.operationKind=="CULTIVATOR" and isPowerHarrow(profile) then
             pass.harrow=profile
+        elseif career and operation.operationKind=="PLOW" and isPlow(profile) then
+            pass.plow=profile
         end
         bucket[kind]=pass
     end
@@ -328,6 +335,8 @@ function W.observe(operation,passId,journal)
     -- A mixed or changed profile keeps only the usual regrading estimate.
     if pass.harrow and (pass.harrow~=profile or operation.operationKind~="CULTIVATOR"
         or not isPowerHarrow(profile)) then pass.harrow=nil end
+    if pass.plow and (pass.plow~=profile or operation.operationKind~="PLOW"
+        or not isPlow(profile)) then pass.plow=nil end
     st.events=st.events+1
     if operation.changedArea==0 then st.repeatEvents=st.repeatEvents+1 end
     local n=W.SAMPLES
@@ -486,6 +495,13 @@ function W.closePass(vehicle,kind,summary)
                     depthM=row.depthM,creditM=0,passes=0}
                 W.credits[k]=c;W.creditCount=W.creditCount+1
             end
+            -- Session-only provenance. Never infer a full pass from accumulated credit.
+            c.plowDepthM=nil
+            if not existing and row.coverage01==1 and isPlow(pass.plow)
+                and summary.toolProfileId=="PLOW"
+                and RealismExtensionsTerrainGeometryJournal.validPaidDown(row.owner) then
+                c.plowDepthM=row.depthM
+            end
             local gain=finish and canFinish(j,k,row) and row.depthM or row.gainM
             local added=math.min(c.depthM-c.creditM,gain)
             c.creditM=math.min(c.depthM,c.creditM+math.max(0,added))
@@ -633,6 +649,22 @@ function W.paidDownTerminal(j,k,q,b)
         or j:getHeight(o.x,o.z)~=o.observedHeightM then return nil end
     return {beforeY=o.observedHeightM,originalY=o.preREHeightM,raiseM=o.paidDepthM,
         authorizesMainWrite=false}
+end
+-- One fully covered plow pass pays nine of ten measured levels. After
+-- eight settled lifts, spend exactly the remaining measured lift, without
+-- rounding the balance up to q. The final level still needs fresh work.
+function W.plowContinuation(j,k,q,b)
+    if not careerBound(j,b) or not career.keys[k] or j.paidPairVerified~=true
+        or not finite(q) or q~=career.b.quantumM or not W.partialReference(j,k,career.b) then return nil end
+    local c,credit=continuations[k],W.credits[k]
+    local f,d=c.fence,c.lastRaiseM
+    if not RealismExtensionsTerrainGeometryJournal.validPaidPartial(f)
+        or f.paidQuantumM~=q or f.paidLastRaiseM~=d or d>=q
+        or f.paidRemainingM~=2*d or c.depthM~=2*d or c.originalY-c.afterY~=2*d
+        or not credit or credit.passes~=1 or c.passesAtTransfer~=1
+        or credit.plowDepthM~=10*d or credit.depthM~=2*d or credit.creditM~=d
+        or not currentReference(j,k,credit) or j:getHeight(c.x,c.z)~=c.afterY then return nil end
+    return d
 end
 function W.measuredTerminal(j,k,q,b)
     if not finite(q) or q<0.003 or q>0.012 then return nil end
