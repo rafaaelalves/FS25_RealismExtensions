@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - main
+      - "safe/**"
       - "feat/**"
       - "fix/**"
       - "perf/**"
@@ -93,10 +94,10 @@ jobs:
 
       - name: Build FS25 ZIP
         run: |
-          rm -rf build
-          mkdir -p build
-          zip -r build/FS25_RealismExtensions.zip modDesc.xml icon.dds scripts \
-            -x "*.DS_Store" "__MACOSX/*"
+          python3 tools/build_career.py
+          mkdir -p build/check
+          unzip -q build/FS25_RealismExtensions.zip -d build/check
+          (cd build/check && lua5.4 ../../tests/pto_career_harness.lua)
 
       - name: Verify ZIP root and identity
         run: |
@@ -114,9 +115,9 @@ jobs:
           {
             echo "### FS25 RealismExtensions test build"
             echo ""
-            echo "- Branch: `${GITHUB_REF_NAME}`"
-            echo "- Commit: `${GITHUB_SHA}`"
-            echo "- Mod ZIP: `FS25_RealismExtensions.zip`"
+            echo "- Branch: ${GITHUB_REF_NAME}"
+            echo "- Commit: ${GITHUB_SHA}"
+            echo "- Mod ZIP: FS25_RealismExtensions.zip"
             echo ""
             echo "Download the artifact attached to this workflow run."
           } >> "$GITHUB_STEP_SUMMARY"

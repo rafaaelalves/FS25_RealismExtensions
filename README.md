@@ -1,3 +1,13 @@
+# RE CARREIRA • 0.0.1.1
+
+Modo individual com TDP V1.6. Sem scripts de terreno no pacote, sem autorização de escrita e sem gancho de salvamento da missão. As configurações da TDP continuam no veículo. O histórico de pesquisa permanece no repositório. Use apenas o ZIP produzido por tools/build_career.py após gerar a textura do painel como no fluxo de compilação. Não compacte o diretório scripts inteiro.
+
+Feche o jogo antes de trocar o arquivo FS25_RealismExtensions.zip. Mantenha uma única edição na pasta mods e confira o título na seleção. A remoção de um mod não desfaz alterações antigas de altura. Antes de mudar uma carreira existente, guarde uma cópia integral da pasta.
+
+---
+
+## Documentação anterior a 23/12/2026
+
 # FS25 Realism Extensions
 
 A modular Farming Simulator 25 project for realism phenomena that are **missing** from the target specialist stack.

@@ -1,5 +1,5 @@
 RealismExtensionsConfig = {
-    version = "0.0.1.0",
+    version = "0.0.1.1",
     diagnostics = {
         verbose = false,
         -- One message per meaningful PTO worker decision/transition.
