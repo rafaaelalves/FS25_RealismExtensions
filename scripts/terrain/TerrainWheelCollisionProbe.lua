@@ -355,13 +355,6 @@ local function rayAt(terrain,x,z,main,mask,trace)
     end
     return hit
 end
--- Deliberately no fallback to MAIN or a combined mask.
-function Probe.sampleDisplacementRay(terrain,x,z,main)
-    if not CollisionFlag or not finite(CollisionFlag.TERRAIN_DISPLACEMENT)
-        or CollisionFlag.TERRAIN_DISPLACEMENT<=0 or CollisionFlag.TERRAIN_DISPLACEMENT==CollisionFlag.TERRAIN
-        or not finite(main) or type(raycastClosest)~="function" then return nil,"DISPLACEMENT_RAY_UNAVAILABLE" end
-    return rayAt(terrain,x,z,main,CollisionFlag.TERRAIN_DISPLACEMENT)
-end
 -- Lua 5.4 tests and the game runtime expose different bitwise helpers.
 -- A shared collision bit would let a MAIN hit pass as a FINE hit.
 local function masksOverlap(a,b)
@@ -370,6 +363,19 @@ local function masksOverlap(a,b)
         a,b=math.floor(a/2),math.floor(b/2)
     end
     return false
+end
+-- The witness and the diagnostic must apply the same mask isolation.
+local function fineMaskError(ground,mask)
+    if mask==nil then return "MASK_MISSING" end
+    if not finite(mask) or mask<=0 or mask%1~=0 then return "MASK_INVALID" end
+    if not finite(ground) or ground<=0 or ground%1~=0 then return "MAIN_MASK_UNVERIFIED" end
+    if mask==ground then return "MASK_EQUALS_MAIN" end
+    if masksOverlap(mask,ground) then return "MASK_OVERLAPS_MAIN" end
+end
+function Probe.sampleDisplacementRay(terrain,x,z,main)
+    if not CollisionFlag or fineMaskError(CollisionFlag.TERRAIN,CollisionFlag.TERRAIN_DISPLACEMENT)
+        or not finite(main) or type(raycastClosest)~="function" then return nil,"DISPLACEMENT_RAY_UNAVAILABLE" end
+    return rayAt(terrain,x,z,main,CollisionFlag.TERRAIN_DISPLACEMENT)
 end
 -- Additional read-only probes on the same world coordinate. Their results
 -- are text only and must never replace a missing displacement observation.
@@ -383,12 +389,9 @@ function Probe.diagnoseRayPair(terrain,x,z,main)
         local hit,reason
         if mask==nil then reason="MASK_MISSING"
         elseif not finite(mask) or mask<=0 or mask%1~=0 then reason="MASK_INVALID"
-        elseif name=="fine" and (not finite(ground) or ground<=0 or ground%1~=0) then
-            reason="MAIN_MASK_UNVERIFIED"
-        elseif name=="fine" and mask==ground then reason="MASK_EQUALS_MAIN"
-        elseif name=="fine" and masksOverlap(mask,ground) then reason="MASK_OVERLAPS_MAIN"
-        elseif type(raycastClosest)~="function" then reason="API_MISSING"
-        else
+        elseif name=="fine" then reason=fineMaskError(ground,mask) end
+        if not reason and type(raycastClosest)~="function" then reason="API_MISSING" end
+        if not reason then
             hit,reason=rayAt(terrain,x,z,main,mask,trace)
             if reason=="RAY_NOT_SINGLE_HIT" then
                 if trace.count==nil then

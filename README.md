@@ -1,8 +1,14 @@
-# RE TESTE • 0.0.1.4
+# RE TESTE • 0.0.1.5
 
 **Somente em uma cópia descartável, em modo individual.** Para a carreira principal, use [RE CARREIRA 0.0.1.1, somente TDP](https://github.com/rafaaelalves/FS25_RealismExtensions/tree/safe/pto-career-2026-12-23). Feche o FS25 antes da troca. Mantenha apenas um `FS25_RealismExtensions.zip` em `mods` e confira o título e a versão no seletor.
 
 Guarde o backup completo fora do jogo. A sessão começa em observação e pode gravar arquivos auxiliares. Alterações de altura podem sobreviver à remoção do mod. A autorização da cópia vale só na sessão atual.
+
+## Retorno à faixa após a recarga
+
+Uma nova passagem confirmada sobre as mesmas 25 células pode atualizar o registro anterior. Ao reabrir a cópia, o RE procura a célula alterada no trajeto e compara o código salvo com o que a roda reencontra. Uma borda intacta já não encerra a busca. Isso corrige o registro da faixa. A reposição automática do relevo fino permanece bloqueada.
+
+[Como funciona e o que foi verificado](docs/testing/2026-12-24-retorno-malha-fina.md)
 
 ## Arado com rolo e trabalho em diagonal
 

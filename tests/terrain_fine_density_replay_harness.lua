@@ -49,6 +49,18 @@ RealismExtensionsTerrainCareerMainAdmission={active=function()return false end,c
 RealismExtensionsTerrainRegionalPreflight={runtimeContext=function()return {server=true,shadow=true,
     writerIdle=true,trialIdle=true,workIdle=true,observersIntact=function()return true end,
     contactClear=function()return not busy end}end}
+-- A natural wheel crossing can retire the observation during the clear interval.
+for _,rawOnly in ipairs({true,false}) do
+    local entry=s.loaded[1]
+    assert(R.arm("COPY",rawOnly))
+    entry.revisited=true;m.time=500;R.update()
+    assert(not R.active() and writes==0 and not rt.nativeDamageQuarantined)
+    entry.revisited=nil;m.time=0;R.reset()
+    assert(R.arm("COPY",rawOnly))
+    s.loaded={};m.time=500;R.update()
+    assert(not R.active() and writes==0 and not rt.nativeDamageQuarantined)
+    s.loaded={entry};m.time=0;R.reset()
+end
 assert(not R.arm("NO"));assert(R.arm("COPY"));assert(writes==0)
 m.time=499;R.update();assert(writes==0)
 m.time=500;R.update();assert(writes==1 and raw==84 and R.active())

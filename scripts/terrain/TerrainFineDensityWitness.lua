@@ -18,7 +18,7 @@ local function current(s)
     local m=g_currentMission
     return s and m==s.reader.mission and m.missionInfo==s.info and g_server~=nil
         and m.terrainRootNode==s.reader.terrain and m.terrainSize==s.reader.size
-        and g_terrainNode==s.reader.terrain and s.info.isValid==true
+        and g_terrainNode==s.reader.terrain and s.info.isValid==true and s.info.mapId==s.map
         and not (m.missionDynamicInfo and m.missionDynamicInfo.isMultiplayer==true)
         and s.info.isMultiplayer~=true
 end
@@ -67,7 +67,7 @@ function W.start(reader)
     local m=g_currentMission
     if not reader or not m or reader.mission~=m or not m.missionInfo
         or type(m.missionInfo.mapId)~="string" or m.missionInfo.mapId=="" then return false end
-    local s={reader=reader,info=m.missionInfo,patches={},seen={},loaded={}}
+    local s={reader=reader,info=m.missionInfo,map=m.missionInfo.mapId,patches={},seen={},loaded={}}
     if not current(s) then return false end
     W.active=s
     return true
@@ -76,16 +76,37 @@ end
 -- and queue activity is useful evidence, NEVER restoration authority.
 function W.observe(reader,ix,iz,before,after,stable,quiet)
     local s=W.active
-    if not current(s) or reader~=s.reader or #s.patches>=W.MAX_PATCHES then return false end
+    if not current(s) or reader~=s.reader then return false end
     local O=RealismExtensionsTerrainFineDensityObservation
     local r=O and O.compare(before,after,stable)
     if not r or r.unstable~=0 or r.changed==0 then return false end
     local k=pointKey(ix,iz)
-    if s.seen[k] then return false end
+    if not s.seen[k] and #s.patches>=W.MAX_PATCHES then return false end
     local p={ix=ix,iz=iz,quiet=quiet==true,cells={}}
     for i,b in ipairs(before) do p.cells[i]=copyCell(b,after[i]) end
     if not validPatch(p,reader.resolution) then return false end
-    s.patches[#s.patches+1]=p;s.seen[k]=true
+    local slot=#s.patches+1
+    if s.seen[k] then
+        -- A second settled crossing may supersede the same 5x5 window.
+        -- Keep one complete new transition, never stitch different passes.
+        if not p.quiet or r.main~=0 or r.flags~=0 then return false end
+        for i,old in ipairs(s.patches) do
+            if old.ix==ix and old.iz==iz then
+                if not old.quiet then return false end
+                for n,c in ipairs(old.cells) do
+                    local nextCell=p.cells[n]
+                    if c.after~=nextCell.before or c.mainAfter~=nextCell.mainBefore
+                        or (c.rayAfter==nil)~=(nextCell.rayBefore==nil)
+                        or (c.rayAfter and math.abs(c.rayAfter-nextCell.rayBefore)>0.00005) then
+                        return false
+                    end
+                end
+                slot=i;break
+            end
+        end
+        if slot>#s.patches then return false end
+    end
+    s.patches[slot]=p;s.seen[k]=true
     log(string.format("CAPTURED ix=%d iz=%d changed=%d quiet=%s main=%d flags=%d",ix,iz,r.changed,tostring(p.quiet),r.main,r.flags))
     return true
 end
@@ -175,7 +196,11 @@ function W.snapshot(s,pair)
     -- to serialize as if it actually exists in native geometry.
     for _,e in ipairs(s.loaded) do
         local p=e.patch;local k=pointKey(p.ix,p.iz)
-        if not seen[k] then rows[#rows+1]=p;seen[k]=true end
+        local r=e.result
+        if not seen[k] and not e.revisited and r and r.lost==0 and r.conflict==0
+            and r.mainChanged==0 and r.flagChanged==0 then
+            rows[#rows+1]=p;seen[k]=true
+        end
     end
     for _,p in ipairs(rows) do
         if #data.patches>=W.MAX_PATCHES then break end
@@ -355,6 +380,77 @@ function W.load(info)
     beginRayDiagnostics(s)
     return true,#s.loaded
 end
+-- Prefer a previous observation directly in the path of the selected
+-- wheel, within one patch beyond the normal look-ahead. No native reads.
+function W.ahead(reader,x,z,ux,uz,lead)
+    local s=W.active
+    if not current(s) or reader~=s.reader or not s.loadedPair then return end
+    local best,distance
+    for _,entry in ipairs(s.loaded) do
+        local p,r=entry.patch,entry.result
+        if not entry.revisited and #r.rawCandidates>0 then
+            local dx=(p.ix+.5)*reader.step-reader.size/2-x
+            local dz=(p.iz+.5)*reader.step-reader.size/2-z
+            local along=dx*ux+dz*uz
+            if along>=lead and along<=lead+5*reader.step
+                and math.abs(dx*uz-dz*ux)<=2*reader.step
+                and (not distance or along<distance) then
+                best,distance=entry,along
+            end
+        end
+    end
+    return best
+end
+-- An edit between load and approach is a different observation. Never
+-- associate it with the old loss, even if the code later returns.
+local function sameEnvelope(entry,before)
+    for i,c in ipairs(entry.actual) do
+        local b=before[i]
+        if not b or c.raw~=b.raw or math.abs(c.main-b.main)>0.00001
+            or (finite(c.ray)~=finite(b.ray))
+            or (finite(c.ray) and math.abs(c.ray-b.ray)>0.00005) then
+            return false
+        end
+    end
+    return true
+end
+function W.matchApproach(entry,before)
+    if not sameEnvelope(entry,before) then entry.revisited=true;return false end
+    return true
+end
+-- The point is the native wheel contact, not the wheel representation.
+-- Crossing a saved window retires its old replay eligibility regardless
+-- of the code observed now. This sample is not a depth measurement.
+function W.contact(reader,hit,target)
+    local s=W.active
+    if not current(s) or s.reader~=reader or not s.loadedPair
+        or hit.state~="TERRAIN_CONTACT_OBSERVED" or not hit.terrainContact then return end
+    local ix=math.floor((hit.contact.x+reader.size/2)/reader.step)
+    local iz=math.floor((hit.contact.z+reader.size/2)/reader.step)
+    local result
+    for _,entry in ipairs(s.loaded) do
+        local p=entry.patch
+        local dx,dz=ix-p.ix,iz-p.iz
+        if math.abs(dx)<=2 and math.abs(dz)<=2 then
+            entry.revisited=true
+            if entry==target then
+                local index=13+dx+5*dz
+                for _,lost in ipairs(entry.result.rawCandidates) do
+                    if lost.index==index then
+                        result={ix=ix,iz=iz,saved=p.cells[index].after,loaded=entry.actual[index].raw,
+                            delta=hit.contactMinusMainM,pair=s.loadedPair}
+                        break
+                    end
+                end
+            end
+        end
+    end
+    if result then
+        local raw=reader:read(ix,iz)
+        if int(raw,0,127) then result.raw=raw end
+        return result
+    end
+end
 -- Read-only fresh replay plan. All native edits remain unarmed until
 -- an isolated low-six-bit setter and displacement collision proof exist.
 function W.replayPlan(rawOnly)
@@ -373,15 +469,8 @@ function W.replayPlan(rawOnly)
     end
     local plans={}
     for _,entry in ipairs(s.loaded) do
-        local actual=W.readPatch(s.reader,entry.patch)
-        local unchanged=actual~=nil
-        for i,b in ipairs(entry.actual) do
-            if not unchanged then break end
-            local now=actual[i]
-            if now.raw~=b.raw or math.abs(now.main-b.main)>0.00001
-                or (finite(now.ray)~=finite(b.ray))
-                or (finite(b.ray) and math.abs(now.ray-b.ray)>0.00005) then unchanged=false end
-        end
+        local actual=not entry.revisited and W.readPatch(s.reader,entry.patch) or nil
+        local unchanged=actual and sameEnvelope(entry,actual)
         local r=unchanged and W.comparePatch(entry.patch,actual)
         if r and #r[candidateKey]>0 then
             local initial={}

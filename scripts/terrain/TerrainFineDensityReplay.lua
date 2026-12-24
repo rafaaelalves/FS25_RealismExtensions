@@ -43,6 +43,15 @@ local function guard(t)
         or rt~=t.rt or rt.geometryJournal~=t.j or t.j.quarantined or not t.j.paidPairVerified
         or t.j.pendingCount~=0 or t.j.reservedObservationSlots~=0
         or next(t.j.pendingByVertex) or next(t.j.recoveryProofs) then return false end
+    -- A plan can outlive its source during the clear interval. Only check
+    -- admission before the first write, never interrupt a verified inverse.
+    if not t.attempted then
+        local eligible=false
+        for _,entry in ipairs(t.witness.loaded) do
+            if entry.patch==t.patch and not entry.revisited then eligible=true;break end
+        end
+        if not eligible then return false end
+    end
     local c=F.runtimeContext(rt,t.counts.t.getDiagnostics())
     return c.server and c.shadow and c.writerIdle and c.trialIdle and c.workIdle
         and c.observersIntact() and c.contactClear and c.contactClear(t.x,t.z,math.max(6*t.j.unitM,5*t.reader.step),m.time)

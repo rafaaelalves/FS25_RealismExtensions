@@ -368,6 +368,8 @@ do
     assert(report():find("fineRay=MASK_EQUALS_MAIN",1,true) and #calls==1)
     CollisionFlag.TERRAIN_DISPLACEMENT=48
     assert(report():find("fineRay=MASK_OVERLAPS_MAIN",1,true) and #calls==1)
+    assert(not P.sampleDisplacementRay(999,262.3125,377.3125,151.37) and #calls==1,
+        "witness accepted a combined MAIN/FINE mask")
     CollisionFlag.TERRAIN_DISPLACEMENT=-1
     assert(report():find("fineRay=MASK_INVALID",1,true) and #calls==1)
     CollisionFlag.TERRAIN_DISPLACEMENT=32
@@ -393,5 +395,6 @@ do
     assert(#calls==2)
     CollisionFlag.TERRAIN=nil
     assert(report():find("fineRay=MAIN_MASK_UNVERIFIED",1,true) and #calls==0)
+    assert(not P.sampleDisplacementRay(999,262.3125,377.3125,151.37) and #calls==0)
 end
 print("FINE ray diagnostics: exclusive masks, callback evidence and strict geometry OK")

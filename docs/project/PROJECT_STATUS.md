@@ -1,6 +1,6 @@
-# RE TESTE 0.0.1.4 • 24/12/2026
+# RE TESTE 0.0.1.5 • 24/12/2026
 
-[Versões e cuidados com a carreira](../../README.md) · [Arado com rolo e diagonais](../testing/2026-12-24-arado-rolo-diagonal.md)
+[Versões e cuidados com a carreira](../../README.md) · [Retorno à faixa e limites da camada fina](../testing/2026-12-24-retorno-malha-fina.md) · [Arado com rolo e diagonais](../testing/2026-12-24-arado-rolo-diagonal.md)
 
 O arado com rolo e a grade rotativa recuperaram até dez níveis em duas passadas no ensaio simulado. As instruções antigas de escrita e diagnóstico já foram encerradas. Use apenas a cópia descartável para o terreno.
 

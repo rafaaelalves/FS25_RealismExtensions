@@ -95,6 +95,7 @@ local function retry(s,reason)
         reason,s.patches,tostring(s.crossed==true),tostring(s.nearestContext),tostring(s.nearestNative),
         s.contactProbes or 0,tostring(s.lastNative),s.reader.mission.time-s.lastNear,tostring(clear(s))))
     if s.patches>=MAX_PATCHES or s.attempts>=MAX_ATTEMPTS then O.stop("OBSERVATION_BUDGET_EXHAUSTED");return end
+    s.revisit=nil;s.target=nil
     s.before=nil;s.after=nil;s.afterTime=nil;s.crossed=nil;s.queue=nil
     s.wheel=nil;s.vehicle=nil;s.lastNear=nil;s.started=nil
     s.last=setmetatable({},{__mode="k"})
@@ -110,7 +111,10 @@ function O.observe(vehicle,wheel,c,speed)
     if s.before then
         local d=(x-s.x)^2+(z-s.z)^2
         if d<=math.max(1,s.reader.step*4)^2 then s.lastNear=now end
-        if wheel==s.wheel and vehicle==s.vehicle and not s.crossed then
+        -- The first wheel hit is often at an unchanged edge. Keep the same
+        -- probe/time budget until a previously lost cell is actually hit.
+        if wheel==s.wheel and vehicle==s.vehicle and (not s.crossed
+            or (s.target and not s.revisit and not s.after)) then
             local distance=math.sqrt(d)
             s.nearestContext=math.min(s.nearestContext or math.huge,distance)
             -- Context center is only a prefilter. The actual native contact
@@ -128,9 +132,13 @@ function O.observe(vehicle,wheel,c,speed)
                     local dx,dz=hit.contact.x-s.x,hit.contact.z-s.z
                     s.nearestNative=math.min(s.nearestNative or math.huge,math.sqrt(dx*dx+dz*dz))
                     if math.abs(dx)<=s.reader.step*2.5 and math.abs(dz)<=s.reader.step*2.5 then
-                        s.crossed=true
-                        log(string.format("CONTACT patch=%d x=%.6f z=%.6f contextDistanceM=%.6f probes=%d",
-                            s.patches,hit.contact.x,hit.contact.z,distance,s.contactProbes))
+                        if not s.crossed then
+                            log(string.format("CONTACT patch=%d x=%.6f z=%.6f contextDistanceM=%.6f probes=%d",
+                                s.patches,hit.contact.x,hit.contact.z,distance,s.contactProbes))
+                        end
+                        s.crossed=true;s.lastNear=now
+                        local witness=RealismExtensionsTerrainFineDensityWitness
+                        if witness and witness.contact then s.revisit=witness.contact(s.reader,hit,s.target) end
                     else s.lastNative="NATIVE_OUTSIDE_PATCH" end
                 end
             end
@@ -154,12 +162,16 @@ function O.observe(vehicle,wheel,c,speed)
     local lead=math.max(2.5,reader.step*5)
     s.ix=math.floor((x+dx/d*lead+reader.size/2)/reader.step)
     s.iz=math.floor((z+dz/d*lead+reader.size/2)/reader.step)
+    local witness=RealismExtensionsTerrainFineDensityWitness
+    local prior=witness and witness.ahead and witness.ahead(reader,x,z,dx/d,dz/d,lead)
+    if prior then s.ix,s.iz=prior.patch.ix,prior.patch.iz end
     s.x=(s.ix+0.5)*reader.step-reader.size/2
     s.z=(s.iz+0.5)*reader.step-reader.size/2
     if not clear(s) then return end
     s.queue=queue()
     local before,why=O.capture(reader,s.ix,s.iz)
     if not before then O.stop(why);return end
+    s.target=prior and witness.matchApproach(prior,before) and prior or nil
     s.before=before;s.wheel=wheel;s.vehicle=vehicle;s.started=now;s.lastNear=now
     s.patches=s.patches+1;s.contactProbes=0;s.lastProbeTime=nil
     s.nearestContext=nil;s.nearestNative=nil;s.lastNative=nil
@@ -201,6 +213,16 @@ function O.update()
         state,r.changed,r.flags,r.main,r.rayPairs,r.rays,r.coincident,r.unstable,r.maxRay,tostring(quiet)))
     local witness=RealismExtensionsTerrainFineDensityWitness
     if witness and witness.active then
+        local t=s.revisit
+        if t and t.pair==witness.active.loadedPair and r.unstable==0 then
+            local index=13+(t.ix-s.ix)+5*(t.iz-s.iz)
+            local b=s.before[index]
+            if b and b.ix==t.ix and b.iz==t.iz then
+                log(string.format("REVISIT cell=%d:%d saved=%d loaded=%d before=%d contact=%s settled=%d contactMinusMainM=%s quiet=%s",
+                    t.ix,t.iz,t.saved,t.loaded,b.raw,tostring(t.raw or "NA"),sample[index].raw,
+                    finite(t.delta) and string.format("%.6f",t.delta) or "NA",tostring(quiet)))
+            end
+        end
         witness.observe(s.reader,s.ix,s.iz,s.before,s.after,sample,quiet)
         if #witness.active.patches<witness.MAX_PATCHES and s.patches<MAX_PATCHES and s.attempts<MAX_ATTEMPTS then
             retry(s,"WITNESS_CAPTURE_COMPLETE")
