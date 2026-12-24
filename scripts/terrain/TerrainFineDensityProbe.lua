@@ -3,7 +3,7 @@
 -- metres, collision, authorship, persistence, or authority to write.
 RealismExtensionsTerrainFineDensityProbe={}
 local P=RealismExtensionsTerrainFineDensityProbe
-P.VERSION=5
+P.VERSION=6
 local function finite(n)return type(n)=="number" and n==n and math.abs(n)<math.huge end
 local function integer(n,lo,hi)return finite(n) and n>=lo and n<=hi and n%1==0 end
 local function report(state,reason,extra)
@@ -79,7 +79,18 @@ function P.inspect(mission,terrain)
             or expected==target or math.floor(expected/64)~=math.floor(target/64)
             or self.mission~=g_currentMission or self.terrain~=g_terrainNode
             or type(modifier.executeSet)~="function" then return false,"WRITE_CONTEXT",false end
-        local before=rawRoundTrip==true and {} or nil
+        local regional=rawRoundTrip=="REGIONAL_COPY"
+        if regional then
+            local replay=RealismExtensionsTerrainFineDensityReplay
+            local t=replay and replay.trial
+            local c=t and t.region and t.row.cells[t.nextCell]
+            if not c or t.reader~=self or t.state~="REGIONAL_APPLYING" or expected%64~=32
+                or c.ix~=ix or c.iz~=iz or c.before~=expected or c.target~=target then
+                return false,"REGIONAL_COPY_REQUIRED",false
+            end
+        end
+        local strictReadback=rawRoundTrip==true or regional
+        local before=strictReadback and {} or nil
         local raw=self:read(ix,iz,before)
         if raw~=expected then return false,"PRE_RAW_CHANGED",false end
         if before and before.getTotal~=1 then return false,"PRE_PIXEL_COUNT_UNVERIFIED",false end
@@ -88,26 +99,26 @@ function P.inspect(mission,terrain)
         local diag={}
         local after=self:read(ix,iz,diag)
         -- FS25 1.26 (#2162) gave three nil fields despite exact independent
-        -- readback. Only the reversible COPY trial may settle that case.
+        -- readback. Explicit COPY lanes require independent area and neighborhood checks.
         local receipt=ok and (sum==nil and area==nil and total==nil and "ABSENT"
             or sum==expected%64 and "PREVIOUS"
             or sum==target%64 and "TARGET" or "UNKNOWN") or "EXCEPTION"
         local function value(v)
             return tostring(v):gsub("[%c]"," "):sub(1,160)
         end
-        print(string.format("RE FineSetter | cell=%d:%d before=%d target=%d setOK=%s setSum=%s setArea=%s setTotal=%s receipt=%s rawOK=%s raw=%s selectOK=%s getOK=%s getSum=%s getArea=%s getTotal=%s verifiedRaw=%s COPY_RESEARCH_ONLY",
+        if not regional then print(string.format("RE FineSetter | cell=%d:%d before=%d target=%d setOK=%s setSum=%s setArea=%s setTotal=%s receipt=%s rawOK=%s raw=%s selectOK=%s getOK=%s getSum=%s getArea=%s getTotal=%s verifiedRaw=%s COPY_RESEARCH_ONLY",
             ix,iz,expected,target,value(ok),value(sum),value(area),value(total),receipt,
             value(diag.rawOK),value(diag.raw),value(diag.areaOK),value(diag.getOK),
-            value(diag.getSum),value(diag.getArea),value(diag.getTotal),value(after)))
+            value(diag.getSum),value(diag.getArea),value(diag.getTotal),value(after))) end
         if not ok then return false,"SET_EXCEPTION",true end
         if receipt=="ABSENT" then
-            if rawRoundTrip~=true then return false,"SET_RECEIPT_REQUIRED",true end
-        elseif area~=1 or ((rawRoundTrip==true or total~=nil) and total~=1) then
+            if not strictReadback then return false,"SET_RECEIPT_REQUIRED",true end
+        elseif area~=1 or ((strictReadback or total~=nil) and total~=1) then
             return false,"SET_PIXEL_COUNT_UNVERIFIED",true
         end
         -- read() validates the full word, low six bits and one-cell area.
-        -- The reversible trial also requires explicit totals on both reads.
-        if after~=target or (rawRoundTrip==true and diag.getTotal~=1) then
+        -- The COPY lanes also require explicit totals on both reads.
+        if after~=target or (strictReadback and diag.getTotal~=1) then
             return false,"RAW_READBACK_UNVERIFIED",true
         end
         if receipt=="ABSENT" then return true,"RAW_PATCH_CHECK_REQUIRED",true end

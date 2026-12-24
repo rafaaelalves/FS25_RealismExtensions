@@ -1,5 +1,5 @@
 RealismExtensionsConfig = {
-    version = "0.0.1.6",
+    version = "0.0.1.7",
     -- Explicitly NOT the production main release profile.
     releaseChannel = "terrain-integrated-playtest",
     diagnostics = {
@@ -60,7 +60,7 @@ RealismExtensionsConfig = {
         -- Read-only discovery/witness in this experimental branch.
         -- Passive regional capture on owned soil is independent of MAIN COPY
         -- authorization. It records raw observations, never restores geometry.
-        -- Native FINE replay remains a separate explicit one-cell trial.
+        -- FINE edits require separate explicit COPY commands. No automatic replay.
         TerrainFineDensityResearch = true,
         TerrainFineRegionalPassiveObservation = true,
         PTOControl = true,

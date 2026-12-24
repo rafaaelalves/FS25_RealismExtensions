@@ -6,12 +6,16 @@
 -- Failure disarms all RE native edits.
 RealismExtensionsTerrainFineDensityReplay={}
 local R=RealismExtensionsTerrainFineDensityReplay
-R.VERSION=4
+R.VERSION=5
 local function finite(v)return type(v)=="number" and v==v and math.abs(v)<math.huge end
 local function metres(v)return finite(v) and string.format("%.7f",v) or "NA" end
 local function log(msg)print("RE FineReplay | "..msg.." COPY_RESEARCH_ONLY")end
 function R.active()return R.trial~=nil end
-function R.status()return R.trial and R.trial.state or R.last or "OFF" end
+function R.status()
+    local t=R.trial
+    if t and t.region then return t.state.." "..t.written.."/"..t.total end
+    return t and t.state or R.last or "OFF"
+end
 function R.reset()R.trial=nil;R.last=nil;R.usedMission=nil end
 local function counters()
     local q,p,t=RealismExtensionsTerrainNativeQueueProbe,RealismExtensionsTerrainNativeSpatialProbe,RealismExtensionsTerrainPassTracker
@@ -78,7 +82,9 @@ local function guard(t)
     if t.batch and (t.info.isValid~=true or t.info.mapId~=t.witness.map or t.info.isMultiplayer==true
         or t.witness.loadedPair~=t.pair or t.witness.reader~=t.reader
         or not localPatch(t.scope,t.reader,t.patch)) then return false end
-    if t.batch or not t.attempted then
+    if t.region then
+        if not RealismExtensionsTerrainFineRegionalRestore.valid(t) then return false end
+    elseif t.batch or not t.attempted then
         local eligible=false
         for _,entry in ipairs(t.witness.loaded) do
             if entry.patch==t.patch and not entry.revisited then eligible=true;break end
@@ -96,7 +102,7 @@ function R.abort(why)
     R.last="STOP "..tostring(why)
     if t and t.attempted then
         t.rt.nativeDamageQuarantined=true
-        if t.batch then notify(t,"stop","RE TESTE • Interrompido. Descarte a cópia sem salvar.") end
+        if t.batch or t.region then notify(t,"stop","RE TESTE • Interrompido. Descarte a cópia sem salvar.") end
         log(R.last.." AFTER_NATIVE_ATTEMPT; DISCARD_COPY; NO_RETRY")
     else log(R.last.." BEFORE_NATIVE_ATTEMPT") end
     return false,R.last
@@ -147,6 +153,30 @@ local function writeCell(t,restoring)
         if not ok then return false,reason,true end
     end
     return wrote,why,attempted
+end
+function R.armRegion(confirmation)
+    local m=g_currentMission
+    if confirmation~="COPY" or R.trial or R.usedMission==m then return false,"COPY_AND_UNUSED_REQUIRED" end
+    local A,F=RealismExtensionsTerrainCareerMainAdmission,RealismExtensionsTerrainRegionalPreflight
+    local W,B=RealismExtensionsTerrainFineDensityWitness,RealismExtensionsTerrainFineRegionalRestore
+    local w,rt=W and W.active,RealismExtensionsTerrainRuntime
+    local counts=counters()
+    if not B or not w or not rt or not rt.geometryJournal or not counts or not m
+        or not w.reader.readRaw or not w.reader.writeLowSix or not A or not F then return false,"REGIONAL_NOT_READY" end
+    local scope,why=A.makeLocalScope(m,30)
+    if not scope then return false,why end
+    local ctx=F.runtimeContext(rt,counts.t.getDiagnostics())
+    if not ctx.contactClear then return false,"CONTACT_OBSERVER_REQUIRED" end
+    local t={mission=m,info=m.missionInfo,dir=m.missionInfo.savegameDirectory,reader=w.reader,witness=w,
+        rt=rt,j=rt.geometryJournal,scope=scope,counts=counts,last=m.time,started=m.time}
+    local ready,reason=B.prepare(t,ctx)
+    if not ready then return false,reason end
+    if not guard(t) then return false,"NATIVE_GUARD" end
+    R.trial=t
+    local msg="FINE_RESTORE_ARMED cells="..t.total.." tiles="..#t.rows.." skipped="..t.skipped
+    log(msg.." NO_AUTO_REVERSE")
+    notify(t,"restoreStart","RE TESTE • Repondo a faixa. Aguarde parado e sem salvar.")
+    return true,msg.." DO_NOT_MOVE_OR_SAVE"
 end
 function R.arm(confirmation,rawOnly,preview)
     preview=preview==true
@@ -306,6 +336,17 @@ function R.update()
     if not guard(t) then return R.abort("GUARD_CHANGED") end
     if now==t.last then return end
     t.last=now
+    if t.region then
+        local ok,why=RealismExtensionsTerrainFineRegionalRestore.update(t,now,guard)
+        if not ok then return R.abort(why) end
+        if why=="COMPLETE" then
+            R.trial=nil;R.last="PASS_REGIONAL_CODES_PHYSICAL_UNVERIFIED"
+            log(R.last.." written="..t.written.." skipped="..t.skipped.." SESSION_ONLY")
+            notify(t,"restoreDone","RE TESTE • Confira a faixa e saia sem salvar."," ("..t.written..")")
+            return true,R.last
+        end
+        return
+    end
     if t.batch then return updatePatch(t,now) end
     if t.state=="CLEAR_INTERVAL" then
         if now-t.started<500 then return end

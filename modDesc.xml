@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8" standalone="no" ?>
 <modDesc descVersion="113">
     <author>Realism Extensions</author>
-    <version>0.0.1.6</version>
+    <version>0.0.1.7</version>
     <title>
         <en>RE TEST – Experimental terrain</en>
         <br>RE TESTE – Terreno experimental</br>
@@ -44,6 +44,14 @@
         <text name="re_terrainSaveIncomplete">
             <en>RE: incomplete old terrain history. Check the save backup and log.</en>
             <br>RE: histórico antigo de terreno incompleto. Verifique o backup e o log.</br>
+        </text>
+        <text name="re_finePatch_restoreStart">
+            <en>RE TEST • Restoring the strip. Stay still and do not save.</en>
+            <br>RE TESTE • Repondo a faixa. Aguarde parado e sem salvar.</br>
+        </text>
+        <text name="re_finePatch_restoreDone">
+            <en>RE TEST • Check the strip and exit without saving.</en>
+            <br>RE TESTE • Confira a faixa e saia sem salvar.</br>
         </text>
         <text name="re_finePatch_preview">
             <en>RE TEST • Observe the patch for 15 s. Stay still and do not save.</en>
@@ -123,6 +131,7 @@
         <sourceFile filename="scripts/terrain/TerrainFineDensityWitness.lua"/>
         <sourceFile filename="scripts/terrain/TerrainFineDensityReplay.lua"/>
         <sourceFile filename="scripts/terrain/TerrainFineRegionalCapture.lua"/>
+        <sourceFile filename="scripts/terrain/TerrainFineRegionalRestore.lua"/>
         <sourceFile filename="scripts/terrain/TerrainMainHeightLatticeProbe.lua"/>
         <sourceFile filename="scripts/terrain/LoadedContactRegistry.lua"/>
         <sourceFile filename="scripts/terrain/TerrainNativeWheelBridge.lua"/>
