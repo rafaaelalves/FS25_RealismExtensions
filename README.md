@@ -1,11 +1,11 @@
 # FS25 Realism Extensions
 
-## Guia de versões de 23/12/2026
+## Guia de versões do RE
 
 | Uso em modo individual | Pacote | Terreno do RE |
 | --- | --- | --- |
 | Carreira principal | [RE CARREIRA 0.0.1.1](https://github.com/rafaaelalves/FS25_RealismExtensions/tree/safe/pto-career-2026-12-23) · [Compilação](https://github.com/rafaaelalves/FS25_RealismExtensions/actions/runs/51373079177) | O ZIP contém somente a TDP e seus componentes de suporte |
-| Cópia descartável | [RE TESTE 0.0.1.3](https://github.com/rafaaelalves/FS25_RealismExtensions/tree/feat/terrain-native-transaction-v1-2026-10-23) · [Desenvolvimento #64](https://github.com/rafaaelalves/FS25_RealismExtensions/pull/64) | Experimental, com observação inicial e autorização por sessão |
+| Cópia descartável | [RE TESTE · versão do ramo de terreno](https://github.com/rafaaelalves/FS25_RealismExtensions/tree/feat/terrain-native-transaction-v1-2026-10-23) · [Desenvolvimento #64](https://github.com/rafaaelalves/FS25_RealismExtensions/pull/64) | Experimental, com observação inicial e autorização por sessão |
 | Base consolidada | `main` 0.0.1.0 | Código de terreno presente e desativado por padrão |
 
 Para alternar, feche o jogo, troque o único `FS25_RealismExtensions.zip` em `mods` e confira a versão no seletor antes de abrir o slot. Mantenha backups completos fora do jogo. Remover o mod pode deixar alterações de altura no mapa. Use o ZIP do mod dentro do artefato do GitHub. O ZIP do código-fonte não serve para instalar.
