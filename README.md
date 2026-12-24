@@ -1,8 +1,14 @@
-# RE TESTE • 0.0.1.5
+# RE TESTE • 0.0.1.6
 
 **Somente em uma cópia descartável, em modo individual.** Para a carreira principal, use [RE CARREIRA 0.0.1.1, somente TDP](https://github.com/rafaaelalves/FS25_RealismExtensions/tree/safe/pto-career-2026-12-23). Feche o FS25 antes da troca. Mantenha apenas um `FS25_RealismExtensions.zip` em `mods` e confira o título e a versão no seletor.
 
 Guarde o backup completo fora do jogo. A sessão começa em observação e pode gravar arquivos auxiliares. Alterações de altura podem sobreviver à remoção do mod. A autorização da cópia vale só na sessão atual.
+
+## Prévia de uma marca de roda
+
+Em uma cópia que já tem o registro da marca, o RE pode repor os valores perdidos de um recorte de 5 × 5 células por 15 segundos e depois desfazer as mudanças. A prévia exige autorização manual. O jogo pode salvar uma alteração parcial se a sessão for interrompida. Desative o salvamento automático e saia sem salvar.
+
+[Como observar a marca e interpretar os avisos](docs/testing/2026-12-24-previa-malha-fina.md)
 
 ## Retorno à faixa após a recarga
 

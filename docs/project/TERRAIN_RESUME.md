@@ -1,8 +1,8 @@
-# RE TESTE 0.0.1.5 • 24/12/2026
+# RE TESTE 0.0.1.6 • 24/12/2026
 
-[Versões e cuidados com a carreira](../../README.md) · [Retorno à faixa e limites da camada fina](../testing/2026-12-24-retorno-malha-fina.md) · [Arado com rolo e diagonais](../testing/2026-12-24-arado-rolo-diagonal.md)
+[Prévia de uma marca de roda](../testing/2026-12-24-previa-malha-fina.md) · [Versões e cuidados com a carreira](../../README.md) · [Retorno à faixa e limites da camada fina](../testing/2026-12-24-retorno-malha-fina.md) · [Arado com rolo e diagonais](../testing/2026-12-24-arado-rolo-diagonal.md)
 
-O arado com rolo e a grade rotativa recuperaram até dez níveis em duas passadas no ensaio simulado. As instruções antigas de escrita e diagnóstico já foram encerradas. Use apenas a cópia descartável para o terreno.
+A prévia manual repõe temporariamente os valores de uma marca e verifica a reversão. A simulação cobriu quatro passagens dos registros. A aparência e a resposta da roda seguem sem comprovação no jogo. A reposição automática permanece bloqueada. Use apenas a cópia descartável e saia sem salvar.
 
 ## Histórico técnico anterior
 
