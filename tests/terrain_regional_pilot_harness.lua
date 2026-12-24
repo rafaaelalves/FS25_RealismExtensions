@@ -1998,7 +1998,7 @@ end)()
 print("strong continuous COPY: broader funded depth, paired reload, standard-profile exact recovery: OK")
 
 -- Drive the actual tillage callback, work context, pass tracker and career
--- observer. Only the engine and the on-disk save pair are simulated.
+-- observer. Use RE save/load with a simulated engine and XML filesystem.
 local function finishCycle(fullPlow,continuous)
     local rt,o,sync,calls=runtimeFixture()
     dofile("scripts/terrain/TerrainWorkContext.lua")
@@ -2021,7 +2021,72 @@ local function finishCycle(fullPlow,continuous)
         return 0,0,0
     end
     local j=rt.geometryJournal
-    j.paidPairVerified=true
+    local files=dofile("tests/terrain_xml_fixture.lua")
+    dofile("scripts/terrain/SpatialHistory.lua")
+    dofile("scripts/terrain/TerrainPersistence.lua")
+    local store=RealismExtensionsTerrainPersistence
+    local info=g_currentMission.missionInfo
+    local staged=fullPlow and not continuous
+    local conflicts=0
+    info.savegameDirectory="/profile/savegame3"
+    local sample=j.sample
+    g_terrainNode=999
+    getTerrainHeightAtWorldPos=function(node,x,y,z)
+        assert(node==999 and y==0)
+        return sample(math.tointeger(x) or x,math.tointeger(z) or z)
+    end
+    local function newHistory()
+        return RealismExtensionsSpatialHistory.new({cellSizeM=0.2,maxCells=100})
+    end
+    local history=newHistory()
+    history:commit(0,0,{rutDepthM=0.03,passCount=7})
+    assert(store.beginSaveSession(info))
+    local function roundTrip()
+        local count=calls()
+        local path=store.getGeometryPath(info)
+        local previous=files[path]
+        local source=info.savegameDirectory
+        if staged then info.savegameDirectory="/profile/tempsavegame" end
+        local ok,n,_,_,id,mode=store.saveSession(info,history,j,true)
+        assert(ok and n==1 and id,tostring(n))
+        assert(mode==(staged and "GIANTS_STAGING" or "DIRECT"))
+        if staged then
+            -- The game, not RE, promotes the two newly written files.
+            local sh,sg=store.getPath(info),store.getGeometryPath(info)
+            info.savegameDirectory=source
+            assert(files[path]==previous and files[sh] and files[sg])
+            files[store.getPath(info)],files[path]=files[sh],files[sg]
+            files[sh],files[sg]=nil,nil
+        end
+        store.resetSaveSession()
+        if previous and previous[store.GEOMETRY_ROOT.."#savePairId"]~=id then
+            -- A torn promotion must block admission and leave both members intact.
+            conflicts=conflicts+1
+            local latest,mechanical=files[path],files[store.getPath(info)]
+            files[path]=previous
+            assert(store.inspectSavePair(info)=="CONFLICT")
+            assert(store.beginSaveSession(info))
+            local blocked=J.new(999,{unitM=1,sample=sample})
+            assert(not store.load(info,newHistory()))
+            assert(not store.loadGeometryJournal(info,blocked,true))
+            assert(blocked.quarantined and not blocked.paidPairVerified)
+            assert(not store.saveSession(info,history,blocked,true))
+            assert(files[path]==previous and files[store.getPath(info)]==mechanical)
+            store.resetSaveSession()
+            files[path]=latest
+        end
+        local assessment=store.assessSaveState(info)
+        assert(assessment.pairStatus=="MATCHED" and assessment.reason==id)
+        assert(store.beginSaveSession(info,assessment))
+        history=newHistory()
+        local loaded,rows,expected=store.load(info,history)
+        assert(loaded and rows==1 and expected and history:get(0,0).passCount==7,tostring(rows))
+        j=J.new(999,{unitM=1,sample=sample})
+        assert(store.loadGeometryJournal(info,j,expected))
+        assert(j.paidPairVerified and not j.quarantined and calls()==count)
+        rt.geometryJournal=j
+    end
+    roundTrip()
     local function tick()
         now=now+16;g_currentMission.time=now;A.update(rt,true);sync()
         assert(not c.closed,c.reason)
@@ -2048,10 +2113,8 @@ local function finishCycle(fullPlow,continuous)
     local function reload()
         local y=v.y
         assert(A.beforeSave() and not j.quarantined);A.cancelPlaytest()
-        local old=j
-        j=J.new(999,{unitM=1,sample=function(x,z)return old:getHeight(x,z)end})
-        assert(j:importSnapshot(assert(old:exportSnapshot())));j.paidPairVerified=true
-        rt.geometryJournal=j;rt.absoluteShadow=assert(RealismExtensionsTerrainAbsoluteHeightPlanner.new({unitM=1}))
+        roundTrip()
+        rt.absoluteShadow=assert(RealismExtensionsTerrainAbsoluteHeightPlanner.new({unitM=1}))
         assert(A.authorizePlaytest(q,"COPY"));assert(A.tryConfiguredCopy(rt,true))
         c=assert(P.currentCoordinator())
         ready()
@@ -2185,10 +2248,18 @@ local function finishCycle(fullPlow,continuous)
     settle(10)
     assert(J.validPaidCompleted(j.recoveryFences[k]) and not j.observations[k])
     assert(A.beforeSave() and not j.quarantined);A.cancelPlaytest()
+    roundTrip()
+    assert(J.validPaidCompleted(j.recoveryFences[k]) and not j.observations[k])
+    assert(j:getHeight(v.x,v.z)==original)
+    assert(conflicts==(continuous and 1 or fullPlow and 3 or 4),conflicts)
+    for id,y in pairs(controls) do
+        assert(J.validPaidDown(j.observations[id]) and j.observations[id].observedHeightM==y)
+    end
+    store.resetSaveSession()
     getWorldTranslation=oldTranslation;g_localPlayer=oldPlayer;g_farmlandManager=oldManager
     A.reset();RealismExtensionsTerrainRuntime=nil;g_server=nil
 end
 finishCycle(true,true)
 finishCycle(true,false)
 finishCycle(false,false)
-print("POWER_HARROW: full fresh terminal pass following paid partial reload: OK")
+print("POWER_HARROW: paired direct/staged reload, torn pair refusal and completed repair: OK")

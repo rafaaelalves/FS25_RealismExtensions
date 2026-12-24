@@ -6,7 +6,7 @@ Guarde o backup completo fora do jogo. A sessão começa em observação e pode 
 
 ## Recuperação com arado e grade rotativa
 
-Na simulação da malha principal, o sulco de 38,91 mm passou de três para duas passadas. O arado recuperou nove níveis e a grade rotativa terminou o último. Os dois vizinhos ficaram intactos. O resultado se repetiu com a recarga do diário entre as passadas.
+Na simulação da malha principal, o sulco de 38,91 mm passou de três para duas passadas. O arado recuperou nove níveis e a grade rotativa terminou o último. Os dois vizinhos ficaram intactos. O resultado se repetiu com a recarga entre as passadas. Em 24/12, a verificação passou a usar as rotinas de gravação e leitura dos dois arquivos do RE, com a API XML do jogo simulada. O código do ZIP continua o mesmo de 23/12.
 
 - [Como reproduzir e quais limites ainda valem](docs/testing/2026-12-23-arado.md)
 - [Critério de acabamento com grade rotativa](docs/testing/2026-12-23-acabamento-power-harrow.md)
