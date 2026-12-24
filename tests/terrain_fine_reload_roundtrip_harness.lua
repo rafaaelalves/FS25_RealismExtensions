@@ -41,7 +41,7 @@ function fileExists(path) return files[path] ~= nil end
 
 -- Keep the high flag set and expose no displacement ray.
 local raw, writes = {}, {}
-local noReceipt = false
+local noReceipt,partialReceipt,sideEffect = false,false,nil
 local function key(ix, iz) return iz * 16384 + ix end
 local function at(x, z)
     return key(math.floor((x+1024)*8), math.floor((z+1024)*8))
@@ -73,6 +73,8 @@ function DensityMapModifier.new(_, first, width)
             local before = raw[selected] or 96
             raw[selected] = before - before%64 + value
             writes[#writes+1] = {id=selected, before=before, after=raw[selected]}
+            if sideEffect then raw[sideEffect]=95 end
+            if partialReceipt then return before%64,1 end
             if noReceipt then return end
             return before%64, 1, 1
         end
@@ -166,6 +168,171 @@ local function verifySettlingTick(ms)
         local id = key(cell.ix, cell.iz)
         assert(rawReads[id] and mainReads[id], "missing raw or MAIN readback at "..ms.." ms")
     end
+end
+-- A clean saved patch may be previewed only by explicit consent. Exercise
+-- the complete console path with no receipt and no displacement rays.
+do
+    local rt=RealismExtensionsTerrainRuntime
+    local events={}
+    mission.hud={}
+    FSBaseMission={INGAME_NOTIFICATION_INFO=1}
+    function mission:addIngameNotification(_,msg) events[#events+1]=msg end
+    local function fresh()
+        Replay.reset()
+        writes,events,noReceipt,mission.time={},{},true,0
+        rt.nativeDamageQuarantined=nil
+        for _,c in ipairs(clean) do raw[key(c.ix,c.iz)]=c.raw end
+        startWitness()
+        assert(Witness.load(info))
+    end
+    local function arm()
+        assert(Trial:consoleCommand("finePatchPreview","COPY"):find("FINE_PATCH_PREVIEW_ARMED"))
+    end
+    local function advanceUntil(status,limit)
+        for i=1,limit do
+            if Replay.status()==status then return end
+            assert(Replay.active(),Replay.status())
+            verifySettlingTick(mission.time+100)
+        end
+        assert(Replay.status()==status,Replay.status())
+    end
+    refuse("finePatchPreview","copy")
+    Trial:consoleCommand("finePatchPreview","COPY","extra")
+    assert(not Replay.active())
+    pair="other"
+    refuse("finePatchPreview","COPY")
+    pair="matching-main-pair"
+    tracker.started=1
+    refuse("finePatchPreview","COPY")
+    tracker.started=0
+    local parcel=g_farmlandManager.getFarmlandIdAtWorldPosition
+    g_farmlandManager.getFarmlandIdAtWorldPosition=function(_,x,z)
+        if at(x,z)==key(10294,11210) then return 22 end
+        return 21
+    end
+    refuse("finePatchPreview","COPY")
+    g_farmlandManager.getFarmlandIdAtWorldPosition=parcel
+    fresh()
+    arm()
+    pair="replaced"
+    tick(500)
+    assert(not Replay.active() and #writes==0)
+    pair="matching-main-pair"
+    fresh()
+    arm()
+    tick(499)
+    assert(#writes==0)
+    tick(500)
+    verifySettlingTick(600)
+    verifySettlingTick(700)
+    assert(#writes==1)
+    advanceUntil("PATCH_VISIBLE",60)
+    assert(#events==1 and #writes==14)
+    for i,c in ipairs(clean) do
+        assert(raw[key(c.ix,c.iz)]==(i<=14 and 80+i or 96))
+    end
+    local visible=mission.time
+    tick(visible+14999)
+    assert(#writes==14)
+    tick(visible+15000)
+    advanceUntil("PASS_PATCH_RESTORED_PHYSICAL_UNVERIFIED",60)
+    assert(#events==2 and #writes==28 and not rt.nativeDamageQuarantined)
+    for i=1,14 do
+        local a,b=writes[i],writes[29-i]
+        assert(a.id==b.id and a.before==96 and a.after==80+i and b.before==a.after and b.after==96)
+    end
+    assert(not Replay.arm("COPY",true))
+    fresh()
+    noReceipt=false
+    arm()
+    tick(500)
+    tick(600)
+    Trial:consoleCommand("cancel")
+    tick(700)
+    assert(#writes==1)
+    advanceUntil("PASS_PATCH_RESTORED_PHYSICAL_UNVERIFIED",10)
+    assert(#writes==2 and writes[2].after==96)
+    fresh()
+    arm()
+    tick(500)
+    raw[key(10294,11210)]=95
+    tick(600)
+    assert(not Replay.active() and #writes==1 and rt.nativeDamageQuarantined)
+    fresh()
+    arm()
+    tick(500)
+    advanceUntil("PATCH_VISIBLE",60)
+    Witness.invalidateWork({lx=10292,hx=10292,lz=11208,hz=11208})
+    tick(mission.time+15000)
+    assert(not Replay.active() and #writes==14 and rt.nativeDamageQuarantined)
+    fresh()
+    arm()
+    tick(500)
+    RealismExtensionsLoadedContactRegistry.overlapsCircle=function() return true end
+    tick(600)
+    assert(not Replay.active() and #writes==1 and rt.nativeDamageQuarantined)
+    RealismExtensionsLoadedContactRegistry.overlapsCircle=function() return false end
+    -- A cell already retained across load is a control throughout.
+    fresh()
+    local retained=key(clean[1].ix,clean[1].iz)
+    raw[retained]=81
+    startWitness()
+    assert(Witness.load(info))
+    arm()
+    tick(500)
+    advanceUntil("PATCH_VISIBLE",60)
+    assert(#writes==13)
+    Trial:consoleCommand("cancel")
+    advanceUntil("PASS_PATCH_RESTORED_PHYSICAL_UNVERIFIED",60)
+    assert(#writes==26 and raw[retained]==81)
+    for _,op in ipairs(writes) do assert(op.id~=retained) end
+
+    -- An incomplete setter response during the inverse cannot be
+    -- excused by the correct raw word, even when no receipt was normal.
+    fresh()
+    arm()
+    tick(500)
+    advanceUntil("PATCH_VISIBLE",60)
+    partialReceipt=true
+    tick(mission.time+15000)
+    partialReceipt=false
+    assert(Replay.status()=="STOP SET_PIXEL_COUNT_UNVERIFIED" and rt.nativeDamageQuarantined)
+    tick(mission.time+100)
+    assert(#writes==15 and #events==2 and not Replay.active())
+
+    -- Simulate an out-of-area side effect in the same native call.
+    fresh()
+    arm()
+    sideEffect=key(10294,11210)
+    tick(500)
+    sideEffect=nil
+    assert(Replay.status():find("RAW_OR_MAIN_CHANGED:25") and #writes==1 and rt.nativeDamageQuarantined)
+
+    -- A height edit after the first inverse must stop the next one.
+    fresh()
+    arm()
+    tick(500)
+    advanceUntil("PATCH_VISIBLE",60)
+    tick(mission.time+15000)
+    local getHeight=getTerrainHeightAtWorldPos
+    getTerrainHeightAtWorldPos=function(...) return getHeight(...)+0.01 end
+    local j=rt.geometryJournal
+    function j:quarantine(why) self.quarantined=why end
+    tick(mission.time+100)
+    getTerrainHeightAtWorldPos=getHeight
+    assert(#writes==15 and j.quarantined=="FINE_REPLAY_MAIN_CHANGED" and rt.nativeDamageQuarantined)
+    j.quarantined=nil
+
+    -- Even a clean patch must not continue after a confirmed revisit.
+    fresh()
+    arm()
+    tick(500)
+    Witness.active.loaded[2].revisited=true
+    tick(600)
+    assert(not Replay.active() and rt.nativeDamageQuarantined and #writes==1)
+    fresh()
+    noReceipt=false
+    print("FINE patch preview: whole clean footprint, timed inverse, cancellation and invalidation OK")
 end
 assert(Trial:consoleCommand("fineRawRoundTrip", "COPY"):find("FINE_RAW_ROUNDTRIP_ARMED"))
 tick(499)

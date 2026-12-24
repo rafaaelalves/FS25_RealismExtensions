@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8" standalone="no" ?>
 <modDesc descVersion="113">
     <author>Realism Extensions</author>
-    <version>0.0.1.5</version>
+    <version>0.0.1.6</version>
     <title>
         <en>RE TEST – Experimental terrain</en>
         <br>RE TESTE – Terreno experimental</br>
@@ -44,6 +44,18 @@
         <text name="re_terrainSaveIncomplete">
             <en>RE: incomplete old terrain history. Check the save backup and log.</en>
             <br>RE: histórico antigo de terreno incompleto. Verifique o backup e o log.</br>
+        </text>
+        <text name="re_finePatch_preview">
+            <en>RE TEST • Observe the patch for 15 s. Stay still and do not save.</en>
+            <br>RE TESTE • Observe a faixa por 15 s. Não se mova nem salve.</br>
+        </text>
+        <text name="re_finePatch_restored">
+            <en>RE TEST • Original values verified. Exit without saving.</en>
+            <br>RE TESTE • Valores iniciais conferidos. Saia sem salvar.</br>
+        </text>
+        <text name="re_finePatch_stop">
+            <en>RE TEST • Interrupted. Discard the copy without saving.</en>
+            <br>RE TESTE • Interrompido. Descarte a cópia sem salvar.</br>
         </text>
         <text name="re_workedAuto_ready">
             <en>RE trial: ready. Work the marked point, lift and drive clear.</en>
