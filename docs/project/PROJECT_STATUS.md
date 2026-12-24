@@ -1,3 +1,9 @@
+# Estado em 23/12/2026
+
+[Guia de versões e troca de carreira](../../README.md) · [Ramo de terreno](https://github.com/rafaaelalves/FS25_RealismExtensions/pull/64)
+
+A base consolidada mantém TDP V1.6 e terreno desativado. A edição de carreira empacota apenas TDP. O desenvolvimento do terreno segue na cópia descartável. As instruções abaixo documentam etapas anteriores.
+
 # Project status
 
 Updated: 2026-10-13 — current release checkpoint; prior dated sections below are historical and may describe already-merged draft PRs.
