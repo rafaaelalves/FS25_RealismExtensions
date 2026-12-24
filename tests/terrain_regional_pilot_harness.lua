@@ -1999,7 +1999,7 @@ print("strong continuous COPY: broader funded depth, paired reload, standard-pro
 
 -- Drive the actual tillage callback, work context, pass tracker and career
 -- observer. Use RE save/load with a simulated engine and XML filesystem.
-local function finishCycle(fullPlow,continuous)
+local function finishCycle(fullPlow,continuous,packerPath)
     local rt,o,sync,calls=runtimeFixture()
     dofile("scripts/terrain/TerrainWorkContext.lua")
     local tracker=dofile("scripts/terrain/TerrainPassTracker.lua")
@@ -2013,11 +2013,18 @@ local function finishCycle(fullPlow,continuous)
     g_farmlandManager={getFarmlandIdAtWorldPosition=function()return 7 end,getFarmlandOwner=function()return 1 end}
     local now,travel,width=0,0,1
     local c,p,v,k
+    local offset,diagonal=0,false
     getWorldTranslation=function(node)
-        if node==2 then return travel,0,0 end
-        if node==3 then return v.x-.5,0,v.z-.5 end
-        if node==4 then return v.x-.5+width,0,v.z-.5 end
-        if node==5 then return v.x-.5,0,v.z+.5 end
+        if node==2 then return 0,0,travel end
+        if diagonal then
+            -- A 14x14 bounding box with only a thin worked diagonal.
+            if node==3 then return -3.5,0,-6.5+offset end
+            if node==4 then return  7.5,0, 4.5+offset end
+            if node==5 then return -5.5,0,-4.5+offset end
+        end
+        if node==3 then return v.x-.5,0,v.z-.5+offset end
+        if node==4 then return v.x-.5+width,0,v.z-.5+offset end
+        if node==5 then return v.x-.5,0,v.z+.5+offset end
         return 0,0,0
     end
     local j=rt.geometryJournal
@@ -2108,8 +2115,12 @@ local function finishCycle(fullPlow,continuous)
     ready()
     assert(v.cap==10 and J.validPaidDown(j.observations[k]))
     local original,before=v.original,calls()
-    local controls={}
-    for _,a in ipairs(p.selected) do if a~=v then controls[a.key]=a.y end end
+    local controls,targets={},{}
+    for _,a in ipairs(p.selected) do
+        if a==v or packerPath then targets[a.key]=a
+        else controls[a.key]=a.y end
+    end
+    if packerPath then assert(#p.selected==3 and v.x==0) end
     local function reload()
         local y=v.y
         assert(A.beforeSave() and not j.quarantined);A.cancelPlaytest()
@@ -2124,18 +2135,25 @@ local function finishCycle(fullPlow,continuous)
     local area={start=3,width=4,height=5}
     local function work(profileId,span,atClose)
         local n=calls()
-        width=span
-        local plow=profileId=="PLOW"
+        width=packerPath and 3 or span
+        diagonal=packerPath=="BOTH" and profileId=="POWER_HARROW"
+        local packer=profileId=="PLOW_PACKER"
+        vehicle.spec_plowPacker=packer and {} or nil
+        local plow=profileId=="PLOW" or (packer and packerPath=="PLOW")
+        local both=packer and packerPath=="BOTH"
         local callback=plow and recovery.processPlowArea or recovery.processCultivatorArea
         local spec={isWorking=true,isPowerHarrow=profileId=="POWER_HARROW",useDeepMode=false}
         if plow then vehicle.spec_plow=spec else vehicle.spec_cultivator=spec end
+        if both then vehicle.spec_plow=spec end
         for i=1,3 do
             now=now+300;g_currentMission.time=now;travel=travel+.5
+            if packerPath then offset=(i-2)*.5 end
             callback(vehicle,function()return 0,1 end,area,300)
+            if both then recovery.processPlowArea(vehicle,function()return 0,1 end,area,300) end
             A.update(rt,true)
             local prior=p.work.previewCredit(j,k,q)
             assert(not c.closed and calls()==n)
-            if continuous and not plow then
+            if continuous and profileId=="POWER_HARROW" then
                 assert(prior and prior.creditM==0 and prior.passes==1)
             else
                 assert(not prior)
@@ -2144,6 +2162,7 @@ local function finishCycle(fullPlow,continuous)
         spec.isWorking=false
         if atClose then atClose() end
         callback(vehicle,function()return 0,0 end,area,16)
+        if both then recovery.processPlowArea(vehicle,function()return 0,0 end,area,16) end
         assert(tracker.lastSummary.toolProfileId==profileId and tracker.lastSummary.reason=="INACTIVE")
         assert(calls()==n)
         return p.work.previewCredit(j,k,q)
@@ -2151,12 +2170,38 @@ local function finishCycle(fullPlow,continuous)
     local function settle(steps)
         local deadline=now+30000
         while now<deadline do tick() end
-        assert(calls()==before+steps and not c.lease and not j.quarantined,A.copyStatus())
-        assert(original-v.y==(10-steps)*measured)
+        assert(calls()==before+steps*(packerPath and 3 or 1) and not c.lease and not j.quarantined,A.copyStatus())
+        for id,a in pairs(targets) do
+            assert(a.original-p.grid[id].y==(10-steps)*measured)
+        end
         for id,y in pairs(controls) do assert(p.grid[id].y==y and J.validPaidDown(j.observations[id])) end
     end
     if not continuous then reload() end
     local closePlow=A.closeWork
+    if packerPath=="CULTIVATOR" then
+        -- The base 90% estimate alone must never prove a measured plow step.
+        local function rejectPacker(atClose)
+            local result=assert(work("PLOW_PACKER",1,atClose))
+            assert(result.creditM==9*measured and result.passes==1)
+            for id in pairs(targets) do assert(p.work.credits[id].plowDepthM==nil) end
+            A.closeWork=closePlow
+            reload()
+            assert(calls()==before)
+        end
+        rejectPacker(function()vehicle.spec_plowPacker={} end)
+        rejectPacker(function()
+            A.closeWork=function(implement,kind,summary)
+                local copy={}
+                for name,value in pairs(summary) do copy[name]=value end
+                copy.operationKind="PLOW"
+                return closePlow(implement,kind,copy)
+            end
+        end)
+        local resolve=Profiles.resolve
+        Profiles.resolve=function()return {id="PLOW_PACKER",surfaceRegrade01=.90} end
+        rejectPacker()
+        Profiles.resolve=resolve
+    end
     if not fullPlow then
         -- Keep the two-level regression for a pass without a verified closing profile.
         A.closeWork=function(vehicle,kind,summary)
@@ -2165,17 +2210,18 @@ local function finishCycle(fullPlow,continuous)
             return closePlow(vehicle,kind,copy)
         end
     end
-    local plow=assert(work("PLOW",1))
+    local plow=assert(work(packerPath and "PLOW_PACKER" or "PLOW",1))
     A.closeWork=closePlow
-    assert(plow.creditM==9*measured and measured<q)
+    assert(plow.passes==1 and plow.creditM==9*measured and measured<q)
+    if packerPath=="BOTH" then assert(p.work.stats.creditOverlap==3) end
     if fullPlow then
         local check=p.work.plowContinuation
         local checked=false
         p.work.plowContinuation=function(journal,key,quantum,budget)
             local step=check(journal,key,quantum,budget)
             if step and not checked then
-                local f=j.recoveryFences[k]
-                local credit=p.work.credits[k]
+                local f=j.recoveryFences[key]
+                local credit=p.work.credits[key]
                 assert(step==measured and credit.creditM==step)
                 credit.creditM=step-1e-10
                 assert(not check(journal,key,quantum,budget))
@@ -2250,7 +2296,9 @@ local function finishCycle(fullPlow,continuous)
     assert(A.beforeSave() and not j.quarantined);A.cancelPlaytest()
     roundTrip()
     assert(J.validPaidCompleted(j.recoveryFences[k]) and not j.observations[k])
-    assert(j:getHeight(v.x,v.z)==original)
+    for id,a in pairs(targets) do
+        assert(j:getHeight(a.x,a.z)==a.original and J.validPaidCompleted(j.recoveryFences[id]))
+    end
     assert(conflicts==(continuous and 1 or fullPlow and 3 or 4),conflicts)
     for id,y in pairs(controls) do
         assert(J.validPaidDown(j.observations[id]) and j.observations[id].observedHeightM==y)
@@ -2262,4 +2310,7 @@ end
 finishCycle(true,true)
 finishCycle(true,false)
 finishCycle(false,false)
-print("POWER_HARROW: paired direct/staged reload, torn pair refusal and completed repair: OK")
+finishCycle(true,false,"CULTIVATOR")
+finishCycle(true,false,"PLOW")
+finishCycle(true,true,"BOTH")
+print("PLOW + PLOW_PACKER: one credit across tillage callbacks, paired reload and POWER_HARROW finish: OK")

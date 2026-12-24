@@ -251,15 +251,65 @@ local function observeTravel(row,op)
             math.sqrt((x-row.firstX)^2+(z-row.firstZ)^2))
     elseif op.nowMs<row.travelMs then row.invalid=true end
 end
-local function isPlow(profile)
+-- GIANTS exposes a plow packer through either tillage callback. Keep
+-- the actual specialization bound to its pass, never infer it from 90%.
+local function isPlow(profile,kind,vehicle)
     local profiles=RealismExtensionsTillageRecoveryProfiles
-    return profile and profile.id=="PLOW" and profile.surfaceRegrade01==0.90
-        and profiles and profiles.PROFILES and profiles.PROFILES.PLOW==profile
+    if not profile or profile.surfaceRegrade01~=0.90 or not profiles
+        or not profiles.PROFILES or profiles.PROFILES[profile.id]~=profile then return false end
+    if profile.id=="PLOW" then return kind=="PLOW" and vehicle.spec_plowPacker==nil end
+    return profile.id=="PLOW_PACKER" and (kind=="PLOW" or kind=="CULTIVATOR")
+        and type(vehicle.spec_plowPacker)=="table"
 end
 local function isPowerHarrow(profile)
     local profiles=RealismExtensionsTillageRecoveryProfiles
     return profile and profile.id=="POWER_HARROW" and profile.surfaceFinish01==1
         and profiles and profiles.PROFILES and profiles.PROFILES.POWER_HARROW==profile
+end
+-- Routing and observation share a conservative, all-or-nothing bound.
+-- Small rectangles keep the original fast path. On diagonals the empty
+-- corners of the enclosing box can exceed the budget by themselves.
+function W.workBounds(g,u)
+    if type(g)~="table" or not finite(u) or u<=0 then return nil,"WORK_GEOMETRY_INVALID" end
+    for _,k in ipairs({"xs","zs","ux","uz","vx","vz"}) do
+        if not finite(g[k]) or math.abs(g[k])>1e7 then
+            return nil,"WORK_GEOMETRY_INVALID"
+        end
+    end
+    local det=g.ux*g.vz-g.uz*g.vx
+    if math.abs(det)<1e-6 then
+        return nil,"WORK_GEOMETRY_DEGENERATE"
+    end
+    local x0,x1,x2,x3=g.xs,g.xs+g.ux,g.xs+g.vx,g.xs+g.ux+g.vx
+    local z0,z1,z2,z3=g.zs,g.zs+g.uz,g.zs+g.vz,g.zs+g.uz+g.vz
+    local loX,hiX=math.ceil(math.min(x0,x1,x2,x3)/u-0.5),
+        math.floor(math.max(x0,x1,x2,x3)/u+0.5)
+    local loZ,hiZ=math.ceil(math.min(z0,z1,z2,z3)/u-0.5),
+        math.floor(math.max(z0,z1,z2,z3)/u+0.5)
+    local nx,nz=hiX-loX+1,hiZ-loZ+1
+    if nx<1 or nz<1 or nx>W.MAX_BBOX or nz>W.MAX_BBOX
+        or math.max(math.abs(loX),math.abs(hiX),math.abs(loZ),math.abs(hiZ))>1e7 then
+        return nil,"WORK_BBOX_LIMIT"
+    end
+    if nx*nz<=W.MAX_BBOX then return loX,hiX,loZ,hiZ,nil,det end
+    -- Project along the edge with the larger X span. At fixed X the
+    -- other edge contributes between zero and its signed Z offset.
+    -- Expand for half a cell on each axis. Only the 8x8 mask grants work.
+    local dx,dz,otherX,otherZ=g.ux,g.uz,g.vx,g.vz
+    if math.abs(dx)<math.abs(otherX) then dx,dz,otherX,otherZ=otherX,otherZ,dx,dz end
+    local slope=dz/dx
+    local offset=otherZ-slope*otherX
+    local pad=(1+math.abs(slope))*.5
+    local columns,count={},0
+    for x=loX,hiX do
+        local z=(g.zs+(x*u-g.xs)*slope)/u
+        local first=math.max(loZ,math.ceil(z+math.min(0,offset)/u-pad))
+        local last=math.min(hiZ,math.floor(z+math.max(0,offset)/u+pad))
+        count=count+math.max(0,last-first+1)
+        if count>W.MAX_BBOX then return nil,"WORK_BBOX_LIMIT" end
+        columns[x]={first,last}
+    end
+    return loX,hiX,loZ,hiZ,columns,det
 end
 function W.observe(operation,passId,journal)
     local st=W.stats
@@ -288,29 +338,12 @@ function W.observe(operation,passId,journal)
         st.rejected=st.rejected+1
         return nil,"WORK_GEOMETRY_OR_PROFILE_INVALID"
     end
-    for _,k in ipairs({"xs","zs","ux","uz","vx","vz"}) do
-        if not finite(g[k]) or math.abs(g[k])>1e7 then
-            st.rejected=st.rejected+1
-            return nil,"WORK_GEOMETRY_INVALID"
-        end
-    end
-    local det=g.ux*g.vz-g.uz*g.vx
-    if math.abs(det)<1e-6 then
-        st.rejected=st.rejected+1
-        return nil,"WORK_GEOMETRY_DEGENERATE"
-    end
     local u=journal.unitM
-    local x0,x1,x2,x3=g.xs,g.xs+g.ux,g.xs+g.vx,g.xs+g.ux+g.vx
-    local z0,z1,z2,z3=g.zs,g.zs+g.uz,g.zs+g.vz,g.zs+g.uz+g.vz
-    local loX,hiX=math.ceil(math.min(x0,x1,x2,x3)/u-0.5),
-        math.floor(math.max(x0,x1,x2,x3)/u+0.5)
-    local loZ,hiZ=math.ceil(math.min(z0,z1,z2,z3)/u-0.5),
-        math.floor(math.max(z0,z1,z2,z3)/u+0.5)
-    local size=(hiX-loX+1)*(hiZ-loZ+1)
-    if not finite(size) or size<=0 or size>W.MAX_BBOX
-        or math.max(math.abs(loX),math.abs(hiX),math.abs(loZ),math.abs(hiZ))>1e7 then
-        st.bboxRefused=st.bboxRefused+1
-        return nil,"WORK_BBOX_LIMIT"
+    local loX,hiX,loZ,hiZ,columns,det=W.workBounds(g,u)
+    if not loX then
+        if hiX=="WORK_BBOX_LIMIT" then st.bboxRefused=st.bboxRefused+1
+        else st.rejected=st.rejected+1 end
+        return nil,hiX
     end
     local kind=operation.operationKind or "CULTIVATOR"
     local bucket=W.byVehicle[operation.vehicle]
@@ -321,8 +354,9 @@ function W.observe(operation,passId,journal)
             factor=profile.surfaceRegrade01,rows={},count=0}
         if career and operation.operationKind=="CULTIVATOR" and isPowerHarrow(profile) then
             pass.harrow=profile
-        elseif career and operation.operationKind=="PLOW" and isPlow(profile) then
+        elseif career and isPlow(profile,operation.operationKind,operation.vehicle) then
             pass.plow=profile
+            pass.packer=operation.vehicle.spec_plowPacker
         end
         bucket[kind]=pass
     end
@@ -335,13 +369,13 @@ function W.observe(operation,passId,journal)
     -- A mixed or changed profile keeps only the usual regrading estimate.
     if pass.harrow and (pass.harrow~=profile or operation.operationKind~="CULTIVATOR"
         or not isPowerHarrow(profile)) then pass.harrow=nil end
-    if pass.plow and (pass.plow~=profile or operation.operationKind~="PLOW"
-        or not isPlow(profile)) then pass.plow=nil end
+    if pass.plow and (pass.plow~=profile or pass.packer~=operation.vehicle.spec_plowPacker
+        or not isPlow(profile,operation.operationKind,operation.vehicle)) then pass.plow=nil end
     st.events=st.events+1
     if operation.changedArea==0 then st.repeatEvents=st.repeatEvents+1 end
     local n=W.SAMPLES
     local updates={}
-    for ix=loX,hiX do for iz=loZ,hiZ do
+    for ix=loX,hiX do for iz=columns and columns[ix][1] or loZ,columns and columns[ix][2] or hiZ do
         local k=key(ix,iz)
         local o=journal.observations[k]
         local row=pass.rows[k]
@@ -471,6 +505,10 @@ function W.closePass(vehicle,kind,summary)
         W.stats.creditRejected=W.stats.creditRejected+1
         return 0
     end
+    local plowed=career and isPlow(pass.plow,kind,vehicle)
+        and pass.packer==vehicle.spec_plowPacker and pass.plow.id==pass.profileId
+        and summary.toolProfileId==pass.profileId
+        and (not pass.packer or summary.operationKind==kind)
     local finish=career and isPowerHarrow(pass.harrow)
         and pass.harrow.surfaceRegrade01==pass.factor
         and summary.toolProfileId=="POWER_HARROW"
@@ -497,8 +535,7 @@ function W.closePass(vehicle,kind,summary)
             end
             -- Session-only provenance. Never infer a full pass from accumulated credit.
             c.plowDepthM=nil
-            if not existing and row.coverage01==1 and isPlow(pass.plow)
-                and summary.toolProfileId=="PLOW"
+            if not existing and row.coverage01==1 and plowed
                 and RealismExtensionsTerrainGeometryJournal.validPaidDown(row.owner) then
                 c.plowDepthM=row.depthM
             end

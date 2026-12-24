@@ -1418,25 +1418,18 @@ end
 -- actual geometry, coverage, pass identity, profile, travel and credit.
 function C:workCandidates(op)
     if not self.indexed then return self.entries end
-    local g=op and op.geometry
-    if type(g)~="table" then return {} end
-    for _,k in ipairs({"xs","zs","ux","uz","vx","vz"}) do
-        if not finite(g[k]) or math.abs(g[k])>1e7 then return {} end
-    end
-    local u=self.j.unitM
-    local x0,x1,x2,x3=g.xs,g.xs+g.ux,g.xs+g.vx,g.xs+g.ux+g.vx
-    local z0,z1,z2,z3=g.zs,g.zs+g.uz,g.zs+g.vz,g.zs+g.uz+g.vz
-    local lx,hx=math.ceil(math.min(x0,x1,x2,x3)/u-0.5),math.floor(math.max(x0,x1,x2,x3)/u+0.5)
-    local lz,hz=math.ceil(math.min(z0,z1,z2,z3)/u-0.5),math.floor(math.max(z0,z1,z2,z3)/u+0.5)
-    local n=(hx-lx+1)*(hz-lz+1)
     local W=RealismExtensionsTerrainWorkedPatchShadow
-    if not finite(n) or n<=0 or not W or n>W.MAX_BBOX
-        or math.max(math.abs(lx),math.abs(hx),math.abs(lz),math.abs(hz))>1e7 then return {} end
+    if not W then return {} end
+    local lx,hx,lz,hz,columns=W.workBounds(op and op.geometry,self.j.unitM)
+    if not lx then return {} end
     local candidates={}
-    for x=lx,hx do for z=lz,hz do
-        local e=self.workIndex[key(x,z)]
-        if e then candidates[e.serial]=e end
-    end end
+    for x=lx,hx do
+        if columns then lz,hz=columns[x][1],columns[x][2] end
+        for z=lz,hz do
+            local e=self.workIndex[key(x,z)]
+            if e then candidates[e.serial]=e end
+        end
+    end
     return candidates
 end
 function C:observeWork(op,id)

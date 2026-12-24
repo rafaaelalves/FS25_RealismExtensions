@@ -1,5 +1,5 @@
 RealismExtensionsConfig = {
-    version = "0.0.1.3",
+    version = "0.0.1.4",
     -- Explicitly NOT the production main release profile.
     releaseChannel = "terrain-integrated-playtest",
     diagnostics = {
