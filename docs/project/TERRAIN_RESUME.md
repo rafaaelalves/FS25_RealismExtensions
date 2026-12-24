@@ -1,8 +1,8 @@
-# RE TESTE 0.0.1.6 • 24/12/2026
+# RE TESTE 0.0.1.7 • 24/12/2026
 
-[Prévia de uma marca de roda](../testing/2026-12-24-previa-malha-fina.md) · [Versões e cuidados com a carreira](../../README.md) · [Retorno à faixa e limites da camada fina](../testing/2026-12-24-retorno-malha-fina.md) · [Arado com rolo e diagonais](../testing/2026-12-24-arado-rolo-diagonal.md)
+[Instruções e diagnóstico da perda de sulcos](../testing/2026-12-24-persistencia-regional.md) · [Versões e cuidados com a carreira](../../README.md)
 
-A prévia manual repõe temporariamente os valores de uma marca e verifica a reversão. A simulação cobriu quatro passagens dos registros. A aparência e a resposta da roda seguem sem comprovação no jogo. A reposição automática permanece bloqueada. Use apenas a cópia descartável e saia sem salvar.
+O arquivo regional manteve 3.441 amostras. Na recarga do jogo, 3.071 divergiram. A nova edição guarda separadamente as possíveis perdas e permite reposição manual na cópia descartável. A recarga automática permanece em observação. A confirmação de códigos ainda não comprova relevo visível ou contato da roda. Saia sem salvar.
 
 ## Histórico técnico anterior
 
