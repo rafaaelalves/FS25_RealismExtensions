@@ -330,6 +330,40 @@ do
     Witness.active.loaded[2].revisited=true
     tick(600)
     assert(not Replay.active() and rt.nativeDamageQuarantined and #writes==1)
+    -- Any candidate could be a corner. Even the opposite corner needs
+    -- the same exclusion radius as an isolated single-cell replay.
+    fresh()
+    local registry=RealismExtensionsLoadedContactRegistry
+    local previous=registry.overlapsCircle
+    registry.overlapsCircle=function(x,z,r)
+        assert(r>=6+math.sqrt(32)*0.125,"clearance misses opposite corner")
+        return false
+    end
+    arm()
+    tick(500)
+    assert(#writes==1)
+    registry.overlapsCircle=previous
+    info.mapId="other"
+    tick(600)
+    info.mapId="fixture"
+    assert(not Replay.active() and rt.nativeDamageQuarantined and #writes==1)
+    fresh()
+    arm()
+    tick(500)
+    advanceUntil("PATCH_VISIBLE",60)
+    pair="replaced"
+    tick(mission.time+15000)
+    pair="matching-main-pair"
+    assert(Replay.status()=="STOP PAIR_CHANGED" and rt.nativeDamageQuarantined and #writes==14)
+    fresh()
+    arm()
+    tick(500)
+    tick(600)
+    tick(700)
+    pair="replaced"
+    tick(800)
+    pair="matching-main-pair"
+    assert(Replay.status()=="STOP PAIR_CHANGED" and rt.nativeDamageQuarantined and #writes==1)
     fresh()
     noReceipt=false
     print("FINE patch preview: whole clean footprint, timed inverse, cancellation and invalidation OK")

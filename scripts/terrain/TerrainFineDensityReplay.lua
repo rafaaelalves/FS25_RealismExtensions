@@ -75,7 +75,8 @@ local function guard(t)
         or next(t.j.pendingByVertex) or next(t.j.recoveryProofs) then return false end
     -- A multi-cell operation must still own a live reference before
     -- every step, even when undoing the verified prefix.
-    if t.batch and (t.witness.loadedPair~=t.pair or t.witness.reader~=t.reader
+    if t.batch and (t.info.isValid~=true or t.info.mapId~=t.witness.map or t.info.isMultiplayer==true
+        or t.witness.loadedPair~=t.pair or t.witness.reader~=t.reader
         or not localPatch(t.scope,t.reader,t.patch)) then return false end
     if t.batch or not t.attempted then
         local eligible=false
@@ -169,7 +170,8 @@ function R.arm(confirmation,rawOnly,preview)
     if not context.contactClear then return false,"CONTACT_OBSERVER_REQUIRED" end
     local best
     local nearBlocked=false
-    local clearance=math.max(6*j.unitM,5*s.reader.step)+(preview and 4*s.reader.step or 0)
+    -- The selected cell may be a corner. Cover the entire diagonal.
+    local clearance=math.max(6*j.unitM,5*s.reader.step)+(preview and math.sqrt(32)*s.reader.step or 0)
     for _,plan in ipairs(plans) do
         local patch
         for _,e in ipairs(s.loaded) do if e.patch.ix==plan.ix and e.patch.iz==plan.iz then patch=e.patch;break end end
@@ -228,6 +230,10 @@ function R.cancel()
 end
 
 local function patchStep(t,now)
+    -- Inspect both saved payloads only at mutation boundaries, never
+    -- while waiting for stability or idling during the preview.
+    local state,pair=RealismExtensionsTerrainPersistence.inspectSavePair(t.info)
+    if state~="MATCHED" or pair~=t.pair then return R.abort("PAIR_CHANGED") end
     local reverse=t.reversing
     local cell=t.batch[reverse and t.applied or t.applied+1]
     local from,to=cell.expectedRaw,cell.targetRaw
@@ -251,9 +257,6 @@ end
 local function updatePatch(t,now)
     if t.state=="CLEAR_INTERVAL" then
         if now-t.started<500 then return end
-        -- Recheck the actual pair on disk before the first native edit.
-        local state,pair=RealismExtensionsTerrainPersistence.inspectSavePair(t.info)
-        if state~="MATCHED" or pair~=t.pair then return R.abort("PAIR_CHANGED") end
         local ok,aligned=patchMatch(t,false)
         if not ok or not aligned then return R.abort("BASELINE_CHANGED") end
         return patchStep(t,now)
