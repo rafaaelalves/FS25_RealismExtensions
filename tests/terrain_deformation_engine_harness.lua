@@ -598,6 +598,8 @@ local shadowHistory=RealismExtensionsTerrainRuntime.history.count
 local shadowNative=#callbacks
 RealismExtensionsTerrainDeformationEngine.onUpdate(vehicle,250)
 assert(shadowObservations>0)
+assert(lastModelOptions.surfaceDeformability01~=nil
+    and lastModelOptions.surfaceDeformability01>0 and lastModelOptions.surfaceDeformability01<=1)
 assert(#callbacks==shadowNative)
 assert(RealismExtensionsTerrainRuntime.history.count==shadowHistory)
 RealismExtensionsConfig.modules.TerrainPermanentActuator=nil

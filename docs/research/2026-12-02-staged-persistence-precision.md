@@ -1,0 +1,9 @@
+# Staged MAIN persistence: exact numeric evidence (2026-12-02)
+
+V3 witness is research-only and remains in the disposable save directory. Use canonical decimal strings (`%.17g`) for original/observed heights, coordinates, grid unit, nominal quantum and epsilon; Lua parsing must return identical numbers. Verify serialized record immediately after XML save. This verifies only XML, not native heightmap. V2 legacy read-only diagnostics retain their tolerance, but cannot authorize staged UP. V3 staged DOWN/UP require exact center and neighbors on native reload, exact q, no height drift allowance even below 1um. Keep normal journal separate; no live ownership restored by witness.
+
+The real game still must validate the engine save/restart. Use the existing staged runbook, on a disposable copy only, after CI. Record save-state diagnostics and inspect the two RE XMLs in the folder during that test; no need to repeat full agricultural roundtrip. Separate collision/fine tests later. No production authority.
+
+## Unknown pre-existing depressions
+
+After a backup with neither terrain XML, the mod must not invent historical height/ownership. Native cultivation remains intact; structural recovery by RE is unavailable for unknown existing holes. Owner wants eventual practical tillage improvement even without history. Treat this as **inferred regrading**, not restoration of an exact original. Investigate robust multiscale spatial fit, continuous work coverage and explicit limits; a natural valley may be indistinguishable from a rut from a single height snapshot. No unconditional raise, no retroactive paid ownership, no silent geometry change on load. Retain per-save own XML; adding state to GIANTS native files would couple save schemas and callbacks without solving older backups lacking the fields.

@@ -1,7 +1,7 @@
 RealismExtensionsTerrainResponseModel = RealismExtensionsTerrainResponseModel or {}
 local Model = RealismExtensionsTerrainResponseModel
 
-Model.VERSION = 5
+Model.VERSION = 6
 
 Model.DEFAULTS = {
     referencePressurePa = 100000,
@@ -222,6 +222,15 @@ function Model.compute(context, footprint, history, dtMs, options)
 
     options = mergeOptions(options)
     history = type(history) == "table" and history or {}
+    -- Optional SHADOW response-rate contract. Scale NEW exposure and
+    -- plastic sink transfer, never the cumulative historic target.
+    -- The legacy brush already applies its own surface multiplier.
+    local surfaceRate=options.surfaceDeformability01
+    local explicitRate=surfaceRate~=nil
+    if explicitRate and (not validNumber(surfaceRate) or surfaceRate<0 or surfaceRate>1) then
+        return unavailable("surface deformability unavailable")
+    end
+    surfaceRate=surfaceRate or 1
 
     local pressureDrive = computePressureDrive(footprint, options)
     if pressureDrive == nil then
@@ -262,13 +271,13 @@ function Model.compute(context, footprint, history, dtMs, options)
         dtSeconds,
         context.longitudinalSlip,
         options.longitudinalSlipDeadband
-    ) * plasticYield01
+    ) * plasticYield01 * surfaceRate
     local latIncrement = computeShearIncrement(
         context,
         dtSeconds,
         context.lateralSlip,
         options.lateralSlipDeadband
-    ) * plasticYield01
+    ) * plasticYield01 * surfaceRate
 
     local maxLongHistory = options.longitudinalShearK
         * math.max(1, options.maxHistoryShearMultiple)
@@ -302,6 +311,8 @@ function Model.compute(context, footprint, history, dtMs, options)
         maxStaticCapacity = math.min(maxStaticCapacity, absoluteStaticCap)
     end
 
+    -- Small explicit surface caps must also bound the radius floor.
+    minCapacity=math.min(minCapacity,maxStaticCapacity)
     local capacityFraction = clamp(
         susceptibility * pressureDrive,
         0,
@@ -373,7 +384,7 @@ function Model.compute(context, footprint, history, dtMs, options)
     -- instantaneous Mud sink could bypass SurfaceResponse's absolute rut limit
     -- and permanently write a much deeper heightfield rut.
     local persistentSinkM = math.min(
-        persistentSinkRawM * plasticYield01,
+        persistentSinkRawM * plasticYield01 * surfaceRate,
         maxSlipCapacity
     )
 
@@ -429,7 +440,7 @@ function Model.compute(context, footprint, history, dtMs, options)
     local lateralIncrementExposure = latIncrement
         / math.max(0.001, tonumber(options.lateralShearK) or 0.14)
 
-    local verticalExposureDrive = normalPassExposure * plasticYield01 * (
+    local verticalExposureDrive = normalPassExposure * plasticYield01 * surfaceRate * (
         math.max(0, tonumber(options.basePassDrive) or 0)
         + math.max(0, tonumber(options.verticalPassWeight) or 0) * verticalImprint01
     )
@@ -452,11 +463,10 @@ function Model.compute(context, footprint, history, dtMs, options)
     )
     local passDrive = clamp(1 - math.exp(-incrementalExposure), 0, 0.95)
 
-    local previousRutM = clamp(
-        tonumber(history.rutDepthM) or 0,
-        0,
-        rutCapacityM
-    )
+    -- Capacity limits NEW formation; a lower capacity on dry/frozen
+    -- soil does not erase existing modeled geometry or create a new
+    -- damage baseline. Actual recovery owns decreases.
+    local previousRutM = math.max(0,tonumber(history.rutDepthM) or 0)
 
     -- Store cumulative physical exposure separately from rut depth. Depth is
     -- then reconstructed from total exposure and the current capacity instead
@@ -480,12 +490,10 @@ function Model.compute(context, footprint, history, dtMs, options)
 
     -- Never heal an already-written rut in history when current conditions
     -- weaken, but only persistent plastic sink becomes an immediate lower bound.
-    local nextRutM = clamp(
-        math.max(previousRutM, persistentSinkM, exposureTargetM),
-        0,
-        rutCapacityM
-    )
-    if yieldState ~= nil and plasticYield01 <= 0 then
+    local nextRutM = math.max(previousRutM,
+        clamp(math.max(persistentSinkM, exposureTargetM),0,rutCapacityM))
+    if (yieldState ~= nil and plasticYield01 <= 0)
+        or (explicitRate and (surfaceRate==0 or incrementalExposure<=0)) then
         -- Previously stored exposure is not fresh mechanical failure.
         -- A change of soil moisture/capacity alone cannot carve a new rut.
         nextRutM = previousRutM
@@ -516,6 +524,7 @@ function Model.compute(context, footprint, history, dtMs, options)
         available = true,
         modelVersion = Model.VERSION,
 
+        surfaceDeformability01 = surfaceRate,
         soilSusceptibility01 = susceptibility,
         susceptibilitySource = susceptibilitySource,
         plasticYield01 = yieldState ~= nil and plasticYield01 or nil,

@@ -2,7 +2,7 @@
 -- The production main keeps TerrainDeformation OFF. This harness is scoped
 -- only to the explicitly marked experimental integration branch.
 dofile("scripts/Config.lua")
-assert(RealismExtensionsConfig.releaseChannel == "experimental-terrain-pto")
+assert(RealismExtensionsConfig.releaseChannel == "terrain-integrated-playtest")
 local mods = RealismExtensionsConfig.modules
 assert(mods.PTOControl and mods.TerrainDeformation
     and mods.TerrainRecovery and mods.TerrainPlasticYield)

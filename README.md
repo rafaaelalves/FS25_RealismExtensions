@@ -1,138 +1,34 @@
-# FS25 Realism Extensions
+# RE TESTE • 0.0.1.7
 
-A modular Farming Simulator 25 project for realism phenomena that are **missing** from the target specialist stack.
+**Somente em uma cópia descartável, em modo individual.** Para a carreira principal, use [RE CARREIRA 0.0.1.1, somente TDP](https://github.com/rafaaelalves/FS25_RealismExtensions/tree/safe/pto-career-2026-12-23). Feche o FS25 antes da troca. Mantenha apenas um `FS25_RealismExtensions.zip` em `mods` e confira o título e a versão no seletor.
 
-RealismExtensions does not try to replace mature systems merely to reduce the mod count. It consumes authoritative state and adds or absorbs missing consequences only where ownership is genuinely missing.
+Guarde o backup completo fora do jogo. A sessão começa em observação e pode gravar arquivos auxiliares. Alterações de altura podem sobreviver à remoção do mod. A autorização da cópia vale só na sessão atual.
 
-## Current state
+## Reaplicar uma faixa depois de carregar
 
-**Default behavior on `main`: foundation-only.** TerrainDeformation is
-explicitly disabled by default, including verbose/performance diagnostics. The
-registration bootstrap is inert while disabled: it does not wrap GIANTS
-`TypeManager.validateTypes` or add a specialization to vehicle types. The
-experimental `feat/terrain-recovery` branch enables its gameplay modules
-intentionally for controlled tests; installing a ZIP built from `main` does
-not activate the research feature.
+O RE agora guarda separadamente os valores da malha fina que podem ter sido reinicializados. Na cópia descartável, a reposição manual pode recuperar a faixa pela duração da sessão. Ela não redesenha a textura dos pneus. Desative o salvamento automático e saia sem salvar. Esta edição lê o arquivo regional anterior e grava a versão 2. Preserve um backup completo antes da troca.
 
-**PTO candidate branch:** this branch opts into `PTOControl=true` while keeping
-`TerrainDeformation=false` and disabling terrain diagnostics. PTO can be tested
-without creating additional persistent ruts; the separate terrain research
-branches retain their explicit opt-in settings.
+[Procedimento de um comando e diagnóstico do salvamento](docs/testing/2026-12-24-persistencia-regional.md)
 
+## Retorno à faixa após a recarga
 
-Version `0.0.1.0` is an active development line.
+Uma nova passagem confirmada sobre as mesmas 25 células pode atualizar o registro anterior. Ao reabrir a cópia, o RE procura a célula alterada no trajeto e compara o código salvo com o que a roda reencontra. Uma borda intacta já não encerra a busca. Isso corrige o registro da faixa. A reposição automática do relevo fino permanece bloqueada.
 
-`TerrainDeformation` has a validated wheel-based baseline in `main`, but the module is intentionally still open while low-speed invariance, dual/twin behavior, crawler support and AI/implement parity are completed.
+[Como funciona e o que foi verificado](docs/testing/2026-12-24-retorno-malha-fina.md)
 
-Start here:
-1. `docs/project/CURRENT_HANDOFF.md` — exact active development handoff.
-2. `docs/project/PROJECT_STATUS.md` — current state and completion blockers.
-3. `docs/project/OWNERSHIP.md` — normative phenomenon ownership.
-4. `docs/project/ARCHITECTURE.md` — boundaries and module rules.
-5. `docs/project/ROADMAP.md` — capability roadmap.
+## Arado com rolo e trabalho em diagonal
 
-## Relationship with RealismCompatibility
+Na simulação de uma faixa com três pontos de 38,91 mm, o arado com rolo recuperou nove dos dez níveis em cada ponto. Uma passada de grade rotativa completou o reparo. O perfil forte é necessário para formar sulcos dessa profundidade no cenário simulado. A edição padrão continua limitada a cinco níveis por ponto.
 
-```text
-specialist realism mods
-        |
-        v
-FS25_RealismCompatibility
-  normalized state/provider
-        |
-        v
-FS25_RealismExtensions
-        |
-        +--> TerrainDeformation
-        +--> future CropInteraction
-        +--> future SurfaceEffects
-```
+Ferramentas largas em diagonal agora podem trabalhar faixas que antes eram recusadas pelos cantos vazios do retângulo. O limite continua em 120 células candidatas por evento.
 
-RealismCompatibility coordinates overlapping external mods. RealismExtensions owns missing or deliberately absorbed phenomena. Feature modules should reuse normalized authoritative state instead of independently reaching into MoreRealistic, MudSystemPhysics, Reifenverschleiss, RMS, SoilCompaction or Dynamic PTO internals.
+- [Mudanças da 0.0.1.4 e resultados](docs/testing/2026-12-24-arado-rolo-diagonal.md)
+- [Como reproduzir e quais limites ainda valem](docs/testing/2026-12-23-arado.md)
+- [Critério de acabamento com grade rotativa](docs/testing/2026-12-23-acabamento-power-harrow.md)
+- [Ramo de teste e pendências da primeira versão](https://github.com/rafaaelalves/FS25_RealismExtensions/issues/63)
 
-## TerrainDeformation
+Não há nova coleta de logs solicitada. Os ensaios #2163 e #2164 já terminaram. A persistência visual da malha fina, a colisão e a resposta das rodas após reabrir a carreira ainda precisam de comprovação no FS25. A restauração automática da malha fina continua bloqueada.
 
-The active terrain module targets one player/AI/implement deformation engine driven by authoritative:
-- longitudinal and lateral slip;
-- local wetness;
-- sink depth;
-- load/footprint;
-- tire dimensions and pressure;
-- surface state;
-- freeze/thaw state.
+## Desenvolvimento
 
-The goal is to make terrain geometry respond to physics already produced by MR + Mud without creating a second traction/sink solver.
-
-The module is also the candidate for functionally absorbing the relevant parts of True AI Tracks after parity is proven.
-
-## Clean-room policy
-
-FarmKit and the other retained external sources are audited to identify useful phenomena, ownership boundaries and implementation precedents. Their code/assets are not copied into this project. Replacement behavior is independently designed and implemented.
-
-See `docs/decisions/` and `docs/audits/` for decisions and source analyses that should survive future context loss.
-
-## Development
-
-CI runs automatically on:
-- `main`;
-- `feat/**`;
-- `fix/**`;
-- `perf/**`;
-- `test/**`;
-- `diag/**`;
-- `chore/**`;
-- `research/**`;
-- pull requests that include non-documentation changes;
-- manual `workflow_dispatch`.
-
-Documentation-only changes under `docs/**` or Markdown-only commits are ignored by the automatic push/PR workflow, so they do not build or upload a mod ZIP. Mixed code + documentation commits still run the full CI.
-
-Every successful run:
-- runs all Lua harnesses;
-- validates `modDesc.xml`;
-- validates declared source files;
-- builds `FS25_RealismExtensions.zip`;
-- verifies the ZIP root;
-- records a SHA-256 checksum;
-- uploads a 30-day artifact named `FS25_RealismExtensions-<commit SHA>`.
-
-### Updating an existing clone
-
-To update `main`:
-
-```bash
-git fetch origin --prune
-git switch main
-git pull --ff-only origin main
-```
-
-To check out a test branch for the first time:
-
-```bash
-git fetch origin --prune
-git switch --track origin/<branch-name>
-```
-
-If the test branch already exists locally:
-
-```bash
-git fetch origin --prune
-git switch <branch-name>
-git pull --ff-only origin <branch-name>
-```
-
-For the current v7 test:
-
-```bash
-git fetch origin --prune
-git switch --track origin/feat/terrain-distance-response-v7
-```
-
-If that branch already exists locally, use:
-
-```bash
-git switch feat/terrain-distance-response-v7
-git pull --ff-only origin feat/terrain-distance-response-v7
-```
-
-The `main` branch should remain a coherent, reviewable state. Runtime-test settings belong on focused branches and must be restored to safe production defaults before merge.
+O [fluxo de compilação](.github/workflows/build.yml) valida o código e monta o ZIP. Consulte as [decisões](docs/decisions/) e [auditorias](docs/audits/). Os procedimentos de diagnóstico das versões anteriores ficam no histórico do Git.

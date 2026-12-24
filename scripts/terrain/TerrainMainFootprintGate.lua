@@ -7,7 +7,7 @@
 RealismExtensionsTerrainMainFootprintGate =
     RealismExtensionsTerrainMainFootprintGate or {}
 local Gate=RealismExtensionsTerrainMainFootprintGate
-Gate.VERSION=1
+Gate.VERSION=4
 
 local function finite(x)
     return type(x)=="number" and x==x
@@ -142,6 +142,57 @@ function Gate.evaluate(o)
     end
     return outcome("MAIN_RESEARCH_CANDIDATE",
         "FOOTPRINT_ONLY_OTHER_GATES_UNVERIFIED",overlap,u,w*len)
+end
+
+-- Lower-bound coverage of a single accepted, modeled wheel contact.
+-- The union is accumulated by the planner over continuous movement;
+-- never extrapolate a chord, enlarge the width, or sum overlapping area.
+-- Global subcells align exactly with MAIN support boundaries, including
+-- negative coordinates. Only fully contained squares are credited.
+Gate.SWEEP_DIVISIONS=20
+function Gate.coveredTiles(o)
+    if type(o)~="table" or o.pathContinuity~=true or o.available~=true
+        or o.isCrawler==true then return nil,"SWEEP_CONTEXT_UNKNOWN" end
+    local u,w,l=o.unitM,o.supportWidthM,o.footprintLengthM
+    local x,z,dx,dz=o.x,o.z,o.dirX,o.dirZ
+    for _,v in ipairs({"unitM","supportWidthM","footprintLengthM","x","z","dirX","dirZ"}) do
+        if not finite(o[v]) then return nil,"SWEEP_GEOMETRY_UNKNOWN" end
+    end
+    if u<=0 or w<=0 or l<=0 or w>2*u or l>2*u then
+        return nil,"SWEEP_DIMENSIONS_UNSUPPORTED"
+    end
+    -- Do not confuse a single narrow contact with the union of genuinely
+    -- traveled contacts. Even narrow tires can fund their own fully covered
+    -- tiles. The planner still requires >=75% actual area and quantized
+    -- depth, and the connected patch/settlement guards still apply.
+    -- A stationary contact remains rejected by pathContinuity above.
+    local n=math.sqrt(dx*dx+dz*dz)
+    if not finite(n) or n<1e-6 then return nil,"SWEEP_DIRECTION_UNKNOWN" end
+    dx,dz=dx/n,dz/n
+    local ax,az=-dz,dx
+    local divisions=o.divisions or Gate.SWEEP_DIVISIONS
+    if divisions~=10 and divisions~=20 then return nil,"SWEEP_RESOLUTION_UNSUPPORTED" end
+    local size=u/divisions
+    local half=size*0.5
+    -- Center convention: tile i starts at i*size-u/2.
+    local rx=math.abs(dx)*l*0.5+math.abs(ax)*w*0.5
+    local rz=math.abs(dz)*l*0.5+math.abs(az)*w*0.5
+    local ix0,ix1=math.floor((x-rx+u*0.5)/size),math.floor((x+rx+u*0.5)/size)
+    local iz0,iz1=math.floor((z-rz+u*0.5)/size),math.floor((z+rz+u*0.5)/size)
+    if math.abs(ix0)>1e8 or math.abs(iz0)>1e8 or math.abs(ix1)>1e8 or math.abs(iz1)>1e8
+        or (ix1-ix0+1)*(iz1-iz0+1)>4096 then return nil,"SWEEP_BBOX_LIMIT" end
+    local along=l*0.5-half*(math.abs(dx)+math.abs(dz))
+    local across=w*0.5-half*(math.abs(ax)+math.abs(az))
+    local result={}
+    if along<0 or across<0 then return result end
+    for ix=ix0,ix1 do for iz=iz0,iz1 do
+        local cx,cz=(ix+0.5)*size-u*0.5-x,(iz+0.5)*size-u*0.5-z
+        if math.abs(cx*dx+cz*dz)<=along+1e-10*u
+            and math.abs(cx*ax+cz*az)<=across+1e-10*u then
+            result[#result+1]={ix=ix,iz=iz,key=tostring(ix)..":"..tostring(iz)}
+        end
+    end end
+    return result
 end
 
 return Gate

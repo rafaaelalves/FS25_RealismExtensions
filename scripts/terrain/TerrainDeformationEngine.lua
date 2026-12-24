@@ -403,9 +403,10 @@ function Engine.processSample(
     -- The virtual history progresses physical *model* exposure even while
     -- native geometry remains entirely untouched. Keep it separate from
     -- recorded history, which is the only authoritative saved rut state.
-    local history=shadowOnly and sourceKey~=nil
-        and shadow:getModelHistory(sourceKey,x,z,persistedHistory)
-        or persistedHistory
+    local history,epochBaseline=persistedHistory,nil
+    if shadowOnly and sourceKey~=nil then
+        history,epochBaseline=shadow:getModelHistory(sourceKey,x,z,persistedHistory)
+    end
     local previousDepth=history~=nil and tonumber(history.rutDepthM) or 0
 
     -- Observability only: estimate how much currently observed instantaneous
@@ -445,7 +446,10 @@ function Engine.processSample(
         plasticYieldEnabled = RealismExtensionsConfig ~= nil
             and RealismExtensionsConfig.modules ~= nil
             and RealismExtensionsConfig.modules.TerrainPlasticYield == true,
-        surfaceCategory = surface.category
+        surfaceCategory = surface.category,
+        -- SHADOW consumes modeled cumulative targets, not legacy brush
+        -- deltas. Apply resistance inside the model's NEW exposure.
+        surfaceDeformability01 = shadowOnly and surface.deformability01 or nil
     }
     local actorPolicy = RealismExtensionsTerrainActorPolicy
     local actorOverrides = actorPolicy ~= nil
@@ -521,7 +525,7 @@ function Engine.processSample(
     if shadowOnly and sourceKey~=nil then
         shadow:observe(sourceKey,x,z,
             math.max(0,tonumber(response.rutDepthM) or 0),
-            math.max(0,tonumber(persistedHistory~=nil
+            epochBaseline or math.max(0,tonumber(persistedHistory~=nil
                 and persistedHistory.rutDepthM) or 0),
             response.nextHistory,{
                 available=footprint~=nil and footprint.available==true,
@@ -532,6 +536,7 @@ function Engine.processSample(
                 footprintLengthM=footprint~=nil
                     and footprint.footprintLengthM or nil,
                 dirX=travelDirX,dirZ=travelDirZ,
+                sweptContacts=true,
                 pathContinuity=wheelState~=nil
                     and wheelState.pathEvidence~=nil
                     and wheelState.pathEvidence.completeCoverage==true
@@ -1113,6 +1118,17 @@ function Engine.processWheel(vehicle, wheel, dt)
         RealismExtensionsTerrainGeometryProbe.observeWheelContact(
             context.worldX,context.worldZ,"context")
     end
+    -- Feed the existing accepted RE context into the fine observer.
+    -- It is not a substitute for classified native contact readback.
+    local fineProbe=RealismExtensionsTerrainWheelCollisionProbe
+    if fineProbe and fineProbe.observeFineWheel then
+        pcall(fineProbe.observeFineWheel,vehicle,wheel,context.worldX,context.worldZ)
+    end
+    local density=RealismExtensionsTerrainFineDensityObservation
+    if density and density.active and not forcedLoadedContactRefresh then
+        local ok=pcall(density.observe,vehicle,wheel,context,bodySpeedKph)
+        if not ok then density.stop("WHEEL_OBSERVATION_EXCEPTION") end
+    end
     -- Per-wheel 250ms-capability sampling is passive and makes NO native
     -- heightmap or wheel-physics change. Crucially, it records any non-1
     -- scale already owned by another mod before we plan a future writer.
@@ -1281,6 +1297,11 @@ function Engine.processWheel(vehicle, wheel, dt)
         return
     end
     state.pathEvidence=continuity
+    local fineRegional=RealismExtensionsTerrainFineRegionalCapture
+    if fineRegional and fineRegional.active then
+        local ok=pcall(fineRegional.observe,context,footprint,lastX,lastZ,x,z,continuity,vehicle)
+        if not ok then fineRegional.reset() end
+    end
     if continuity.state=="RESET_ANCHOR" then
         diagCount("wheelPathResets",1)
         -- Keep current contact only, never connect the unknown gap.

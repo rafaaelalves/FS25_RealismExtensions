@@ -1,7 +1,7 @@
 RealismExtensionsConfig = {
-    version = "0.0.1.0",
+    version = "0.0.1.7",
     -- Explicitly NOT the production main release profile.
-    releaseChannel = "experimental-terrain-pto",
+    releaseChannel = "terrain-integrated-playtest",
     diagnostics = {
         -- development: causal runtime telemetry enabled for active research.
         -- stabilization: retain cheap health/perf telemetry, reduce research noise.
@@ -41,7 +41,28 @@ RealismExtensionsConfig = {
         transportWarningKph = 25,
         warningBlinkIntervalMs = 600
     },
+    -- Explicit opt-in for the copied-save gameplay candidate only.
+    -- Never infer COPY from a save slot number or map name. The operator
+    -- supplies the exact mission map ID, full save directory and measured
+    -- MAIN quantum; no setting is enabled or populated by default.
+    terrainCareerPlaytest = {
+        enabled = false,
+        continuous = true,
+        -- Optional stronger MAIN research envelope. Still requires
+        -- explicit exact copied-save authorization. Standard is default.
+        strong = false,
+        confirmation = "",
+        mapId = "",
+        savegameDirectory = "",
+        quantumM = nil
+    },
     modules = {
+        -- Read-only discovery/witness in this experimental branch.
+        -- Passive regional capture on owned soil is independent of MAIN COPY
+        -- authorization. It records raw observations, never restores geometry.
+        -- FINE edits require separate explicit COPY commands. No automatic replay.
+        TerrainFineDensityResearch = true,
+        TerrainFineRegionalPassiveObservation = true,
         PTOControl = true,
         TerrainDeformation = true,
         -- OBSERVATION ONLY: record the native fine wheel-displacement
@@ -52,9 +73,9 @@ RealismExtensionsConfig = {
         -- methods, to detect direct jobs (TerraFarm-like) and footprint
         -- overlap candidates. No physical writes, NEVER source proof.
         TerrainQueueSubmissionProbe = false,
-        -- Experimental test profile: defaults to OBSERVE ONLY, blocks every
-        -- RE native heightmap write until a single wheel stroke is armed.
-        -- Intended for a disposable save, not normal play or production.
+        -- Integrated playtest: defaults to OBSERVE ONLY. Native MAIN
+        -- transactions require explicit copied-save authorization.
+        -- Intended for a disposable save, not production.
         TerrainControlledWriteTrial = true,
         -- Passive research: predict how much geometry would accumulate on
         -- 1m MAIN vertices. NO writes and no assumed map height quantum.

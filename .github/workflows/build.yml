@@ -115,9 +115,9 @@ jobs:
           {
             echo "### FS25 RealismExtensions test build"
             echo ""
-            echo "- Branch: `${GITHUB_REF_NAME}`"
-            echo "- Commit: `${GITHUB_SHA}`"
-            echo "- Mod ZIP: `FS25_RealismExtensions.zip`"
+            echo "- Branch: ${GITHUB_REF_NAME}"
+            echo "- Commit: ${GITHUB_SHA}"
+            echo "- Mod ZIP: FS25_RealismExtensions.zip"
             echo ""
             echo "Download the artifact attached to this workflow run."
           } >> "$GITHUB_STEP_SUMMARY"
