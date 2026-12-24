@@ -13,10 +13,13 @@ end
 function B.valid(t)
     local s=t.region
     local C=RealismExtensionsTerrainFineRegionalCapture
-    return C.active==s and not s.loaded and s.reader==t.reader and s.info==t.info
+    local cfg=RealismExtensionsConfig.modules
+    return cfg.TerrainRecovery==true and cfg.TerrainDeformation==true
+        and cfg.TerrainFineDensityResearch==true
+        and C.active==s and not s.loaded and s.reader==t.reader and s.info==t.info
         and t.info.isValid==true and t.info.mapId==s.map and s.loadedPair==t.pair
         and s.loadedTracker==t.counts.t and s.loadedStarted==t.counts.started
-        and s.missing[t.row.key]==t.row.source and s.pendingCount==0
+        and (t.verifyRow or s.missing[t.row.key]==t.row.source) and s.pendingCount==0
         and s.stats.marked==0 and s.stats.workUnknown==0 and s.stats.workCellsDropped==0
 end
 
@@ -101,10 +104,36 @@ local function sourceIntact(t)
     return true
 end
 
+-- A full strip can take longer than any one tile's settling time.
+-- Re-read every written target on a final bounded pass, without retry.
+local function finalSweep(t)
+    local budget=128
+    local r=t.reader
+    while budget>0 and t.verifyRow<=#t.rows do
+        local row=t.rows[t.verifyRow]
+        local c=row.cells[t.verifyCell]
+        if t.scope.manager:getFarmlandIdAtWorldPosition(c.x,c.z)~=t.scope.farmland
+            or r:readRaw(c.ix,c.iz)~=c.target then return false,"REGIONAL_FINAL_DRIFT" end
+        local main=getTerrainHeightAtWorldPos(r.terrain,c.x,0,c.z)
+        if not finite(main) or math.abs(main-c.main)>.00001 then
+            t.j:quarantine("FINE_REGIONAL_MAIN_CHANGED")
+            return false,"REGIONAL_MAIN_CHANGED"
+        end
+        t.verifyCell=t.verifyCell+1;budget=budget-1
+        if t.verifyCell>#row.cells then t.verifyRow=t.verifyRow+1;t.verifyCell=1 end
+    end
+    if t.verifyRow<=#t.rows then return true end
+    if not RealismExtensionsTerrainFineRegionalCapture.sourceMatches(t.region) then
+        return false,"REGIONAL_SOURCE_CHANGED"
+    end
+    return true,"COMPLETE"
+end
+
 function B.update(t,now,guard)
     local C=RealismExtensionsTerrainFineRegionalCapture
     local R=RealismExtensionsTerrainFineDensityReplay
     if now-t.started<500 then return true end
+    if t.verifyRow then return finalSweep(t) end
     if not sourceIntact(t) then return false,"REGIONAL_ACCESS_CHANGED" end
     if t.state=="REGIONAL_SETTLING" then
         if now-t.writeTime>5000 then return false,"REGIONAL_TIMEOUT" end
@@ -116,7 +145,10 @@ function B.update(t,now,guard)
         if t.agreements<3 then return true end
         if not guard(t) or not sourceIntact(t) then return false,"REGIONAL_FINAL_GUARD" end
         if not C.acceptVerified(t.region,t.row) then return false,"REGIONAL_ARCHIVE_CHANGED" end
-        if t.index==#t.rows then return true,"COMPLETE" end
+        if t.index==#t.rows then
+            t.state="REGIONAL_FINAL_CHECK";t.verifyRow=1;t.verifyCell=1
+            return true
+        end
         selectTile(t,t.index+1)
         return true
     end
@@ -132,6 +164,7 @@ function B.update(t,now,guard)
     local cells=t.row.cells
     if first then
         for _,c in ipairs(cells) do
+            c.main=t.grid[c.iz*t.reader.resolution+c.ix].y
             if t.grid[c.iz*t.reader.resolution+c.ix].raw~=c.before then return false,"REGIONAL_BASELINE_CHANGED" end
         end
     end

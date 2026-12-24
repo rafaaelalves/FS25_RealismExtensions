@@ -102,3 +102,21 @@ s=reload()
 R.observeWork({physicallyWorking=true,processedArea=1})
 assert(not next(s.missing))
 print("FINE: 3441 archived, 370 current, 3071 separate, staged resave, work and ownership OK")
+
+-- Actual v1 fingerprint and field encoding from the 0.0.1.6 writer.
+files[path]={
+    ["fineRegional#version"]=1,["fineRegional#count"]=1,["fineRegional#map"]="field",
+    ["fineRegional#pair"]="first",["fineRegional#size"]="2048",["fineRegional#res"]=16384,
+    ["fineRegional#fingerprint"]="1099447626",
+    ["fineRegional.tile(0)#x"]=1276,["fineRegional.tile(0)#z"]=1404,
+    ["fineRegional.tile(0)#raw"]=string.rep("--",8).."0000"..string.rep("--",54)
+}
+local tracker=dofile("scripts/terrain/TerrainPassTracker.lua")
+s=reload()
+assert(s.stats.resetCandidates==2 and s.missing["1276:1404"].values[8]==0)
+local op={vehicle={},nowMs=m.time,physicallyWorking=true,speedKph=.4,processedArea=1,
+    geometry={xs=252.01,zs=380.01,ux=.98,uz=0,vx=0,vz=.98}}
+tracker.observe(op)
+assert(tracker.started==0 and s.stats.workCellsDropped==2 and not next(s.missing),
+    "slow cultivation must invalidate the fine layer even without a MAIN pass")
+print("FINE legacy input and slow cultivation OK")

@@ -155,3 +155,35 @@ Trial:consoleCommand("cancel")
 finish()
 assert(writes==0)
 print("FINE regional restore: 3071 writes, 370 controls, guards, no automatic edit or inverse OK")
+setup()
+RealismExtensionsConfig.modules.TerrainRecovery=false
+Trial:consoleCommand("fineRestore","COPY")
+assert(not Replay.active() and writes==0,"disabled contact tracking")
+RealismExtensionsConfig.modules.TerrainRecovery=true
+arm()
+local first=Replay.trial.rows[1].cells[1]
+while Replay.active() and Replay.trial.index==1 do tick() end
+assert(Replay.active())
+raw[key(first.ix,first.iz)]=first.before
+finish()
+assert(Replay.status()=="STOP REGIONAL_FINAL_DRIFT" and rt.nativeDamageQuarantined)
+setup()
+arm()
+raw[key(Replay.trial.row.cells[1].ix,Replay.trial.row.cells[1].iz)]=23
+finish()
+assert(writes==0)
+setup()
+arm()
+local changed=files[path]["fineRegional#fingerprint"]
+files[path]["fineRegional#fingerprint"]="invalid"
+finish()
+files[path]["fineRegional#fingerprint"]=changed
+assert(writes==0)
+setup()
+arm()
+while writes==0 and Replay.active() do tick() end
+local partialCount=writes
+Trial:consoleCommand("cancel")
+finish()
+assert(partialCount>0 and writes==partialCount and rt.nativeDamageQuarantined)
+print("FINE source, tracking, cancel and final sweep OK")

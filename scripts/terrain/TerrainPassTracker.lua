@@ -186,7 +186,8 @@ function Tracker.observe(operation)
         a.accepted=a.accepted+1
         if type(operation.geometry)~="table" then a.missingGeometry=a.missingGeometry+1 end
     end
-    if working then
+    -- Even below MAIN admission speed, a worked area invalidates saved FINE marks.
+    if operation.physicallyWorking==true and (tonumber(operation.processedArea) or 0)>0 then
         local fine=RealismExtensionsTerrainFineRegionalCapture
         if fine and fine.active then
             local ok=pcall(fine.observeWork,operation)
