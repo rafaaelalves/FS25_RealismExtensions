@@ -57,3 +57,7 @@ Never infer an absorption decision from feature similarity alone.
 - [Fruits v1.5 bundle](fruits/2026-12-22-fruits-v15.md) — four SP-only mods; optional independent horticulture, separate placeable crops/workers; dependencies and hashes documented. Do not install outer ZIP. Cross-check spray types with Field Health, fill/type slots with New Foliage, native loose harvest/crew fees with actual game economics.
 - [Source fixtures](2026-12-22-second-batch-source-fixtures.lua) — seven isolated fixture groups pass. Extract archives into alive, field, snow, foliage and fruits/<inner ZIP basename>; run Lua 5.3 fixture in their parent. CRC verified across 5 outer + 4 inner ZIPs, 77 vendor Lua and 225 vendor XML parsed; no vendor source/assets redistributed, no engine/MP/performance certification.
 - Stack order of evaluation: Field Health first; Echter Schnee only where snow matters and RWP/Mud provider composition can be verified; New Foliage if additional crop content is desired; Fruits separate scenario; Alive Terrain research only. No new accepted conflict needing RC patch. RC 0.2.0.17 candidate PR #66 and RE main unchanged. Keep RE terrain persistence validation isolated.
+
+## Candidate mod triage — 2026-12-24
+
+- [Alive Terrain 1.10.0.0](alive-terrain/2026-12-24-alive-terrain-11000.md) — regular stack still rejected; now priority research for native terrainDisplacement persistence. Actual source fixture proved exact stub bit copy and reproduced equal-sum blind spot. Current regional RE trial remains independent. No runtime changes.
